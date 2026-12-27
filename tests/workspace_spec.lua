@@ -5,6 +5,10 @@ local FILES = {
   ['b.lua'] = "local a = require('a')\nlocal greet = 1\nprint(a.greet('x'), greet)\nShout('y')\n",
   -- a local that merely shares the name must never be linked
   ['c.lua'] = 'local function f()\n  local Shout = 1\n  return Shout\nend\n',
+  -- two modules with a member of the same name, told apart by how they are reached
+  ['x.lua'] = 'local M = {}\nfunction M.get() end\nreturn M\n',
+  ['y.lua'] = 'local M = {}\nfunction M.get() end\nreturn M\n',
+  ['z.lua'] = "local x = require('x')\nlocal y = require('y')\nx.get()\ny.get()\n",
 }
 
 local root
@@ -65,6 +69,11 @@ describe('workspace', function()
   it('finds references across files without same-named locals', function()
     local buf = open('a.lua')
     assert.equals('a.lua:4:9 b.lua:3:0', fmt(await(symbols.references, buf, { 4, 9 })))
+  end)
+
+  it('tells same-named members of different modules apart', function()
+    assert.equals('x.lua:1:11', fmt(await(symbols.definition, open('z.lua'), { 2, 2 })))
+    assert.equals('x.lua:1:11 z.lua:2:2', fmt(await(symbols.references, open('x.lua'), { 1, 11 })))
   end)
 
   it('uses unsaved buffer contents', function()

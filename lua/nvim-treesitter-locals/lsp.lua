@@ -118,7 +118,14 @@ handlers['textDocument/prepareRename'] = function(bufnr, params, reply)
 end
 
 handlers['textDocument/rename'] = function(bufnr, params, reply)
-  symbols.rename(bufnr, { params.position.line, params.position.character }, params.newName, function(err, locs)
+  symbols.rename(bufnr, { params.position.line, params.position.character }, params.newName, function(err, locs, skipped)
+    if locs then
+      local files = {}
+      for _, loc in ipairs(locs) do
+        files[loc.file] = true
+      end
+      require('nvim-treesitter-locals.ui').renamed(#locs, vim.tbl_count(files), skipped)
+    end
     reply(locs and M.workspace_edit(locs, params.newName) or nil, err)
   end)
 end

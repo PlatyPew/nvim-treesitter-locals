@@ -12,9 +12,11 @@
 ---@field ordered? boolean override declare-before-use ordering for this definition
 ---@field ns? string extra namespace, for names that never clash with ordinary ones (labels)
 ---@field range? TSNode node covering the whole declaration (document symbols, hover)
+---@field recv? string members: name of the owner (class, table), when the default is wrong
 
 ---@class tsl.RefRule
 ---@field member? boolean
+---@field recv? string members: name it is reached through, when the default is wrong
 ---@field ns? string
 
 ---@class tsl.Pack
@@ -28,6 +30,7 @@
 ---@field qualified? boolean top-level symbols are also reached with member syntax (`mod.name`)
 ---@field group? string languages sharing a group see each other's symbols (default: the language)
 ---@field keywords? string space separated reserved words, rejected as new names by rename
+---@field ident? string Lua pattern a new name must match (default: letters, digits, `_`)
 ---@field def? fun(node: TSNode, kind: string): tsl.DefRule|false|nil false: not a definition
 ---@field ref? fun(node: TSNode): tsl.RefRule|false|nil false: not a reference
 

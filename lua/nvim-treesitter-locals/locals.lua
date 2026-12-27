@@ -20,6 +20,8 @@ local M = {}
 ---@field sym tsl.Symbol
 ---@field def? true
 ---@field decl? true declaration only (prototype, extern)
+---@field recv? string members: the name it is reached through (`mod` in `mod.name`) or, for a
+---  definition in a class-like scope, the name of that scope
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 
 ---@class tsl.Symbol
@@ -62,6 +64,8 @@ local RANK = { var = 1, parameter = 2, method = 4, field = 4 }
 -- Kinds whose name sits inside the scope it names (`function f() ... end`) and must be lifted out.
 local STAYS = { var = true, parameter = true, field = true, import = true }
 local MEMBER_NODES = { field_identifier = true, property_identifier = true }
+-- First word of scope node types that own their members (`struct_specifier`, `class_declaration`).
+local OWNERS = { class = true, struct = true, union = true, enum = true, interface = true, trait = true, impl = true }
 -- Node types a declaration never grows beyond when looking for its full extent.
 local CONTAINER = '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$'
 local containers = vim.split(CONTAINER, '|', { plain = true })
@@ -106,6 +110,27 @@ local function names_scope(scope_node, node)
     end
   end
   return false
+end
+
+--- Name a member is reached through: `b` in `a.b.name`, `self` in `self.name`.
+--- nil when the receiver is not a plain name (a call, an index).
+---@param node TSNode
+---@param source integer|string
+---@return string?
+local function receiver(node, source)
+  local sep = node:prev_sibling()
+  local recv = sep and not sep:named() and sep:prev_sibling()
+  if not recv then
+    return nil
+  end
+  if recv:named_child_count() > 0 and recv:type() == node:parent():type() then
+    recv = recv:named_child(recv:named_child_count() - 1) -- last name of a chain
+  end
+  if recv:child_count() > 0 then
+    return nil
+  end
+  local text = ts.get_node_text(recv, source)
+  return text:find('^[%w_]+$') and text or nil
 end
 
 --- Build the symbol table of a tree.
@@ -221,8 +246,8 @@ function M.analyze(root, source, lang)
     return sym
   end
 
-  local function add_occ(sym, item, def)
-    local occ = { row = item.row, col = item.col, end_col = item.end_col, sym = sym }
+  local function add_occ(sym, item, def, recv)
+    local occ = { row = item.row, col = item.col, end_col = item.end_col, sym = sym, recv = recv }
     if def then
       occ.def, occ.decl, occ.range = true, def.decl or nil, def.range
       sym.defs[#sym.defs + 1] = occ
@@ -312,7 +337,11 @@ function M.analyze(root, source, lang)
       if not is_member and not bind.syms[key] then
         bind.syms[key] = { sym }
       end
-      return add_occ(sym, item, def)
+      local recv = rule.recv or receiver(item.node, source)
+      -- a member declared in a class-like body belongs to the name of that body
+      local owned = not recv and bind ~= root_scope and (bind.member or OWNERS[bind.node:type():match('^%a+')])
+      local owner = owned and bind.node:field('name')[1]
+      return add_occ(sym, item, def, recv or (owner and ts.get_node_text(owner, source)) or nil)
     end
 
     local list = bind.syms[key]
@@ -350,7 +379,7 @@ function M.analyze(root, source, lang)
       is_member = MEMBER_NODES[item.node:type()] or false
     end
     if is_member then
-      return add_occ(member_symbol(name), item)
+      return add_occ(member_symbol(name), item, nil, rule.recv or receiver(item.node, source))
     end
     local sym = lookup(item.scope, key, item.s)
     if not sym then

@@ -100,7 +100,7 @@ local function summarize(analysis)
   local function strip(list)
     local out = {}
     for i, o in ipairs(list) do
-      out[i] = { row = o.row, col = o.col, end_col = o.end_col, def = o.def, decl = o.decl, range = o.range }
+      out[i] = { row = o.row, col = o.col, end_col = o.end_col, def = o.def, decl = o.decl, range = o.range, recv = o.recv }
     end
     return out
   end

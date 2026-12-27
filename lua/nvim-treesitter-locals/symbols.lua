@@ -17,52 +17,51 @@ local M = {}
 ---@field end_col integer
 ---@field name string
 ---@field kind string
+---@field vis string visibility of the symbol it belongs to
 ---@field def? true
 ---@field decl? true
 ---@field range? integer[] {start_row, end_row} of the declaration (definitions only)
+---@field recv? string see tsl.Occ
+---@field weak? true linked by name only, while several definitions could be meant
 
----@class tsl.Record a symbol and the file it lives in
----@field file string
----@field sym tsl.Symbol
----@field bufnr? integer
-
----@param rec tsl.Record
----@param occ tsl.Occ
----@return tsl.Location
-local function location(rec, occ)
-  return {
-    file = rec.file,
-    bufnr = rec.bufnr,
-    row = occ.row,
-    col = occ.col,
-    end_col = occ.end_col,
-    name = rec.sym.name,
-    kind = rec.sym.kind,
-    def = occ.def,
-    decl = occ.decl,
-    range = occ.range,
-  }
-end
-
---- Locations of `recs`, ordered by file (the origin's file first) and position, without duplicates.
----@param recs tsl.Record[]
----@param first string file listed first
----@param want fun(occ: tsl.Occ): boolean
----@return tsl.Location[]
-local function locations(recs, first, want)
-  local out, seen = {}, {}
-  for _, rec in ipairs(recs) do
-    for _, list in ipairs({ rec.sym.defs, rec.sym.refs }) do
+--- Every occurrence of the given symbols of one file, as locations.
+---@param out tsl.Location[]
+---@param file string
+---@param bufnr integer?
+---@param syms tsl.Symbol[]
+---@param want? fun(occ: tsl.Occ): boolean
+local function collect(out, file, bufnr, syms, want)
+  for _, sym in ipairs(syms) do
+    for _, list in ipairs({ sym.defs, sym.refs }) do
       for _, occ in ipairs(list) do
-        local key = rec.file .. ':' .. occ.row .. ':' .. occ.col
-        if not seen[key] and want(occ) then
-          seen[key] = true
-          out[#out + 1] = location(rec, occ)
+        if not want or want(occ) then
+          out[#out + 1] = {
+            file = file,
+            bufnr = bufnr,
+            row = occ.row,
+            col = occ.col,
+            end_col = occ.end_col,
+            name = sym.name,
+            kind = sym.kind,
+            vis = sym.vis,
+            def = occ.def,
+            decl = occ.decl,
+            range = occ.range,
+            recv = occ.recv,
+          }
         end
       end
     end
   end
-  table.sort(out, function(a, b)
+  return out
+end
+
+--- Order by file (`first` leading) and position, dropping duplicates.
+---@param locs tsl.Location[]
+---@param first string
+---@return tsl.Location[]
+local function sorted(locs, first)
+  table.sort(locs, function(a, b)
     if a.file ~= b.file then
       return a.file == first or (b.file ~= first and a.file < b.file)
     elseif a.row ~= b.row then
@@ -70,7 +69,18 @@ local function locations(recs, first, want)
     end
     return a.col < b.col
   end)
+  local out = {}
+  for _, loc in ipairs(locs) do
+    local prev = out[#out]
+    if not (prev and prev.file == loc.file and prev.row == loc.row and prev.col == loc.col) then
+      out[#out + 1] = loc
+    end
+  end
   return out
+end
+
+local function is_def(occ)
+  return occ.def == true
 end
 
 --- The occurrence under a position. A position just past a name counts as on it.
@@ -98,12 +108,148 @@ local function group_of(lang)
   return langs.get(lang).group or lang
 end
 
---- Every symbol in the workspace that is the same symbol as the one under `pos`.
---- `cb(occ, analysis, records, loose)`: `loose` holds further records that may define the symbol
---- but are too uncertain to rename or list as references.
+-- Receivers that mean "the object this code belongs to".
+local SELF = { self = true, this = true, Self = true, cls = true }
+-- File names that stand for their directory.
+local DIR_MODULES = { init = true, index = true, mod = true, __init__ = true }
+
+--- The name a file is usually imported under: `util` for util.lua and for util/init.lua.
+local function module_name(path)
+  local name = vim.fs.basename(path):match('^[^.]*')
+  return DIR_MODULES[name] and vim.fs.basename(vim.fs.dirname(path)) or name
+end
+
+--- Narrow same-named candidates down to the ones that are the origin's symbol.
+---
+--- Definitions form groups: all top-level definitions of a file (or of the workspace, for
+--- languages that merge exports), and members per file and owner (`M` in `function M.get`).
+--- A reference is bound to a group when the code says so: it is used in the defining file, it is
+--- reached through the owner's or the file's name (`x.get` -> x.lua), or its file names the
+--- defining module. Other references are weak: they match by name alone.
+---@param all tsl.Location[] every occurrence of the name in linked symbols
+---@param start tsl.Location the origin, an element of `all`
+---@param idx tsl.Index
+---@param merge boolean? top-level definitions of all files are one symbol
+---@return tsl.Location[]
+local function narrow(all, start, idx, merge)
+  local function real_def(loc)
+    return loc.def and loc.vis ~= 'extern' -- an import defines nothing
+  end
+
+  local groups, count = {}, { member = 0, bare = 0 }
+  for _, loc in ipairs(all) do
+    if real_def(loc) then
+      local member = loc.vis == 'member'
+      loc.group = member and (loc.file .. '\0' .. (loc.recv or '')) or merge and '\0' or (loc.file .. '\0')
+      if not groups[loc.group] then
+        local flavour = member and 'member' or 'bare'
+        groups[loc.group] = { member = member, file = not (merge and not member) and loc.file or nil, recv = loc.recv }
+        count[flavour] = count[flavour] + 1
+      end
+    end
+  end
+
+  --- Whether `file` defines members on something called `recv` (then `recv` is its own table).
+  local owns = {}
+  local function owns_receiver(file, recv)
+    local key = file .. '\0' .. recv
+    if owns[key] == nil then
+      owns[key] = false
+      for _, sym in ipairs(idx.files[file] and idx.files[file].syms or {}) do
+        for _, def in ipairs(sym.vis == 'member' and sym.defs or {}) do
+          if def.recv == recv then
+            owns[key] = true
+          end
+        end
+      end
+    end
+    return owns[key]
+  end
+
+  --- Groups a reference is bound to, or nil when it is weak.
+  local function bind(loc)
+    local keys = {}
+    local function pick(test)
+      for key, g in pairs(groups) do
+        if test(g) then
+          keys[key] = true
+        end
+      end
+      return next(keys) ~= nil
+    end
+    if loc.vis == 'export' then -- a top-level name used in its own file
+      return { [merge and '\0' or (loc.file .. '\0')] = true }
+    elseif loc.vis == 'extern' then
+      local names = idx.names
+      return pick(function(g)
+        local by_path = not g.member and g.file and g.file ~= loc.file and names[module_name(g.file)]
+        return by_path and by_path[loc.file] ~= nil
+      end) and keys or nil
+    end
+    local recv = loc.recv
+    if not recv then
+      return nil
+    end
+    if pick(function(g)
+      return g.member and g.file == loc.file and g.recv == recv
+    end) then
+      return keys
+    end
+    if SELF[recv] then
+      return pick(function(g)
+        return g.member and g.file == loc.file
+      end) and keys or nil
+    end
+    local own = owns_receiver(loc.file, recv)
+    return pick(function(g)
+      return g.file and g.file ~= loc.file and (module_name(g.file) == recv or (g.member and g.recv == recv and not own))
+    end) and keys or nil
+  end
+
+  local targets ---@type table<string, true>? nil: the origin is weak, every group may be meant
+  if real_def(start) then
+    targets = { [start.group] = true }
+  else
+    targets = bind(start)
+  end
+  local target_flavour = {}
+  for key in pairs(targets or {}) do
+    target_flavour[groups[key] and groups[key].member and 'member' or 'bare'] = true
+  end
+
+  local out = {}
+  for _, loc in ipairs(all) do
+    local keep
+    if not targets then
+      keep = true
+    elseif real_def(loc) then
+      keep = targets[loc.group]
+    else
+      local bound = bind(loc)
+      if bound then
+        keep = vim.iter(bound):any(function(key)
+          return targets[key]
+        end)
+      else
+        -- a weak reference fits definitions of its own flavour (`a.name` a member, a bare `name`
+        -- a top-level symbol), or anything when there are none of its flavour
+        local flavour = loc.vis == 'member' and 'member' or 'bare'
+        keep = target_flavour[flavour] or count[flavour] == 0
+        loc.weak = keep and (count[flavour] > 1 or (count[flavour] == 0 and count.member + count.bare > 1)) or nil
+      end
+    end
+    if keep then
+      out[#out + 1] = loc
+    end
+  end
+  return out
+end
+
+--- Every occurrence in the workspace of the symbol under `pos`.
+--- `cb(occ, analysis, locs, idx)`; `locs` is sorted, the origin's file first.
 ---@param bufnr integer
 ---@param pos integer[]
----@param cb fun(occ?: tsl.Occ, analysis?: tsl.Analysis, records?: tsl.Record[], loose?: tsl.Record[], idx?: tsl.Index)
+---@param cb fun(occ?: tsl.Occ, analysis?: tsl.Analysis, locs?: tsl.Location[], idx?: tsl.Index)
 local function linked(bufnr, pos, cb)
   local occ, analysis = origin(bufnr, pos)
   if not occ or not analysis then
@@ -111,64 +257,38 @@ local function linked(bufnr, pos, cb)
   end
   local sym = occ.sym
   local file = index.path(bufnr)
-  local here = { { file = file, bufnr = bufnr, sym = sym } }
+  local function here()
+    return sorted(collect({}, file, bufnr, { sym }), file)
+  end
   local root = sym.vis ~= 'local' and sym.vis ~= 'file' and index.root(bufnr)
   -- an injected tree (script block, fenced code) is not part of the index
   if not root or analysis ~= locals.get(bufnr) then
-    return cb(occ, analysis, here, {})
+    return cb(occ, analysis, here())
   end
 
   index.update(root, function(idx)
     local pack = langs.get(analysis.lang)
     local group = group_of(analysis.lang)
-    local by_vis = { export = {}, extern = {}, member = {} }
+    local member = sym.vis == 'member'
+    local all = {}
     for path, syms in pairs(idx.names[sym.name] or {}) do
       if group_of(idx.files[path].lang) == group then
-        for _, s in ipairs(syms) do
-          table.insert(by_vis[s.vis], { file = path, sym = s, bufnr = path == file and bufnr or nil })
-        end
+        -- members and top-level names only mix where `mod.name` reaches a top-level name
+        collect(all, path, path == file and bufnr or nil, vim.tbl_filter(function(s)
+          return pack.qualified or (s.vis == 'member') == member
+        end, syms))
       end
     end
-
-    local recs, loose = {}, {}
-    local function add(list, keep)
-      for _, rec in ipairs(list) do
-        if not keep or keep(rec) then
-          recs[#recs + 1] = rec
-        end
+    local start
+    for _, loc in ipairs(all) do
+      if loc.file == file and loc.row == occ.row and loc.col == occ.col then
+        start = loc
       end
     end
-    local function undefined(rec)
-      return #rec.sym.defs == 0
+    if not start then -- the buffer is not indexed (outside the root, no parser for its extension)
+      return cb(occ, analysis, here())
     end
-
-    if sym.vis == 'member' then
-      add(by_vis.member)
-      if pack.qualified then
-        -- `mod.name`: a member access that really names a top-level symbol of another file
-        local defined = vim.iter(by_vis.member):any(function(rec)
-          return not undefined(rec)
-        end)
-        if defined then
-          loose = by_vis.export
-        else
-          add(by_vis.export)
-          add(by_vis.extern)
-        end
-      end
-    else
-      add(by_vis.extern)
-      add(by_vis.export, sym.vis == 'export' and not pack.merge_exports and function(rec)
-        return rec.file == file
-      end or nil)
-      if pack.qualified then
-        add(by_vis.member, undefined)
-      end
-    end
-    if #recs == 0 then -- the buffer is not indexed (unsupported extension, outside the root)
-      recs = here
-    end
-    cb(occ, analysis, recs, loose, idx)
+    cb(occ, analysis, sorted(narrow(all, start, idx, pack.merge_exports), file), idx)
   end)
 end
 
@@ -178,24 +298,14 @@ end
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.definition(bufnr, pos, cb)
-  linked(bufnr, pos, function(occ, _, recs, loose)
-    if not occ then
-      return cb({})
-    end
-    local file = index.path(bufnr)
-    local all = vim.list_extend(vim.list_extend({}, recs), loose)
+  linked(bufnr, pos, function(_, _, locs)
     local tiers = { {}, {}, {} }
-    for _, loc in ipairs(locations(all, file, function(o)
-      return o.def == true
-    end)) do
-      table.insert(tiers[loc.kind == 'import' and 3 or loc.decl and 2 or 1], loc)
-    end
-    for _, tier in ipairs(tiers) do
-      if #tier > 0 then
-        return cb(tier)
+    for _, loc in ipairs(locs or {}) do
+      if loc.def then
+        table.insert(tiers[loc.vis == 'extern' and 3 or loc.decl and 2 or 1], loc)
       end
     end
-    cb({})
+    cb(#tiers[1] > 0 and tiers[1] or #tiers[2] > 0 and tiers[2] or tiers[3])
   end)
 end
 
@@ -204,10 +314,8 @@ end
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.references(bufnr, pos, cb)
-  linked(bufnr, pos, function(occ, _, recs)
-    cb(occ and locations(recs, index.path(bufnr), function()
-      return true
-    end) or {})
+  linked(bufnr, pos, function(_, _, locs)
+    cb(locs or {})
   end)
 end
 
@@ -217,12 +325,7 @@ end
 ---@return tsl.Location[]
 function M.highlights(bufnr, pos)
   local occ = origin(bufnr, pos)
-  if not occ then
-    return {}
-  end
-  return locations({ { file = index.path(bufnr), bufnr = bufnr, sym = occ.sym } }, '', function()
-    return true
-  end)
+  return occ and sorted(collect({}, index.path(bufnr), bufnr, { occ.sym }), '') or {}
 end
 
 --- The name under `pos`, if it is something rename can handle.
@@ -231,7 +334,9 @@ end
 ---@return tsl.Location?
 function M.prepare_rename(bufnr, pos)
   local occ = origin(bufnr, pos)
-  return occ and location({ file = index.path(bufnr), bufnr = bufnr, sym = occ.sym }, occ) or nil
+  return occ and collect({}, index.path(bufnr), bufnr, { occ.sym }, function(o)
+    return o == occ
+  end)[1] or nil
 end
 
 --- First and last row a symbol occurs on.
@@ -246,13 +351,14 @@ local function extent(sym)
 end
 
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
+--- `skipped` counts occurrences left alone because they might belong to another definition.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param new_name string
----@param cb fun(err: string?, locs: tsl.Location[]?)
+---@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?)
 function M.rename(bufnr, pos, new_name, cb)
-  linked(bufnr, pos, function(occ, analysis, recs, _, idx)
-    if not occ or not analysis or not recs then
+  linked(bufnr, pos, function(occ, analysis, locs, idx)
+    if not occ or not analysis or not locs then
       return cb('No symbol under the cursor')
     end
     local sym, pack = occ.sym, langs.get(analysis.lang)
@@ -265,11 +371,24 @@ function M.rename(bufnr, pos, new_name, cb)
     if (' ' .. (pack.keywords or '') .. ' '):find(' ' .. new_name .. ' ', 1, true) then
       return cb(('"%s" is a reserved word'):format(new_name))
     end
-    local defined = vim.iter(recs):any(function(rec)
-      return #rec.sym.defs > 0
-    end)
-    if not defined then
+
+    local owners, edits, skipped = {}, {}, 0
+    for _, loc in ipairs(locs) do
+      if loc.def and loc.vis ~= 'extern' then
+        owners[loc.vis == 'member' and (loc.file .. '\0' .. (loc.recv or '')) or loc.file] = true
+      end
+      if loc.weak then
+        skipped = skipped + 1
+      else
+        edits[#edits + 1] = loc
+      end
+    end
+    if next(owners) == nil then
       return cb(('No definition of "%s" found; not renaming'):format(sym.name))
+    end
+    local start_is_def = occ.def and sym.vis ~= 'extern'
+    if not start_is_def and vim.tbl_count(owners) > 1 and not pack.merge_exports then
+      return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, vim.tbl_count(owners)))
     end
 
     if sym.vis ~= 'member' then
@@ -296,9 +415,7 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
 
-    cb(nil, locations(recs, index.path(bufnr), function()
-      return true
-    end))
+    cb(nil, edits, skipped)
   end)
 end
 
@@ -352,16 +469,11 @@ function M.document(bufnr)
   if not analysis then
     return {}
   end
-  local recs = {}
-  for _, sym in ipairs(analysis.symbols) do
-    local named = sym.kind ~= 'var' and sym.kind ~= 'parameter' and sym.kind ~= 'import' and sym.kind ~= 'label'
-    if sym.vis ~= 'extern' and (named or sym.vis ~= 'local') and sym.kind ~= 'parameter' then
-      recs[#recs + 1] = { file = index.path(bufnr), bufnr = bufnr, sym = sym }
-    end
-  end
-  return locations(recs, '', function(occ)
-    return occ.def == true
-  end)
+  local syms = vim.tbl_filter(function(sym)
+    local named = sym.kind ~= 'var' and sym.kind ~= 'import' and sym.kind ~= 'label'
+    return sym.vis ~= 'extern' and sym.kind ~= 'parameter' and (named or sym.vis ~= 'local')
+  end, analysis.symbols)
+  return sorted(collect({}, index.path(bufnr), bufnr, syms, is_def), '')
 end
 
 local MAX_WORKSPACE_SYMBOLS = 1000
@@ -371,30 +483,25 @@ local MAX_WORKSPACE_SYMBOLS = 1000
 ---@param query string
 ---@param cb fun(locs: tsl.Location[])
 function M.workspace(bufnr, query, cb)
+  query = query:lower()
   local root = index.root(bufnr)
   if not root then
     return cb(vim.tbl_filter(function(loc)
-      return loc.name:lower():find(query:lower(), 1, true) ~= nil
+      return loc.name:lower():find(query, 1, true) ~= nil
     end, M.document(bufnr)))
   end
   index.update(root, function(idx)
-    local recs = {}
-    query = query:lower()
+    local locs = {}
     for name, by_path in pairs(idx.names) do
       if name:lower():find(query, 1, true) then
         for path, syms in pairs(by_path) do
-          for _, s in ipairs(syms) do
-            if s.vis ~= 'extern' then
-              recs[#recs + 1] = { file = path, sym = s }
-            end
-          end
+          collect(locs, path, nil, vim.tbl_filter(function(s)
+            return s.vis ~= 'extern'
+          end, syms), is_def)
         end
       end
     end
-    local locs = locations(recs, '', function(occ)
-      return occ.def == true
-    end)
-    cb(vim.list_slice(locs, 1, MAX_WORKSPACE_SYMBOLS))
+    cb(vim.list_slice(sorted(locs, ''), 1, MAX_WORKSPACE_SYMBOLS))
   end)
 end
 
