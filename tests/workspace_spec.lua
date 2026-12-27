@@ -21,6 +21,139 @@ local FILES = {
   ['m.lua'] = 'local M = {}\nfunction M.leaf() end\nlocal function helper()\n  M.leaf()\nend\nfunction M.top()\n  helper()\n  M.leaf()\nend\nreturn M\n',
 }
 
+-- name, files, file and position of the cursor, operation, expected locations
+local IMPORTS = {
+  {
+    "lua: self.field belongs to the method's table and is kept apart from another module's field",
+    {
+      ["acc.lua"] = "local M = {}\nfunction M.new()\n  local self = setmetatable({}, M)\n  self.total = 0\n  return self\nend\nfunction M:get()\n  return self.total\nend\nreturn M\n",
+      ["cfg.lua"] = "local M = {}\nM.total = 1\nreturn M\n",
+      ["useacc.lua"] = "local acc = require('acc')\nlocal cfg = require('cfg')\nprint(cfg.total, acc.total)\n",
+    },
+    "acc.lua", 3, 7, "references",
+    "acc.lua:3:7 acc.lua:7:14 useacc.lua:2:21",
+  },
+  {
+    "cpp: implicit-this member in an out-of-line body binds to the class in the included header, not a same-named field elsewhere",
+    {
+      ["shape.hpp"] = "struct Shape { int w_; int area(); };\n",
+      ["other.hpp"] = "struct Other { int w_; };\n",
+      ["shape.cpp"] = "#include \"shape.hpp\"\nint Shape::area() { return w_; }\n",
+    },
+    "shape.cpp", 1, 27, "definition",
+    "shape.hpp:0:19",
+  },
+  {
+    "cpp: namespace alias binds g::area to the file the aliased namespace names",
+    {
+      ["geo.hpp"] = "namespace geo { int area(int w); }\n",
+      ["misc.hpp"] = "namespace misc { int area(int w); }\n",
+      ["main.cpp"] = "#include \"geo.hpp\"\n#include \"misc.hpp\"\nnamespace g = geo;\nint x = g::area(2);\n",
+    },
+    "main.cpp", 3, 11, "definition",
+    "geo.hpp:0:20",
+  },
+  {
+    "cpp: ns::f() finds the declaration in the header and the definition in the reopened namespace",
+    {
+      ["g.hpp"] = "namespace geo { int area(int w); }\n",
+      ["g.cpp"] = "#include \"g.hpp\"\nnamespace geo { int area(int w) { return w; } }\n",
+      ["m.cpp"] = "#include \"g.hpp\"\nint z = geo::area(2);\n",
+    },
+    "m.cpp", 1, 13, "references",
+    "g.cpp:1:20 g.hpp:0:20 m.cpp:1:13",
+  },
+  {
+    "python: from-import picks one of two same-named top-level functions",
+    {
+      ["x.py"] = "def get():\n    pass\n",
+      ["y.py"] = "def get():\n    pass\n",
+      ["z.py"] = "from y import get\nget()\n",
+    },
+    "z.py", 1, 0, "definition",
+    "y.py:0:4",
+  },
+  {
+    "python: a renamed import is followed to the original name in its module",
+    {
+      ["x.py"] = "def get():\n    pass\n",
+      ["y.py"] = "def get():\n    pass\n",
+      ["z.py"] = "from y import get as fetch\nfetch()\n",
+    },
+    "z.py", 1, 0, "definition",
+    "y.py:0:4",
+  },
+  {
+    "javascript: renamed import follows the original name into the imported file, not a same-named export elsewhere",
+    {
+      ["a.js"] = "function foo() {}\nfunction bar() {}\nexport { foo, bar as baz };\n",
+      ["b.js"] = "import { foo as f, baz } from './a';\nf();\nbaz();\n",
+      ["c.js"] = "export function foo() {}\n",
+    },
+    "b.js", 1, 0, "definition",
+    "a.js:0:9",
+  },
+  {
+    "typescript: member reached through a namespace import binds to that module's export",
+    {
+      ["shapes.ts"] = "export function area(r: number) { return r; }\n",
+      ["other.ts"] = "export function area() {}\n",
+      ["use.ts"] = "import * as shapes from './shapes';\nshapes.area(1);\n",
+    },
+    "use.ts", 1, 7, "definition",
+    "shapes.ts:0:16",
+  },
+  {
+    "rust: aliased import from a use list is followed to util/mod.rs, not other.rs",
+    {
+      ["main.rs"] = "mod util;\nmod other;\nuse util::{go as start};\nfn main() { start(); util::go(); }\n",
+      ["util/mod.rs"] = "pub fn go() {}\n",
+      ["other.rs"] = "pub fn go() {}\n",
+    },
+    "main.rs", 3, 12, "definition",
+    "mod.rs:0:7",
+  },
+  {
+    "rust: fields in struct literals and patterns belong to the named type",
+    {
+      ["a.rs"] = "pub struct A { pub x: i32 }\npub fn f() -> A { A { x: 1 } }\n",
+      ["b.rs"] = "pub struct B { pub x: i32 }\npub fn f() -> B { let B { x: q } = B { x: 1 }; B { x: q } }\n",
+    },
+    "b.rs", 0, 19, "references",
+    "b.rs:0:19 b.rs:1:26 b.rs:1:39 b.rs:1:51",
+  },
+  {
+    "go: aliased imports pick the package directory: b.New is beta's New, not alpha's",
+    {
+      ["main.go"] = "package main\n\nimport (\n\ta \"lib/alpha\"\n\tb \"lib/beta\"\n)\n\nfunc main() {\n\t_ = a.New()\n\t_ = b.New()\n}\n",
+      ["lib/alpha/alpha.go"] = "package alpha\n\nfunc New() int { return 1 }\n",
+      ["lib/beta/make.go"] = "package beta\n\nfunc New() int { return 2 }\n",
+    },
+    "main.go", 9, 7, "references",
+    "main.go:9:7 make.go:2:5",
+  },
+  {
+    "java: import picks between two classes of the same name in different packages",
+    {
+      ["a/Util.java"] = "package a;\npublic class Util {\n  public static int size() { return 1; }\n}\n",
+      ["b/Util.java"] = "package b;\n// the other one\npublic class Util {\n  public static int size() { return 2; }\n}\n",
+      ["c/Main.java"] = "package c;\nimport b.Util;\nclass Main {\n  int f() { return Util.size(); }\n}\n",
+    },
+    "c/Main.java", 3, 19, "definition",
+    "Util.java:2:13",
+  },
+  {
+    "zig: references of a pub fn through a module alias and an item import leave out the same-named fn",
+    {
+      ["lib.zig"] = "pub fn add(a: u8) u8 {\n    return a;\n}\npub fn two() u8 {\n    return add(2);\n}\n",
+      ["other.zig"] = "pub fn add(a: u8) u8 {\n    return a + 1;\n}\n",
+      ["main.zig"] = "const lib = @import(\"lib.zig\");\nconst o = @import(\"other.zig\");\nconst add = @import(\"lib.zig\").add;\npub fn f() u8 {\n    return lib.add(1) + o.add(2) + add(3);\n}\n",
+    },
+    "lib.zig", 0, 7, "references",
+    "lib.zig:0:7 lib.zig:4:11 main.zig:2:31 main.zig:2:6 main.zig:4:15 main.zig:4:35",
+  },
+}
+
 local root
 
 local function open(name)
@@ -235,4 +368,28 @@ describe('workspace', function()
     local a = vim.fn.bufnr(root .. '/a.lua')
     assert.equals('function Yell(s)', vim.api.nvim_buf_get_lines(a, 4, 5, false)[1])
   end)
+end)
+
+describe('imports', function()
+  after_each(function()
+    vim.cmd('silent! %bwipeout!')
+    vim.fn.delete(root, 'rf')
+  end)
+
+  for _, case in ipairs(IMPORTS) do
+    local name, files, file, row, col, op, expected = unpack(case)
+    it(name, function()
+      root = vim.fn.tempname()
+      vim.fn.mkdir(root .. '/.git', 'p')
+      root = vim.uv.fs_realpath(root)
+      for path, text in pairs(files) do
+        vim.fn.mkdir(vim.fs.dirname(root .. '/' .. path), 'p')
+        vim.fn.writefile(vim.split(text, '\n'), root .. '/' .. path, 'b')
+      end
+      require('nvim-treesitter-locals').setup({ cross_file = true })
+      vim.cmd.edit(root .. '/' .. file)
+      vim.bo.filetype = vim.filetype.match({ buf = 0 })
+      assert.equals(expected, fmt(await(symbols[op], vim.api.nvim_get_current_buf(), { row, col })))
+    end)
+  end
 end)

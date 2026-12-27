@@ -1,65 +1,294 @@
 local is_field = require('nvim-treesitter-locals.lang').is_field
 
+local ts = vim.treesitter
+
 local SCOPE = {
-  class_definition = 'class',
-  function_definition = 'function',
-  lambda = 'function',
-  generator_expression = 'comprehension',
-  list_comprehension = 'comprehension',
-  set_comprehension = 'comprehension',
-  dictionary_comprehension = 'comprehension',
+  class_definition = true,
+  function_definition = true,
+  lambda = true,
+  generator_expression = true,
+  list_comprehension = true,
+  set_comprehension = true,
+  dictionary_comprehension = true,
 }
 
---- 'class', 'function' or 'comprehension' for the nearest such ancestor, nil at module level.
-local function enclosing(node)
-  local parent = node:parent()
-  while parent do
-    if SCOPE[parent:type()] then
-      return SCOPE[parent:type()]
-    end
-    parent = parent:parent()
-  end
-end
-
--- `global x` / `nonlocal x`: assignments to x in that function bind outside it. A pack cannot read
--- names, so the query pairs them up, one pattern per nesting depth.
--- ponytail: 12 levels (about five nested blocks); walk the function body in `def` once packs are
--- given the name.
-local function declared(stmt, kind)
-  local pattern = ([[
-    ((block (STMT (identifier) @_name) OPEN [
-      (assignment left: [(identifier) @CAP (pattern_list (identifier) @CAP)])
-      (for_statement left: [(identifier) @CAP (pattern_list (identifier) @CAP)])
-      (aliased_import alias: (identifier) @CAP)
-    ] CLOSE) (#eq? @_name @CAP))
-  ]]):gsub('STMT', stmt):gsub('CAP', 'local.definition.' .. kind)
-  local out = {}
-  for depth = 0, 12 do
-    out[#out + 1] = pattern:gsub('OPEN', ('(_ '):rep(depth)):gsub('CLOSE', (')'):rep(depth))
-  end
-  return table.concat(out)
-end
-
---- Whether a `global`/`nonlocal` statement of the function around `node` can govern it. The query
---- above also reaches into nested functions, which have their own locals.
-local function governed(node, stmt)
-  local parent = node:parent()
+--- The scope node around `node` and its child holding `node`; for a function or class that child
+--- is the `block`, or part of the header (name, parameters, annotations, bases).
+local function around(node)
+  local child, parent = node, node:parent()
   while parent and not SCOPE[parent:type()] do
-    if parent:type() == 'block' then
-      for child in parent:iter_children() do
-        if child:type() == stmt then
-          return true
-        end
+    child, parent = parent, parent:parent()
+  end
+  return parent, child
+end
+
+--- Whether `name` is one of the words in the text of `node`.
+local function mentions(node, name, source)
+  return node ~= nil and (' ' .. ts.get_node_text(node, source):gsub('[^%w_\128-\255]+', ' ') .. ' '):find(' ' .. name .. ' ', 1, true) ~= nil
+end
+
+---@class tsl.python.Class
+---@field name string
+---@field path string name after those of the classes and functions around it (`A.Meta`)
+---@field body table<string, integer> names bound in the class body, to the byte after the first binding
+---@field fields table<string, true> names assigned through self or the class name
+---@field bases { name: string, class: tsl.python.Class? }[] last name, and class when it is in this file
+
+---@class tsl.python.Facts
+---@field root TSNode
+---@field governed table<string, table<string, 'global'|'nonlocal'>> scope node id -> name
+---@field ruled table<string, true> every name in a global or nonlocal statement
+---@field bound table<string, true> scope node id .. name, for ruled names; filled in by `def`
+---@field classes table<string, tsl.python.Class> by node id
+---@field named table<string, tsl.python.Class> by path
+---@field count table<string, integer> classes (paths) with that name
+---@field modules table<string, true> dotted modules imported whole (`import a.b`)
+---@field replace? true `replace` is the one of dataclasses
+
+--- Names of the function or class `node` and of those around it, joined by dots.
+local function path_of(node, source)
+  local names = {}
+  while node do
+    local name = node:field('name')[1]
+    if name then
+      table.insert(names, 1, ts.get_node_text(name, source))
+    end
+    node = around(node)
+  end
+  return table.concat(names, '.')
+end
+
+--- The class of this file that the expression `object` stands for: `self` and `cls` the one around
+--- them, `Name` the one visible under that name, `A.Meta` the one inside of A.
+---@return tsl.python.Class?
+local function class_of(object, facts, source)
+  if object:type() == 'attribute' then
+    local text = ts.get_node_text(object:field('attribute')[1], source)
+    local outer = facts.count[text] and class_of(object:field('object')[1], facts, source)
+    return outer and facts.named[outer.path .. '.' .. text] or nil
+  elseif object:type() ~= 'identifier' then
+    return nil
+  end
+  local text = ts.get_node_text(object, source)
+  if text == 'self' or text == 'cls' then
+    local node = object:parent()
+    while node and node:type() ~= 'class_definition' do
+      node = node:parent()
+    end
+    return node and facts.classes[node:id()]
+  elseif not facts.count[text] then
+    return nil
+  end
+  local scope, child = around(object)
+  local direct = true
+  while scope do
+    -- names of a class body are seen from that body only
+    if scope:type() == 'function_definition' or (direct and scope:type() == 'class_definition' and child:type() == 'block') then
+      local class = facts.named[path_of(scope, source) .. '.' .. text]
+      if class then
+        return class
       end
     end
-    parent = parent:parent()
+    direct = direct and child:type() ~= 'block'
+    scope, child = around(scope)
+  end
+  return facts.named[text]
+end
+
+local query ---@type vim.treesitter.Query
+local last ---@type tsl.python.Facts?
+
+--- What the hooks need to know about the whole file, collected once per tree.
+---@return tsl.python.Facts
+local function facts_of(node, source)
+  local root = node:tree():root()
+  if last and last.root:equal(root) then
+    return last
+  end
+  query = query or ts.query.parse('python', [[
+    (global_statement (identifier) @global)
+    (nonlocal_statement (identifier) @nonlocal)
+    (import_statement name: (dotted_name (identifier) . (identifier)) @module)
+    (class_definition) @class
+    (class_definition name: (identifier) @bound)
+    (function_definition name: (identifier) @bound)
+    (assignment left: [(identifier) @bound (pattern_list (identifier) @bound) (tuple_pattern (identifier) @bound)])
+    (assignment left: [(attribute) @field (pattern_list (attribute) @field)])
+    (as_pattern_target (attribute) @field)
+    (import_from_statement module_name: (dotted_name) @_from name: (dotted_name) @replace
+      (#any-of? @_from "dataclasses" "copy") (#eq? @replace "replace"))
+  ]])
+  local facts = { root = root, governed = {}, ruled = {}, bound = {}, classes = {}, named = {}, count = {}, modules = {} }
+  for id, n in query:iter_captures(root, source) do
+    local cap = query.captures[id]
+    if cap == '_from' then -- only there for its predicate
+    elseif cap == 'replace' then
+      facts.replace = true
+    elseif cap == 'module' then
+      facts.modules[ts.get_node_text(n, source)] = true
+    elseif cap == 'class' then
+      local name = ts.get_node_text(n:field('name')[1], source)
+      local class = { name = name, path = path_of(n, source), body = {}, fields = {}, bases = {} }
+      for base in (n:field('superclasses')[1] or n:field('name')[1]):iter_children() do
+        base = base:type() == 'subscript' and base:field('value')[1] or base -- `Generic[T]`
+        local last_name = base:type() == 'attribute' and base:field('attribute')[1] or base
+        if last_name:type() == 'identifier' then
+          class.bases[#class.bases + 1] = { name = ts.get_node_text(last_name, source), class = class_of(base, facts, source) }
+        end
+      end
+      facts.classes[n:id()] = class
+      if not facts.named[class.path] then
+        facts.named[class.path] = class
+        facts.count[name] = (facts.count[name] or 0) + 1
+      end
+    elseif cap == 'field' then
+      local class = class_of(n:field('object')[1], facts, source)
+      if class then
+        class.fields[ts.get_node_text(n:field('attribute')[1], source)] = true
+      end
+    else
+      local parent = n:parent()
+      local named = SCOPE[parent:type()]
+      local scope = around(named and parent or n)
+      if scope and cap ~= 'bound' then
+        local names = facts.governed[scope:id()] or {}
+        facts.governed[scope:id()] = names
+        local name = ts.get_node_text(n, source)
+        names[name], facts.ruled[name] = cap, true
+      elseif scope and scope:type() == 'class_definition' then
+        while not named and parent:type() ~= 'assignment' do
+          parent = parent:parent()
+        end
+        local body, name = facts.classes[scope:id()].body, ts.get_node_text(n, source)
+        body[name] = body[name] or select(3, parent:end_())
+      end
+    end
+  end
+  last = facts
+  return facts
+end
+
+--- What members of `class` carry as their owner: its name, or its path when the file has several
+--- classes of that name (`class Meta` in two models).
+local function label(class, facts)
+  return facts.count[class.name] > 1 and class.path or class.name
+end
+
+--- Label of the class that defines the member `name` of `class`, searching its bases: a field
+--- assigned through self belongs to the base that has it. For a member found nowhere, the first
+--- base from another file (second result), as it may come from there.
+---@param class tsl.python.Class
+---@return string? owner, string? foreign
+local function defining(class, name, facts)
+  if class.body[name] then
+    return label(class, facts)
+  end
+  local foreign
+  for _, base in ipairs(class.bases) do
+    local owner, from = nil, base.name
+    if base.class then
+      owner, from = defining(base.class, name, facts)
+    end
+    if owner then
+      return owner
+    end
+    foreign = foreign or from
+  end
+  return class.fields[name] and label(class, facts) or nil, foreign
+end
+
+--- Class a member reached through `object` belongs to; nil when `object` names no known class.
+local function owner_of(object, name, facts, source)
+  local class = class_of(object, facts, source)
+  if class then
+    local owner, foreign = defining(class, name, facts)
+    return owner or foreign or label(class, facts)
+  end
+end
+
+--- 'global' or 'nonlocal' when a statement in the function or class body that binds `name` for
+--- `node` says so. With `reading`, a function around that body can say it too, as long as no
+--- function in between binds the name.
+local function declared(node, name, source, reading)
+  local facts = facts_of(node, source)
+  local direct = true
+  while facts.ruled[name] do
+    local scope, child = around(node)
+    if not scope then
+      return nil
+    end
+    local id, stype, body = scope:id(), scope:type(), child:type() == 'block'
+    if stype == 'function_definition' or stype == 'class_definition' then
+      -- names of a class body are seen from that body only
+      if body and (direct or stype == 'function_definition') then
+        local how = (facts.governed[id] or {})[name]
+        if how or not reading or facts.bound[id .. name] then
+          return how
+        end
+      end
+      direct = direct and not body
+    elseif child:type() ~= 'lambda_parameters' and facts.bound[id .. name] then
+      return nil -- a lambda or comprehension with a variable of that name
+    end
+    node = scope
+  end
+end
+
+--- Whether the function around the type parameter `node` has a value parameter of that name.
+local function also_value(node, name, source)
+  local scope, child = around(node)
+  local params = scope and child:type() == 'type_parameter' and scope:field('parameters')[1]
+  for param in (params or node):iter_children() do
+    while param and param:named() and param:type() ~= 'identifier' do
+      param = param:field('name')[1] or param:named_child(0)
+    end
+    if param and param:named() and ts.get_node_text(param, source) == name then
+      return true
+    end
   end
   return false
 end
 
+--- `x` in `f(x=1)`: a field when the call builds a class without a constructor of its own (a
+--- dataclass, a named tuple) or copies such an object (`replace(obj, x=1)`, `obj._replace(x=1)`),
+--- else a parameter of the callee and no member at all.
+-- ponytail: a capitalized callee from another file is taken for such a class; telling it from one
+-- with an `__init__` needs the index.
+---@return tsl.RefRule|false
+local function keyword(node, name, source)
+  local call = node:parent():parent():parent()
+  local callee = call and call:type() == 'call' and call:field('function')[1]
+  local last_name = callee and callee:type() == 'attribute' and callee:field('attribute')[1] or callee
+  if not last_name or last_name:type() ~= 'identifier' then
+    return false
+  end
+  local facts, text = facts_of(node, source), ts.get_node_text(last_name, source)
+  local object = callee:field('object')[1]
+  local copied
+  if text == '_replace' then
+    copied = object
+  elseif text == 'replace' then
+    local from = object and ts.get_node_text(object, source)
+    copied = (from == 'dataclasses' or from == 'copy' or (not from and facts.replace)) and node:parent():parent():named_child(0)
+  end
+  if copied then
+    return { member = true, recv = owner_of(copied, name, facts, source) }
+  end
+  local class = class_of(callee, facts, source)
+  if class then
+    return not defining(class, '__init__', facts) and { member = true, recv = owner_of(callee, name, facts, source) }
+  end
+  return text:find('^_*%u') ~= nil and { member = true, recv = text }
+end
+
+local TYPEPARAM = [[(type_parameter (type [
+      (identifier) @local.definition.typeparam
+      (splat_type (identifier) @local.definition.typeparam)
+      (constrained_type . (type (identifier) @local.definition.typeparam))]))]]
+
 ---@type tsl.Pack
 return {
-  query = [[
+  query = ([[
     (lambda) @local.scope
     (generator_expression) @local.scope
     (lambda_parameters (identifier) @local.definition.parameter)
@@ -73,80 +302,181 @@ return {
 
     (as_pattern_target [
       (identifier) @local.definition.var
-      (_ (identifier) @local.definition.var)])
+      (_ (identifier) @local.definition.var)
+      (tuple (_ (identifier) @local.definition.var))
+      (tuple (tuple (_ (identifier) @local.definition.var)))
+      (list (_ (identifier) @local.definition.var))])
 
     (case_pattern (dotted_name . (identifier) @local.definition.var .))
     (keyword_pattern (dotted_name . (identifier) @local.definition.var .))
     (case_pattern (as_pattern (identifier) @local.definition.var))
     (splat_pattern (identifier) @local.definition.var)
 
-    (type_alias_statement left: (type [
-      (identifier) @local.definition.type
-      (generic_type . (identifier) @local.definition.type)]))
-    (function_definition type_parameters: (type_parameter (type [
-      (identifier) @local.definition.typeparam
-      (splat_type (identifier) @local.definition.typeparam)
-      (constrained_type . (type (identifier) @local.definition.typeparam))])))
+    (type_alias_statement left: (type (identifier) @local.definition.type))
+    ((type_alias_statement left: (type (generic_type . (identifier) @local.definition.type (type_parameter)))) @local.scope
+      (#set! definition.type.scope "parent"))
+    (type_alias_statement left: (type (generic_type TYPEPARAM)))
+    (function_definition type_parameters: TYPEPARAM)
+    (class_definition type_parameters: TYPEPARAM)
     (typed_parameter [(list_splat_pattern (identifier) @local.definition.parameter)
       (dictionary_splat_pattern (identifier) @local.definition.parameter)])
-  ]] .. declared('global_statement', 'global') .. declared('nonlocal_statement', 'nonlocal'),
 
-  member_scopes = { class_definition = 'member' },
-  qualified = true,
-  keywords = 'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield',
+    ; names in strings: `-> 'Node'`, `__all__ = ['Node']`
+    ((type (string (string_content) @local.reference)) (#lua-match? @local.reference "^[%a_][%w_]*$"))
+    ((_ left: (identifier) @_all right: [(list (string (string_content) @local.reference)) (tuple (string (string_content) @local.reference))])
+      (#eq? @_all "__all__") (#lua-match? @local.reference "^[%a_][%w_]*$"))
+  ]]):gsub('TYPEPARAM', TYPEPARAM),
 
-  def = function(node, kind)
-    local parent = node:parent()
-    local ptype = parent:type()
-    if kind == 'global' or kind == 'nonlocal' then
-      if not governed(node, kind .. '_statement') then
-        return { kind = 'var' }
-      elseif kind == 'global' then
-        return { kind = 'var', scope = 'global' }
-      end
-      return { kind = 'var', scope = 'parent', range = node }
-    elseif kind == 'import' then
-      if ptype == 'dotted_name' and node:prev_sibling() and parent:parent():type() == 'import_statement' then
-        return { member = true, kind = 'field', decl = true } -- `import os.path` binds only `os`
-      end
-      -- the stock query makes the import statement a scope of its own
-      return { scope = enclosing(node) and 'parent' or 'global' }
-    elseif node:type() == 'as_pattern_target' then
-      return false -- stock captures the wrapper (`(a, b)`), the query above the names inside
-    elseif ptype == 'attribute' then
-      return is_field(node, 'attribute') and { member = true } -- the receiver is a plain reference
-    elseif ptype == 'subscript' then
-      return false -- `d[k] = 1` in a class body
-    elseif ptype == 'default_parameter' or ptype == 'typed_default_parameter' or ptype == 'named_expression' then
-      if not is_field(node, 'name') then
-        return false -- stock also captures the value of `a=b` / `(a := b)`
-      elseif ptype == 'named_expression' and enclosing(node) == 'comprehension' then
-        return { scope = 'parent', range = node } -- `:=` in a comprehension binds in the function around it
-      end
-    elseif ptype == 'assignment' and not parent:field('right')[1] then
-      return { decl = true } -- `x: int`
+  -- `import a.b` binds `a`, and `a.b` as receiver (see ref); `from . import x` names the file itself
+  imports = [[
+    (import_statement name: (dotted_name . (identifier) @import.path @import.name))
+    (import_statement name: (dotted_name (identifier) . (identifier)) @import.path @import.name)
+    (import_statement name: (aliased_import name: (dotted_name) @import.path alias: (identifier) @import.name))
+    (import_from_statement module_name: (_) @import.path name: [
+      (dotted_name) @import.name
+      (aliased_import name: (dotted_name) @import.item alias: (identifier) @import.name)])
+    (import_from_statement module_name: (relative_import . (import_prefix) .) name: [
+      (dotted_name) @import.path @import.name
+      (aliased_import name: (dotted_name) @import.path alias: (identifier) @import.name)])
+    (import_from_statement module_name: (_) @import.path (wildcard_import))
+  ]],
+
+  -- the stock query makes every import statement a scope of its own
+  scope = function(node)
+    if node:type():find('import') then
+      return false
     end
   end,
 
-  ref = function(node)
+  member_scopes = { class_definition = 'member' },
+  qualified = true, -- `mod.name` reaches the top-level `name` of mod.py
+  declare = '%s = %s',
+  keywords = 'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield',
+
+  def = function(node, kind, name, source)
     local parent = node:parent()
     local ptype = parent:type()
+    if node:type() == 'as_pattern_target' or ptype == 'subscript' then
+      return false -- stock captures the wrapper of `as (a, b)`, and `d` and `k` of `d[k] = 1` in a class
+    elseif ptype == 'attribute' then
+      -- `self.x = 1` defines a member of the class; the receiver is a plain reference
+      return is_field(node, 'attribute') and { member = true, recv = owner_of(parent:field('object')[1], name, facts_of(node, source), source) }
+    elseif (ptype == 'default_parameter' or ptype == 'typed_default_parameter' or ptype == 'named_expression') and not is_field(node, 'name') then
+      return false -- stock also captures the value of `a=b` / `(a := b)`
+    elseif kind == 'import' and ptype == 'dotted_name' and node:prev_sibling() and parent:parent():type() == 'import_statement' then
+      return false -- `import os.path` binds only `os`
+    elseif kind == 'parameter' then
+      local facts, scope = facts_of(node, source), around(node)
+      if scope and facts.ruled[name] then
+        facts.bound[scope:id() .. name] = true
+      end
+      return nil
+    elseif kind == 'typeparam' then
+      -- lexical in a class too; `def f[T](T: T)` has two different T
+      return { member = false, ns = also_value(node, name, source) and 'type' or nil }
+    end
+    local facts = facts_of(node, source)
+    local home = around(SCOPE[ptype] and parent or node) -- where the name is bound, but for `:=`
+    local lifted
+    if ptype == 'named_expression' then
+      -- `:=` in comprehensions binds in the function around them, in a header outside of it
+      local scope, child = around(node)
+      while scope and scope:type() ~= 'lambda' and child:type() ~= 'block' do
+        lifted = scope
+        scope, child = around(scope)
+      end
+      home = scope
+      if scope and scope:type() == 'lambda' then
+        return lifted and { scope = lifted:parent(), range = node } or nil
+      end
+    end
+    if home and facts.ruled[name] then
+      facts.bound[home:id() .. name] = true
+    end
+    local how = declared(node, name, source)
+    if how == 'global' then
+      return { scope = 'global' }
+    elseif how then
+      return { weak = true } -- a use of the variable of whichever function around has it
+    elseif lifted then
+      return { scope = lifted:parent(), range = node }
+    end
+    local class = home and facts.classes[home:id()]
+    return {
+      decl = ptype == 'assignment' and not parent:field('right')[1] or nil, -- `x: int`
+      recv = class and label(class, facts),
+    }
+  end,
+
+  ref = function(node, name, source)
+    local parent = node:parent()
+    local ptype = parent:type()
+    if node:type() == 'string_content' then
+      local holder = parent:parent()
+      if holder:type() ~= 'type' then
+        return { scope = 'global' } -- in `__all__`
+      end
+      local generic = holder:parent():type() == 'type_parameter' and holder:parent():parent()
+      local text = generic and ts.get_node_text(generic, source) or ''
+      if text:find('^Literal%W') or text:find('^Annotated%W') then
+        return false -- plain strings
+      end
+    end
     if ptype == 'attribute' then
-      return is_field(node, 'attribute') and { member = true } or nil
+      if is_field(node, 'attribute') then
+        local facts, object = facts_of(node, source), parent:field('object')[1]
+        local path = object:type() == 'attribute' and ts.get_node_text(object, source)
+        return { member = true, recv = path and facts.modules[path] and path or owner_of(object, name, facts, source) }
+      end
     elseif ptype == 'keyword_argument' then
-      return is_field(node, 'name') and { member = true } or nil
+      if is_field(node, 'name') then
+        return keyword(node, name, source)
+      end
     elseif ptype == 'keyword_pattern' then
       return { member = true } -- `x` in `case Point(x=px)`
+    elseif ptype == 'global_statement' then
+      return { scope = 'global' }
     elseif ptype == 'dotted_name' then
       local outer = parent:parent()
       local otype = outer:type()
       if otype == 'aliased_import' and outer:parent():type() == 'import_from_statement' then
         return { ns = 'import' } -- `c` in `from m import c as d`: a name of the other module
+      elseif otype == 'import_statement' and node:prev_sibling() then
+        return { member = true } -- `path` in `import os.path`
       elseif otype:find('import') then
         return false -- module path
       elseif node:prev_sibling() then
         return { member = true } -- `RED` in `case Color.RED | Color.BLUE`
       end
+      return nil
     end
+    if declared(node, name, source, true) == 'global' then
+      return { scope = 'global' }
+    end
+    -- defaults, annotations and bases are evaluated outside the scope they are written in, as is
+    -- the first iterable of a comprehension; only type parameters are seen from there
+    local scope, child = around(node)
+    local stype = scope and scope:type()
+    local outside
+    if stype == 'function_definition' or stype == 'class_definition' then
+      if child:type() ~= 'block' then
+        if mentions(scope:field('type_parameters')[1], name, source) then
+          return { ns = 'type', fallback = true }
+        end
+        outside = true
+      elseif stype == 'class_definition' then
+        -- in `x = x` the right side is still the global x (Python skips even functions in between)
+        local bound = facts_of(node, source).classes[scope:id()].body[name]
+        if bound and select(3, node:start()) < bound then
+          return { scope = 'global' }
+        end
+      end
+    elseif stype == 'lambda' then
+      outside = child:type() == 'lambda_parameters'
+    elseif stype then
+      local first = child:type() == 'for_in_clause' and child:prev_named_sibling():type() ~= 'for_in_clause'
+      outside = first and select(3, node:start()) >= select(3, child:field('right')[1]:start())
+    end
+    return outside and { scope = 'parent' } or nil
   end,
 }

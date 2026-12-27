@@ -1,10 +1,12 @@
 local is_field = require('nvim-treesitter-locals.lang').is_field
+local text = vim.treesitter.get_node_text
 
 -- Valid for javascript, typescript and tsx.
 local ecma = [[
   (generator_function_declaration) @local.scope
   (generator_function) @local.scope
   (class) @local.scope
+  (class_declaration) @local.scope
   (switch_body) @local.scope
 
   (generator_function_declaration name: (identifier) @local.definition.function)
@@ -22,7 +24,11 @@ local ecma = [[
         (pair_pattern value: (identifier) @local.definition.import)
       ])
     ]
-    value: (call_expression function: (identifier) @_f (#eq? @_f "require")))
+    value: [
+      (call_expression function: (identifier) @_f)
+      (await_expression (call_expression function: (import)))
+    ]
+    (#eq? @_f "require"))
   (export_specifier alias: (identifier) @local.definition.var)
   (namespace_export (identifier) @local.definition.var)
 
@@ -44,17 +50,52 @@ local ecma = [[
   (assignment_expression left: (member_expression
     object: (_) @_e (#any-of? @_e "exports" "module.exports")
     property: (property_identifier) @local.definition.field))
+  (assignment_expression left: (member_expression
+    object: (member_expression property: (property_identifier) @_p (#eq? @_p "prototype"))
+    property: (property_identifier) @local.definition.field))
   (member_expression property: [(property_identifier) (private_property_identifier)] @local.reference)
   (pair_pattern key: (property_identifier) @local.reference)
 ]]
 -- Not valid for typescript (no JSX there).
--- A lowercase tag (`<form>`) is an intrinsic element: a name of its own, never the variable `form`.
 local jsx = [[
   (jsx_attribute (property_identifier) @local.reference)
-  ([(jsx_opening_element name: (identifier) @local.definition.label)
-    (jsx_closing_element name: (identifier) @local.definition.label)
-    (jsx_self_closing_element name: (identifier) @local.definition.label)]
-    (#lua-match? @local.definition.label "^%l"))
+]]
+
+-- One match per bound name; the nameless patterns cover `import './m'`, `export * from './m'` and
+-- calls whose result is not bound to a plain name.
+local imports = [[
+  (import_statement source: (string) @import.path)
+  (export_statement source: (string) @import.path)
+  (import_statement
+    (import_clause [
+      (identifier) @import.name
+      (namespace_import (identifier) @import.name)
+      (named_imports (import_specifier name: (_) @import.name !alias))
+      (named_imports (import_specifier name: (_) @import.item alias: (identifier) @import.name))
+    ])
+    source: (string) @import.path)
+  (export_statement
+    (export_clause (export_specifier name: (_) @import.name))
+    source: (string) @import.path)
+  (call_expression
+    function: [(import) (identifier) @_f]
+    arguments: (arguments . [(string) (template_string)] @import.path)
+    (#eq? @_f "require"))
+  (variable_declarator
+    name: [
+      (identifier) @import.name
+      (object_pattern (shorthand_property_identifier_pattern) @import.name)
+      (object_pattern (pair_pattern key: (_) @import.item value: (identifier) @import.name))
+    ]
+    value: [
+      (call_expression
+        function: (identifier) @_f
+        arguments: (arguments . [(string) (template_string)] @import.path))
+      (await_expression (call_expression
+        function: (import)
+        arguments: (arguments . [(string) (template_string)] @import.path)))
+    ]
+    (#eq? @_f "require"))
 ]]
 
 local function set(names)
@@ -68,50 +109,188 @@ end
 local MEMBER = set('property_identifier private_property_identifier')
 local PATTERN = set('array_pattern object_pattern pair_pattern assignment_pattern object_assignment_pattern rest_pattern')
 local PARAM = set('formal_parameters required_parameter optional_parameter arrow_function catch_clause')
-local BLOCK = set('statement_block for_statement for_in_statement catch_clause switch_body')
 local FUNCTION = set(
   'function_declaration function_expression arrow_function method_definition generator_function_declaration'
     .. ' generator_function class_static_block internal_module module'
 )
+local FUNCTION_VALUE = set('arrow_function function_expression generator_function')
+local SPACE = set('internal_module enum_declaration import_alias') -- what `ns` in the type `ns.T` can name
 local MODIFIER = set('accessibility_modifier readonly override_modifier')
-local TYPE_SCOPE = set(
-  'function_type constructor_type index_signature method_signature call_signature construct_signature'
+-- Bodies that own their members, what may stand between one and its name, and where the name is.
+local BODY = set('object object_type class_body interface_body')
+local WRAPPER = set(
+  'parenthesized_expression as_expression satisfies_expression union_type intersection_type parenthesized_type'
+    .. ' type_annotation'
 )
+local NAMED = {
+  variable_declarator = 'name',
+  type_alias_declaration = 'name',
+  class = 'name',
+  class_declaration = 'name',
+  abstract_class_declaration = 'name',
+  interface_declaration = 'name',
+  public_field_definition = 'name',
+  field_definition = 'property',
+  property_signature = 'name',
+  pair = 'key',
+}
+local SAME_KEYS = set('Partial Required Readonly Pick Omit') -- `Partial<T>` has the keys of `T`
 
---- Where a `var` is bound: it belongs to the function (or file), not to the block it is written in.
--- ponytail: DefRule.scope reaches one scope up at most, so a `var` nested two or more blocks deep
--- inside a function stays in its block. Needs a core way to name the target scope.
-local function var_scope(node)
-  local depth = 0
+--- Name of the type whose keys a literal annotated with `node` has: `P` for `P`, `ns.P`, `P<X>`.
+local function type_name(node, source)
+  if node and node:type() == 'type_annotation' then
+    node = node:named_child(0)
+  end
+  while node and node:type() ~= 'type_identifier' do
+    local name = node:field('name')[1]
+    local args = node:field('type_arguments')[1]
+    node = args and SAME_KEYS[text(name, source)] and args:named_child(0) or name
+  end
+  local name = node and text(node, source)
+  return name ~= 'Record' and name or nil
+end
+
+--- `b` of the path `a.b`, `P` of `P.prototype`.
+local function last_name(node, source)
+  return text(node, source):gsub('%.prototype$', ''):match('[%w_$]+$')
+end
+
+--- Whether `args` are the arguments of `Object.freeze(...)`.
+local function is_freeze(args, source)
+  local fn = args:type() == 'arguments' and args:parent():field('function')[1]
+  -- the type first: the text of `(function () { ... })({})` can be the whole file
+  return fn and fn:type() == 'member_expression' and text(fn, source) == 'Object.freeze'
+end
+
+--- Name the members of an object, type literal or class body are reached through: `a` for
+--- `const a = { k: 1 }` and `x.a = { k: 1 }`, the type for `const a: T = { k: 1 }`. A literal
+--- without a name is an owner of its own, told by its position.
+local function owner(body, source)
+  local literal = body:type() == 'object'
+  local node = body:parent()
+  while true do
+    local t = node:type()
+    local up = node:parent()
+    if literal and (t == 'as_expression' or t == 'satisfies_expression') then
+      local name = type_name(node:named_child(1), source)
+      if name then
+        return name
+      end
+    elseif is_freeze(node, source) then
+      up = up:parent()
+    elseif not (WRAPPER[t] or t == 'class' and not node:field('name')[1]) then
+      break
+    end
+    node = up
+  end
+  local typed = literal and type_name(node:field('type')[1], source)
+  if typed then
+    return typed
+  end
+  local field = NAMED[node:type()]
+  local name = field and node:field(field)[1]
+  if name and name:child_count() == 0 then
+    return text(name, source)
+  elseif node:type() == 'assignment_expression' then
+    -- `P.prototype = {}` gives `P`, `module.exports = {}` gives `exports`
+    local left = last_name(node:field('left')[1], source)
+    if left then
+      return left
+    end
+  end
+  local row, col = body:start()
+  return '@' .. row .. ':' .. col
+end
+
+--- Owner of the members set on `this` at `node`: the class, the object, or the constructor function.
+local function this_owner(node, source)
+  local bound = false -- passed a function that has its own `this`
   node = node:parent()
   while node do
     local t = node:type()
-    if FUNCTION[t] then
-      return depth == 2 and 'parent' or nil
-    elseif BLOCK[t] then
-      depth = depth + 1
+    if t == 'class_body' or bound and t == 'object' then
+      return owner(node, source)
+    elseif t == 'function_declaration' or bound and t == 'variable_declarator' then
+      local name = node:field('name')[1]
+      return name and text(name, source)
+    elseif bound and t == 'assignment_expression' then
+      local class = text(node:field('left')[1], source):match('^([%w_$]+)%.prototype%.')
+      if class then
+        return class
+      end
     end
+    bound = bound or t ~= 'arrow_function' and FUNCTION[t]
     node = node:parent()
   end
-  return depth > 0 and 'global' or nil
 end
 
---- Top-level names of a file without import/export are globals; in a module they are private.
--- Asked once per top-level definition, so the answer is kept for the last tree.
-local last_root, last_module
-local function is_module(node)
-  local root = node:tree():root()
-  if not (last_root and last_root:equal(root)) then
-    last_root, last_module = root, false
-    for child in root:iter_children() do
-      local t = child:type()
-      if t == 'import_statement' or t == 'export_statement' then
-        last_module = true
-        break
+--- `P` when `node` is the `name` of `P.prototype.name`.
+local function prototype_owner(node, source)
+  local object = node:parent():field('object')[1]
+  local property = object and object:field('property')[1]
+  if property and text(property, source) == 'prototype' then
+    return text(object:field('object')[1], source):match('^[%w_$]+$')
+  end
+end
+
+--- Where a `var` is bound: its function (next to the parameters) or the file, not its block.
+local function var_scope(node)
+  node = node:parent()
+  while node and not FUNCTION[node:type()] do
+    node = node:parent()
+  end
+  -- a static block or `declare module 'x'` is no scope itself: its body is
+  local t = node and node:type()
+  return node and ((t == 'class_static_block' or t == 'module') and node:field('body')[1] or node) or 'global'
+end
+
+--- Whether `require(...)` or `exports` is used: the text finds candidates, the tree tells a name
+--- from a comment or a string.
+local function is_commonjs(root, source)
+  local src = text(root, source)
+  local first_row, first_col = root:start()
+  for _, pattern in ipairs({ '%f[%w_$]()require%s*%(', '%f[%w_$]()exports%s*[.=%[]' }) do
+    local row, line = first_row, 1 - first_col -- row of the candidate and where that row starts
+    local newline = src:find('\n', 1, true)
+    for pos in src:gmatch(pattern) do
+      while newline and newline < pos do
+        row, line = row + 1, newline + 1
+        newline = src:find('\n', line, true)
+      end
+      local node = root:descendant_for_range(row, pos - line, row, pos - line + 1)
+      if node and node:type():find('identifier$') then
+        return true
       end
     end
   end
-  return last_module
+  return false
+end
+
+--- What is known about the tree of `node`, kept for the last tree: the hooks ask for every name.
+local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true> }
+local function tree_info(node)
+  local root = node:tree():root()
+  if not (last.root and last.root:equal(root)) then
+    last = { root = root, spaces = {} }
+  end
+  return last
+end
+
+--- Top-level names of a file without import/export are globals; in a module they are private.
+local function is_module(node, source)
+  local info = tree_info(node)
+  if info.module == nil then
+    info.module = false
+    for child in info.root:iter_children() do
+      local t = child:type()
+      if t == 'import_statement' or t == 'export_statement' then
+        info.module = true
+        break
+      end
+    end
+    info.module = info.module or is_commonjs(info.root, source)
+  end
+  return info.module
 end
 
 ---@type tsl.Pack
@@ -119,21 +298,51 @@ return {
   ecma = ecma,
   jsx = jsx,
   query = ecma .. jsx,
-  group = 'ecma',
-  qualified = true, -- `import * as ns` / `require()`: `ns.name`
+  imports = imports,
+  declare = 'const %s = %s;',
+  group = 'ecma', -- .js, .ts and .tsx files import each other
+  qualified = true, -- `import * as ns` / `require()`: `ns.name` is a top-level name of the module
+  ident = '^#?[%a_$\128-\255][%w_$\128-\255]*$',
+  member_scopes = { internal_module = 'both' }, -- TS `namespace NS { ... }`: `NS.name`
+
+  -- the body of a namespace is the namespace scope itself
+  scope = function(node)
+    if node:type() == 'statement_block' and node:parent():type() == 'internal_module' then
+      return false
+    end
+  end,
+
   keywords = 'await break case catch class const continue debugger default delete do else enum export extends false'
     .. ' finally for function if implements import in instanceof interface let new null package private protected'
     .. ' public return static super switch this throw true try typeof var void while with yield',
 
-  def = function(node, kind)
+  def = function(node, kind, name, source)
     local parent = node:parent()
     local ptype = parent:type()
     if MEMBER[node:type()] then
-      return { member = true, kind = kind == 'function' and 'method' or kind == 'var' and 'field' or kind }
+      -- `key: () => {}`, `field = function () {}`, `exports.name = function () {}`
+      local value = parent:field('value')[1] or ptype == 'member_expression' and parent:parent():field('right')[1]
+      local rule = { member = true, kind = kind }
+      if kind == 'function' or value and FUNCTION_VALUE[value:type()] then
+        rule.kind = 'method'
+      elseif kind == 'var' then
+        rule.kind = 'field'
+      end
+      local enum = ptype == 'enum_assignment' and parent:parent() or ptype == 'enum_body' and parent
+      local enum_name = enum and enum:parent():field('name')[1]
+      if enum_name then -- `enum E { A, B = A }`: visible by bare name in the body, reached as `E.A`
+        rule.lexical, rule.recv = true, text(enum_name, source)
+      elseif BODY[parent:parent():type()] then
+        rule.recv = owner(parent:parent(), source)
+      elseif ptype == 'nested_identifier' then -- `C` in `namespace A.B.C {}`
+        rule.recv = last_name(parent:field('object')[1], source)
+      elseif ptype == 'member_expression' then
+        local this = parent:field('object')[1]:type() == 'this'
+        rule.recv = this and this_owner(node, source) or prototype_owner(node, source) or nil
+      end
+      return rule
     elseif ptype == 'labeled_statement' then
-      return { ns = 'label', private = true }
-    elseif ptype:find('^jsx_') then
-      return { ns = 'jsx', private = true }
+      return { ns = 'label', private = true, member = false }
     elseif ptype == 'import_specifier' then
       -- `{ orig as alias }`: `orig` names the export of the other module, it binds nothing here
       return parent:field('alias')[1] and is_field(node, 'name') and { ns = 'module' } or nil
@@ -143,15 +352,17 @@ return {
       return { scope = 'local' } -- the name of a function/class expression is only visible inside
     elseif ptype == 'infer_type' then
       -- `T extends (a: infer A) => infer R ? R : 0`: bound by the conditional type
-      -- ponytail: one scope up at most, like `var_scope`
-      local depth, n = 0, parent:parent()
+      local n = parent
       while n and n:type() ~= 'conditional_type' do
-        depth = depth + (TYPE_SCOPE[n:type()] and 1 or 0)
         n = n:parent()
       end
-      return { scope = depth == 1 and 'parent' or nil }
+      return { scope = n }
     end
 
+    while ptype == 'nested_identifier' or ptype == 'member_expression' do -- `A` in `namespace A.B.C {}`
+      parent = parent:parent()
+      ptype = parent:type()
+    end
     local decl = parent
     while PATTERN[decl:type()] do
       decl = decl:parent()
@@ -167,7 +378,8 @@ return {
         end
         for child in decl:iter_children() do
           if MODIFIER[child:type()] then
-            return { member = true, kind = 'field' } -- `constructor(private x: T)`
+            -- `constructor(private x: T)`
+            return { member = true, lexical = true, kind = 'field', recv = this_owner(node, source) }
           end
         end
       end
@@ -191,30 +403,63 @@ return {
     local scope = var and var_scope(node) or nil
     local outer = stmt:parent() or stmt -- broken code: a name directly under the root
     local ambient = outer:type() == 'ambient_declaration' -- `declare function f(): void`
-    if ambient or outer:type() == 'expression_statement' then
-      outer = outer:parent()
+    while outer:type():find('^ambient_') or outer:type():find('^await_') or outer:type() == 'expression_statement' do
+      outer = outer:parent() or stmt
     end
     local top = scope == 'global' or outer:type() == 'program'
+    -- `namespace A.B { export const q }`: the default owner would be `A`
+    local block = outer:type() == 'export_statement' and outer:parent() or outer
+    if SPACE[dtype] and block:type() ~= 'program' then
+      tree_info(node).spaces[name] = true -- for the ref hook, which runs after all definitions
+    end
+    local space = block:parent()
+    local path = space and space:type() == 'internal_module' and space:field('name')[1]:field('property')[1]
     return {
       scope = scope,
+      recv = path and text(path, source) or nil,
       decl = ambient or dtype == 'function_signature' or nil,
-      private = top and is_module(node),
+      private = top and is_module(node, source),
     }
   end,
 
-  ref = function(node)
+  ref = function(node, name, source)
     local ntype = node:type()
     local parent = node:parent()
+    local ptype = parent:type()
     if ntype == 'private_property_identifier' then
       return { member = true }
     elseif ntype == 'statement_identifier' then
       return { ns = 'label' }
-    elseif parent:type() == 'jsx_namespace_name' then
-      return false -- `<svg:rect xlink:href>` names no variable
+    elseif ptype == 'jsx_namespace_name' or (ptype:find('^jsx_.*_element$') and name:find('^%l')) then
+      return false -- `<svg:rect xlink:href>`, `<form>`: an intrinsic element names no variable
     elseif ntype == 'type_identifier' then
-      return parent:type() == 'nested_type_identifier' and is_field(node, 'name') and { member = true } or nil
-    elseif parent:type() == 'export_specifier' and parent:parent():parent():field('source')[1] then
+      local module = ptype == 'nested_type_identifier' and is_field(node, 'name') and parent:field('module')[1]
+      return module and { member = true, recv = last_name(module, source) } or nil
+    elseif ptype == 'export_specifier' and parent:parent():parent():field('source')[1] then
       return { ns = 'module' } -- `export { a } from './m'` does not use the local `a`
+    elseif ptype == 'export_specifier' or ptype == 'export_statement' then
+      return { export = true } -- `export { a }`, `export default a`, `export = a`
+    end
+    local path = parent -- of `a` in `a.b.c`
+    while path:type() == 'member_expression' and ntype == 'identifier' do
+      path = path:parent()
+    end
+    if ntype == 'identifier' and path:type():find('^nested_') then
+      -- `(checks: checks.Check[])`: a namespace, never the parameter or variable of that name
+      -- ponytail: when the file also nests a namespace of that name in another one, a value of
+      -- that name around the use still wins; needs a RefRule filter by kind.
+      return not tree_info(node).spaces[name] and { scope = 'global' } or nil
+    end
+    if ntype == 'property_identifier' then
+      local class = prototype_owner(node, source) -- `P.prototype.run.call(x)`
+        or ptype == 'nested_identifier' and last_name(parent:field('object')[1], source) -- `A.B.C.T`
+      return class and { member = true, recv = class } or nil
+    end
+    -- `module.exports = a`, `module.exports = { a }`
+    local assign = ptype == 'object' and parent:parent() or parent
+    local left = assign:type() == 'assignment_expression' and assign:field('left')[1]
+    if left and not left:equal(node) and text(left, source) == 'module.exports' then
+      return { export = true }
     end
   end,
 }

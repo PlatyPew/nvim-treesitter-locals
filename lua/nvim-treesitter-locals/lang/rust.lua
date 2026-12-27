@@ -1,12 +1,109 @@
 local is_field = require('nvim-treesitter-locals.lang').is_field
+local text = vim.treesitter.get_node_text
 
-local USE = { scoped_identifier = true, use_as_clause = true, scoped_use_list = true, use_list = true, use_wildcard = true }
+local KEYWORDS = 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield'
+local KEYWORD = {}
+for word in KEYWORDS:gmatch('%S+') do
+  KEYWORD[word] = true
+end
 
---- Whether `node` is a path starting at `crate::`, `self::` or `super::`.
-local function local_path(node)
-  local root = node:field('path')[1]
-  local rtype = root and root:type()
-  return rtype == 'crate' or rtype == 'self' or rtype == 'super'
+-- what a name is climbed out of to find the attribute or `use` list it sits in
+local UP = { token_tree = true, scoped_identifier = true, use_as_clause = true, scoped_use_list = true }
+-- ponytail: `None` / `MAX` in these parse like a binding; where a pattern may fail to match, upper
+-- case is taken as a constant or unit variant, lower case as a binding
+local CONST_PATTERN = { tuple_pattern = true, tuple_struct_pattern = true, slice_pattern = true, reference_pattern = true, field_pattern = true, match_pattern = true, or_pattern = true }
+
+--- Name of the type, trait or inline module whose body `list` (a declaration_list) is; the whole
+--- type when it does not end in a name (`[i32]`, `(A, B)`).
+local function owner(list, source)
+  local node = list:parent():field('type')[1] or list:parent():field('name')[1]
+  local name = node and text(node, source)
+  return name and (name:gsub('<.*', '')):match('[%w_]+$') or name
+end
+
+--- What `Self` stands for at `node`: the name of the `impl` type or trait around it.
+local function self_type(node, source)
+  local list = node:parent()
+  while list do
+    local ptype = list:type() == 'declaration_list' and list:parent():type()
+    if ptype == 'impl_item' or ptype == 'trait_item' then
+      return owner(list, source)
+    end
+    list = list:parent()
+  end
+end
+
+--- Owner of the fields in a struct literal or pattern: `A` in `m::A { x: 1 }`, and the enum in
+--- `E::Closed { x: 1 }`. `body` is the struct_expression or struct_pattern.
+local function literal_type(body, source)
+  local name = body and (body:field('name')[1] or body:field('type')[1]) -- no body in a broken file
+  local path = name and text(name, source):gsub('%s*:*<.*', '') or ''
+  local enum = path:match('(%u[%w_]*)::[%w_]+$')
+  local recv = enum or path:match('[%w_]+$')
+  if recv == 'Self' then
+    return self_type(body, source)
+  end
+  return recv
+end
+
+--- Name a `.` member is reached through. `.` never reaches a module, but variables and fields are
+--- often named like one, so only a type name counts (a unit struct, `A.go()`): anything else
+--- becomes '', which no owner or import is called.
+local function dot_receiver(value, source)
+  local name = value and text(value, source) or ''
+  return name:find('^%u%f[%U][%w_]*$') and name or ''
+end
+
+--- Rule for a name directly under `path`, when that is made of `self` and `super` only: an item of
+--- an inline module around `node`, or of the file. nil when the path leaves the file or may do so
+--- (`crate`, more `super` than inline modules) and for every other path.
+local function relative(node, path, source)
+  local up
+  for part in path:gmatch('[^:%s]+') do
+    if part == 'super' then
+      up = (up or 0) + 1
+    elseif part == 'self' then
+      up = up or 0
+    else
+      return nil
+    end
+  end
+  if not up then
+    return nil -- `::x`
+  end
+  local list = node:parent()
+  while list do
+    if list:type() == 'declaration_list' and list:parent():type() == 'mod_item' then
+      if up == 0 then
+        return { member = true, recv = owner(list, source) }
+      end
+      up = up - 1
+    end
+    list = list:parent()
+  end
+  return up == 0 and { scope = 'global' } or nil
+end
+
+--- Whether `path` names no item, only modules relative to this one: `crate`, `self`, `super::super`.
+local function only_keywords(path)
+  return path ~= '' and not path:gsub('%w+', { crate = '', self = '', super = '' }):find('[^:%s]')
+end
+
+--- Modules have their own namespace: the start of a path is a module before anything else of that
+--- name (`fn lex` next to `mod lex;`), and then a type or an import.
+local function in_path(node, rule)
+  local parent = node:parent()
+  local ptype = parent:type()
+  if
+    is_field(node, 'path')
+    or ptype == 'scoped_identifier' and is_field(parent, 'path')
+    or ptype == 'use_declaration'
+    or ptype == 'use_wildcard'
+  then
+    rule = rule or {}
+    rule.ns, rule.fallback = 'mod', true
+  end
+  return rule
 end
 
 ---@type tsl.Pack
@@ -40,27 +137,64 @@ return {
     (ref_pattern (identifier) @local.definition.var)
     (mut_pattern (identifier) @local.definition.var)
     (captured_pattern . (identifier) @local.definition.var)
-    ; ponytail: `None =>` / `MAX =>` parse like a binding; lower case is taken as one
-    ((match_pattern . (identifier) @local.definition.var) (#lua-match? @local.definition.var "^[a-z_]"))
-    ((or_pattern (identifier) @local.definition.var) (#lua-match? @local.definition.var "^[a-z_]"))
-    ; ...and upper case inside a pattern as a constant or unit variant: `(None, x)`, `Some(MAX)`
-    ((tuple_pattern (identifier) @local.definition.constant) (#lua-match? @local.definition.constant "^[A-Z]"))
-    ((tuple_struct_pattern (identifier) @local.definition.constant) (#lua-match? @local.definition.constant "^[A-Z]"))
-    ((slice_pattern (identifier) @local.definition.constant) (#lua-match? @local.definition.constant "^[A-Z]"))
-    ((reference_pattern (identifier) @local.definition.constant) (#lua-match? @local.definition.constant "^[A-Z]"))
-    ((field_pattern pattern: (identifier) @local.definition.constant) (#lua-match? @local.definition.constant "^[A-Z]"))
+    (match_pattern . (identifier) @local.definition.var)
+    (or_pattern (identifier) @local.definition.var)
+    ; `use a::{b::c}` binds `c`
+    (use_list (scoped_identifier name: (identifier) @local.definition.import))
+    (extern_crate_declaration alias: (identifier) @local.definition.import)
   ]],
+  -- the last path segment is tried as a file, then as an item of the file before it
+  imports = [[
+    (use_declaration argument: (scoped_identifier name: (identifier) @import.name) @import.path)
+    (use_list (scoped_identifier name: (identifier) @import.name) @import.path)
+    (use_as_clause path: (scoped_identifier name: (identifier) @import.item) @import.path alias: (identifier) @import.name)
+    (scoped_use_list path: (_) @import.path list: (use_list [
+      (identifier) @import.name
+      (use_as_clause path: (identifier) @import.item alias: (identifier) @import.name)
+      (use_as_clause path: (self) alias: (identifier) @import.name)
+    ]))
+    (use_declaration argument: (use_list [
+      (identifier) @import.path @import.name
+      (use_as_clause path: (identifier) @import.path alias: (identifier) @import.name)
+    ]))
+    ; `use a::b::{self}` binds `b`
+    (scoped_use_list path: [
+      (identifier) @import.path @import.name
+      (scoped_identifier name: (identifier) @import.name) @import.path
+    ] list: (use_list (self)))
+    (use_declaration argument: (identifier) @import.path @import.name)
+    (use_declaration argument: (use_as_clause path: (identifier) @import.path alias: (identifier) @import.name))
+    (use_wildcard (_) @import.path)
+    (mod_item name: (identifier) @import.path @import.name !body)
+    (extern_crate_declaration name: (identifier) @import.path @import.name !alias)
+    (extern_crate_declaration name: (identifier) @import.path alias: (identifier) @import.name)
+  ]],
+  declare = 'let %s = %s;',
   -- a binding is visible after its `let` statement / `if let` condition
   ordered = { let_declaration = true, let_condition = true },
   member_scopes = { declaration_list = 'member', mod_item = 'both' },
+  -- `module::name` reaches a top-level item of module.rs; items of two files are never one symbol
   qualified = true,
-  keywords = 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield',
+  keywords = KEYWORDS,
 
-  def = function(node, kind)
+  def = function(node, kind, name, source)
     local parent = node:parent()
     local ptype = parent:type()
-    if kind == 'constant' or ptype == 'tuple_struct_pattern' and is_field(node, 'type') or ptype == 'scoped_identifier' and kind == 'var' then
-      return false -- `(None, x)`, `Some(x)`, `if let a::B = x`: the stock query takes these for bindings
+    local rule = {}
+    local binder = parent -- what the pattern around a binding belongs to
+    while kind == 'var' and binder:type():find('_pattern$') do
+      binder = binder:parent()
+    end
+    local btype = binder:type()
+    local irrefutable = btype == 'let_declaration' and not binder:field('alternative')[1]
+      or btype == 'parameter'
+      or btype == 'closure_parameters'
+      or btype == 'for_expression'
+    if
+      ptype == 'tuple_struct_pattern' and is_field(node, 'type')
+      or kind == 'var' and (ptype == 'scoped_identifier' or CONST_PATTERN[ptype] and not irrefutable and name:find('^%u'))
+    then
+      return false -- `Some(x)`, `if let a::B = x`, `(None, x)`: the queries take these for bindings
     elseif ptype == 'label' or ptype == 'lifetime' then
       return { ns = ptype, private = true }
     elseif kind == 'parameter' then
@@ -69,58 +203,77 @@ return {
       return { ns = 'macro' }
     elseif ptype == 'enum_variant' then
       return { member = true }
-    elseif ptype == 'function_signature_item' then
-      return { decl = true }
     elseif ptype == 'mod_item' then
-      return { decl = parent:field('body')[1] == nil } -- `mod name;`
+      if not parent:field('body')[1] then
+        return { kind = 'import', scope = 'parent', member = false, ns = 'mod' } -- `mod name;` stands for name.rs
+      end
+      rule.ns = 'mod'
     elseif kind == 'import' then
-      local use = parent
-      while use:type() ~= 'use_declaration' and use:type() ~= 'extern_crate_declaration' do
-        use = use:parent()
+      if ptype == 'extern_crate_declaration' and is_field(node, 'name') and parent:field('alias')[1] then
+        return false -- `extern crate a as b` binds `b`
       end
-      local mod = use:parent():parent()
-      if mod and mod:type() == 'mod_item' then
-        return false -- not a member of the module: a use of the outer name
+      -- `use super::x;` in an inline module: the item of this file itself, visible there anyway
+      local path = ptype == 'scoped_identifier' and parent:field('path')[1]
+        or ptype == 'use_list' and parent:parent():field('path')[1]
+      path = path and text(path, source)
+      if path and path:find('super', 1, true) and relative(node, path, source) then
+        return false
       end
+      return { member = false } -- inside an inline `mod`: visible there, not an item of it
     elseif kind == 'var' then
-      local binder, alt = parent, false
-      while binder:type():find('_pattern$') do
-        alt = alt or binder:type() == 'or_pattern'
-        binder = binder:parent()
+      if btype == 'let_condition' and binder:parent():type() == 'if_expression' then
+        -- plain `if let`: bound in the block, so neither the scrutinee nor `else` sees it
+        return { scope = binder:parent():field('consequence')[1], ordered = false, private = true }
       end
-      local btype = binder:type()
-      -- parameters, match arms, `for` patterns and items are visible in their whole scope.
-      -- ponytail: so is `if let A(x) | B(x) = e`, else its two `x` would be two symbols
-      return {
-        ordered = btype == 'let_declaration' or btype == 'let_condition' and not alt,
+      -- parameters, match arms and items are visible in their whole scope; a `for` pattern from
+      -- the loop body on, a `let` after itself
+      local body = btype == 'for_expression' and binder:field('body')[1]
+      rule = {
+        ordered = btype == 'let_declaration' or btype == 'let_condition' or btype == 'for_expression',
+        from = body and select(3, body:start()) or nil,
         private = btype ~= 'const_item' and btype ~= 'static_item',
       }
+    elseif ptype == 'function_signature_item' then
+      rule.decl = true
     end
+    -- an item of an `impl`/`trait` body belongs to the type or trait: the body has no name
+    local list = parent:parent()
+    if list and list:type() == 'declaration_list' then
+      rule.recv = owner(list, source)
+    end
+    return rule
   end,
 
-  ref = function(node)
+  ref = function(node, name, source)
+    if KEYWORD[name] or name == '_' then
+      return false -- `Self`, `'static`, keywords inside macro arguments
+    end
     local parent = node:parent()
     local ptype = parent:type()
-    local outer = parent
-    while outer:type() == 'token_tree' or outer:type() == 'scoped_identifier' do
-      outer = outer:parent()
+    local top = parent
+    while UP[top:type()] do
+      top = top:parent()
     end
-    local use, list = parent, nil -- the statement a path sits in and its innermost `{...}`
-    while USE[use:type()] do
-      list = list or use:type() == 'use_list' and use
-      use = use:parent()
-    end
-    if outer:type() == 'attribute' then
+    if top:type() == 'attribute' then
       return false -- `#[cfg(test)]`, `#[test]` never name an item of the file
-    elseif list and list:parent():type() == 'scoped_use_list' and not local_path(list:parent()) then
-      return { member = true } -- `use a::{b as c, d::e}`: `b`, `d`, `e` live in `a`, not in this file
     elseif ptype == 'scoped_identifier' or ptype == 'scoped_type_identifier' then
-      if local_path(parent) and (use:type() == 'use_declaration' or ptype == 'scoped_type_identifier') then
-        return nil -- `use crate::helper`: an item of this file, or a free name
+      if is_field(node, 'name') then
+        local path = parent:field('path')[1]
+        path = path and text(path, source) or ''
+        if parent:parent():type() == 'macro_invocation' and only_keywords(path) then
+          return { ns = 'macro' } -- `crate::m!()`
+        end
+        return in_path(node, relative(node, path, source) or { member = true, recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$') })
       end
-      -- ponytail: `crate::env::set()` in a body is a member too, lexically it would bind to a
-      -- local `env`; make it lexical again once a reference can be resolved at file level only
-      return (is_field(node, 'name') or local_path(parent)) and { member = true } or nil
+    elseif ptype == 'field_expression' and is_field(node, 'field') then
+      local value = parent:field('value')[1]
+      return { member = true, recv = value:type() == 'self' and self_type(node, source) or dot_receiver(value, source) }
+    elseif ptype == 'field_initializer' and is_field(node, 'field') then
+      return { member = true, recv = literal_type(parent:parent():parent(), source) }
+    elseif ptype == 'field_pattern' and is_field(node, 'name') then
+      return { member = true, recv = literal_type(parent:parent(), source) }
+    elseif ptype == 'extern_crate_declaration' then
+      return { ns = 'mod' } -- never an item of this file
     elseif ptype == 'type_binding' then
       return is_field(node, 'name') and { member = true } or nil -- `Iterator<Item = T>`
     elseif ptype == 'label' or ptype == 'lifetime' then
@@ -129,11 +282,37 @@ return {
       return is_field(node, 'macro') and { ns = 'macro' } or nil
     elseif ptype == 'token_tree' then
       local prev, next = node:prev_sibling(), node:next_sibling()
-      local sep = prev and prev:type()
-      if sep == '.' or sep == '::' then
-        return { member = true } -- `println!("{}", v.len())`
+      local sep, after = prev and prev:type(), next and next:type()
+      if sep == '.' then
+        -- `println!("{}", v.len())`
+        local recv = prev:prev_sibling()
+        return { member = true, recv = recv and recv:type() == 'self' and self_type(node, source) or dot_receiver(recv, source) }
+      elseif sep == '::' then
+        local recv, path = prev:prev_sibling(), ''
+        while prev and (prev:type() == '::' or only_keywords(text(prev, source))) do
+          path, prev = text(prev, source) .. path, prev:prev_sibling()
+        end
+        if after == '!' and only_keywords(path) then
+          return { ns = 'macro' }
+        end
+        local rule = relative(node, path, source)
+          or { member = true, recv = recv and text(recv, source) == 'Self' and self_type(node, source) or nil }
+        if after == '::' then
+          rule.ns, rule.fallback = 'mod', true
+        end
+        return rule
+      elseif after == '::' then
+        return { ns = 'mod', fallback = true }
       end
-      return next and next:type() == '!' and { ns = 'macro' } or nil -- `m!(inner!(x))`
+      -- ponytail: no `fallback`: it would bind `vec![]` to a local `vec`, not only to an import
+      return after == '!' and { ns = 'macro' } or nil -- `m!(inner!(x))`
     end
+    -- first name of an element of `use a::{b as c, d::e}`: `b` and `d` live in `a`, not in this file
+    local prefix = top:type() == 'use_list' and top:parent():field('path')[1]
+    if prefix then
+      prefix = text(prefix, source)
+      return in_path(node, relative(node, prefix, source) or { member = true, recv = prefix:match('[%w_]+$') })
+    end
+    return in_path(node)
   end,
 }

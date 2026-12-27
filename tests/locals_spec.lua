@@ -106,6 +106,22 @@ local CASES = {
   { "zig", "repeated blk: labels are separate symbols and not the variable named blk", "fn f() u8 {\n    const blk = 1;\n    const a = blk: { break :blk blk; };\n    const b = blk: { break :blk 2; };\n    outer: for (xs) |x| { continue :outer; }\n    return a + b;\n}\n", 3, 14, "local 3:14 | 3:28" },
   { "zig", "if-expression payload in a container-level const is a local, not a member merged with the field of the same name", "const S = struct {\n    a: u8,\n    pub const Slice = if (al) |a| a else 0;\n    const W = for (xs) |q| q else 0;\n};\n", 2, 31, "local 2:31 | 2:34" },
   { "zig", "same-named payloads of sibling if/while expressions in one block are separate symbols", "fn f() void {\n    const a = if (x) |v| v else 0;\n    const b = if (y) |v| v + 1 else 1;\n    const d = while (it.next()) |v| { break v; } else 0;\n}\n", 2, 22, "local 2:22 | 2:25" },
+  { "lua", "a local of one if branch is not visible in the other branches", "local x = 0\nif c then\n  local x = 1\nelseif d then\n  print(x)\nelse\n  print(x)\nend\n", 4, 8, "file 0:6 | 4:8 6:8" },
+  { "lua", "the iterator of a for sees the outer variable, not the loop variable", "local v = {}\nfor _, v in pairs(v) do print(v) end\nprint(v)\n", 0, 6, "file 0:6 | 1:18 2:6" },
+  { "cpp", "inline method is a member found by bare name in the class and through a.area()", "struct A {\n  int w;\n  A(int w) : w(w) {}\n  int area() { return w; }\n  int twice() { return area() * 2; }\n  ~A();\n};\nA a(1);\nint q = a.area();", 8, 10, "member 3:6 | 4:23 8:10" },
+  { "cpp", "doubly qualified out-of-line definition defines the method declared in the class", "namespace geo { class Shape { int w_; public: int area(); }; }\nint geo::Shape::area() { return w_; }\n", 1, 16, "member 0:50 1:16 | " },
+  { "python", "parameter and return annotations resolve in the enclosing scope, not to the parameter of the same name", "import nodes\ndef visit(nodes: nodes.Node) -> nodes:\n    return nodes\n", 1, 17, "extern 0:7 | 1:17 1:32" },
+  { "python", "first iterable of a comprehension is the outer name, the rest is the loop variable", "def f(x):\n    return [x for x in x]\n", 0, 6, "local 0:6 | 1:23" },
+  { "javascript", "name exported after its declaration is an export", "function foo() {}\nconst bar = 1, baz = 2;\nexport { foo };\nexport default bar;\n", 0, 9, "export 0:9 | 2:9" },
+  { "javascript", "var nested several blocks deep binds at its function and merges with the parameter", "function f(a) {\n  try { if (a) { var deep = 1; var a = 2; } } catch {}\n  return deep + a;\n}\n", 2, 16, "local 0:11 1:35 | 1:12 2:16" },
+  { "typescript", "constructor parameter property is also visible by bare name", "class A {\n  constructor(private svc: S) { svc.init(); }\n  m() { return this.svc; }\n}\n", 1, 32, "member 1:22 | 1:32 2:20" },
+  { "rust", "iterable of `for x in x` is the outer x, not the loop variable", "fn f(x: Vec<i32>) { for x in x { x; } }\n", 0, 5, "local 0:5 | 0:29" },
+  { "rust", "alternatives of an or-pattern in a plain let are one symbol", "fn n(e: E) { let (E::A(x) | E::B(x)) = e; x; }\n", 0, 42, "local 0:23 0:33 | 0:42" },
+  { "go", ":= in the same scope reuses the variable", "package p\nfunc f() error {\n\ta, err := g()\n\tb, err := g()\n\t_, _ = a, b\n\treturn err\n}\n", 2, 4, "local 2:4 | 3:4 5:8" },
+  { "go", "type switch operand is the outer variable, not the alias", "package p\nfunc f(x any) int {\n\tswitch x := x.(type) {\n\tcase int:\n\t\treturn x\n\t}\n\treturn 0\n}\n", 1, 7, "local 1:7 | 2:13" },
+  { "java", "package name and import path segments are not symbols a bare name can bind to", "package util;\nimport java.util.List;\nclass A extends B { void f() { util = 1; } }\n", 2, 31, "extern  | 2:31" },
+  { "java", "constructors and new expressions belong to the class symbol", "class A {\n  A(int k) { }\n  A() { this(1); }\n  static A of() { return new A(); }\n}\n", 3, 29, "export 0:6 | 1:2 2:2 3:9 3:29" },
+  { "zig", "private container const is a member reached through its container and by bare name", "const Cfg = struct {\n    const max = 10;\n    fn g() u8 {\n        return max;\n    }\n};\nfn f() u8 {\n    return Cfg.max;\n}\n", 1, 10, "member 1:10 | 3:15 7:15" },
 }
 
 describe('language pack', function()
