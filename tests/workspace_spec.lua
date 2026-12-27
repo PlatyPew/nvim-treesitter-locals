@@ -277,6 +277,45 @@ local IMPORTS = {
     "box.h", 111, 6, "references",
     "box.cpp:1:5 box.h:111:6",
   },
+  {
+    "rust: a function re-exported from the module of its name is kept apart from that module, whichever a file uses first",
+    {
+      ["src/lib.rs"] = "pub mod parse;\npub use parse::parse;\nmod u;\n",
+      ["src/parse.rs"] = "pub fn parse() {}\npub fn it() {}\n",
+      ["src/u.rs"] = "fn t() { crate::parse(); crate::parse::it(); crate::parse(); }\n",
+    },
+    "src/lib.rs", 1, 15, "rename",
+    "lib.rs:1:15 parse.rs:0:7 u.rs:0:16 u.rs:0:52",
+  },
+  {
+    "typescript: members of an interface merged with a namespace are found on values",
+    {
+      ["a.ts"] = "export namespace Uri { export function parse(s: string) {} }\nexport interface Uri { path(): string; }\n",
+      ["b.ts"] = "import { Uri } from './a';\nfunction f(e: Uri) { e.path(); Uri.parse('a'); }\n",
+    },
+    "a.ts", 1, 23, "rename",
+    "a.ts:1:23 b.ts:1:23",
+  },
+  {
+    "javascript: a name that only a barrel file gives to a default export can be renamed",
+    {
+      ["B.js"] = "function B() {}\nexport default memo(B);\n",
+      ["i.js"] = "export { default as B } from './B';\n",
+      ["a.js"] = "import { B } from './i';\n<B/>;\n",
+    },
+    "a.js", 1, 1, "rename",
+    "a.js:0:9 a.js:1:1 i.js:0:20",
+  },
+  {
+    "javascript: a default import exported again as the default leads to the component",
+    {
+      ["Button/Button.js"] = "export default function Button() {}\n",
+      ["Button/index.js"] = "import Button from './Button';\nexport default Button;\n",
+      ["App.js"] = "import Button from './Button';\nconst a = <Button />;\n",
+    },
+    "App.js", 1, 11, "definition",
+    "Button.js:0:24",
+  },
 }
 
 local root
@@ -562,7 +601,13 @@ describe('imports', function()
       require('nvim-treesitter-locals').setup({ cross_file = true })
       vim.cmd.edit(root .. '/' .. file)
       vim.bo.filetype = vim.filetype.match({ buf = 0 })
-      assert.equals(expected, fmt(await(symbols[op], vim.api.nvim_get_current_buf(), { row, col })))
+      local buf = vim.api.nvim_get_current_buf()
+      if op == 'rename' then
+        local err, locs = await(symbols.rename, buf, { row, col }, 'zz')
+        assert.is_nil(err)
+        return assert.equals(expected, fmt(locs))
+      end
+      assert.equals(expected, fmt(await(symbols[op], buf, { row, col })))
     end)
   end
 end)

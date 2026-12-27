@@ -188,10 +188,12 @@ local function is_type(idx, file, name)
   return sym ~= nil and sym.kind ~= 'var' and sym.kind ~= 'constant' and sym.kind ~= 'field'
 end
 
---- Whether `name` is a namespace declared in `file`.
+--- Whether `name` is a namespace declared in `file`, and no class or interface as well (TypeScript).
 local function is_namespace(idx, file, name)
   local sym = defined(idx, file, name)
-  return sym ~= nil and sym.kind == 'namespace'
+  return sym ~= nil and vim.iter(sym.defs):all(function(def)
+    return (def.kind or sym.kind) == 'namespace'
+  end)
 end
 
 --- Whether members of something called `name` are defined in `file`.
@@ -310,7 +312,8 @@ locate = cached('locate', function(idx, file, i, depth)
       vim.list_extend(places, named)
       -- a default import, or `* as`: `export { default } from './Card'` leads on
       for n, other in ipairs(import.alias and not import.star and langs.group(idx.files[path].lang) == 'ecma' and idx.files[path].imports or {}) do
-        if (other.as or other.name) == 'default' then
+        -- `import Card from './Card'; export default Card`
+        if (other.as or other.name) == 'default' or (idx.files[path].exports or {})[other.name] then
           vim.list_extend(places, (locate(idx, path, n, depth)))
         end
       end
@@ -674,26 +677,30 @@ end
 --- Groups by unknown receiver: those a reference from `file` may mean.
 ---@param loc tsl.Location
 ---@return table<tsl.Group, true>, integer
+---@return boolean? unlikely one is a function of a namespace, here used on a value
 function Links:candidates(loc)
   local member = loc.vis == 'member'
-  local value = member and (loc.occ.at == 'val' or loc.occ.dot) -- no namespace: `text.compare(x)`
+  local value = member and (loc.occ.at == 'val' or loc.occ.dot)
   local key = (value and 'v' or member and 'm' or loc.occ.self and 'b' or 'f') .. '\0' .. (self.private and loc.file or '')
   local hit = self.memo[key]
   if hit then
-    return hit[1], hit[2]
+    return hit[1], hit[2], hit[3]
   end
-  local out, count = {}, 0
+  local out, count, unlikely = {}, 0, false
   for _, group in pairs(self.groups) do
     local fits = group.member == member or (loc.occ.self or self.pack.merge_exports) and group.member or member and self.embedded[group]
-    fits = fits and not (value and group.member and is_namespace(self.idx, group.file, group.owner or ''))
+    local space = value and group.member and is_namespace(self.idx, group.file, group.owner or '')
+    -- `text.compare(x)`: never one of a namespace, but in TypeScript a value can be one (`const d = ns`)
+    fits = fits and not (space and langs.group(self.idx.files[loc.file].lang) ~= 'ecma')
     if fits and not (group.private and group.file ~= loc.file) then
+      unlikely = unlikely or space
       group = root_of(group)
       count = count + (out[group] and 0 or 1)
       out[group] = true
     end
   end
-  self.memo[key] = { out, count }
-  return out, count
+  self.memo[key] = { out, count, unlikely }
+  return out, count, unlikely
 end
 
 --- What a reference is bound to: 'bound' and the groups, 'weak', 'doubt', or 'none' and an id that
@@ -1005,7 +1012,7 @@ end
 function Links:bind(loc)
   local occ = loc.occ
   local key = table.concat({
-    loc.file, loc.vis, occ.at or '', occ.own or '', loc.recv or '', occ.self or '', occ.imp or '', occ.lex and 'x' or '', occ.ns or '',
+    loc.file, loc.vis, occ.at or '', occ.own or '', loc.recv or '', occ.self or '', occ.imp or '', occ.lex and 'x' or '', occ.ns or loc.sym.ns or '',
     occ.deep and 'd' or '', table.concat(occ.via or {}, ','), table.concat(loc.vis ~= 'member' and loc.sym.imports or {}, ','),
   }, '\0')
   local hit = self.memo[key]
@@ -1044,7 +1051,8 @@ local function narrow(all, start, idx, pack)
     elseif how == 'bound' then
       links.targets = res
     else
-      links.targets, links.unsure = links:candidates(start), how
+      local fits, _, unlikely = links:candidates(start)
+      links.targets, links.unsure = fits, unlikely and 'doubt' or how
     end
   end
   local nothing = next(links.targets) == nil and not id -- no definition anywhere: all there is
@@ -1063,14 +1071,14 @@ local function narrow(all, start, idx, pack)
         keep = meet(res, links.targets)
         loc.weak = next(res, next(res)) ~= nil or nil
       else
-        local fits, count = links:candidates(loc)
+        local fits, count, unlikely = links:candidates(loc)
         if count == 0 and how == 'doubt' and pack.dir_package then
           -- Go `M{Name: 1}` where nothing has a field `Name`: the constant, if M is a map
           local top = links.groups[home(idx, loc.file) .. '\1']
           fits = top and { [top] = true } or fits
         end
         keep = nothing or meet(fits, links.targets)
-        loc.weak = (how == 'doubt' or res or count > 1) and true or nil
+        loc.weak = (how == 'doubt' or res or count > 1 or unlikely) and true or nil
       end
     end
     if keep then
@@ -1581,6 +1589,17 @@ local function left_behind(links, weak)
   return count
 end
 
+--- Whether `locs` have their name from `export { a as name } from './m'`.
+---@param idx tsl.Index
+---@param locs tsl.Location[]
+local function renamed_export(idx, locs)
+  return vim.iter(locs):any(function(loc)
+    return loc.sym.ns == 'module' and vim.iter(idx.files[loc.file].imports):any(function(import)
+      return import.as == loc.name and import.item ~= loc.name
+    end)
+  end)
+end
+
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
 --- other definitions that may have to be renamed as well.
@@ -1616,7 +1635,7 @@ function M.rename(bufnr, pos, new_name, cb)
           return o.imp ~= nil and index.resolve(idx, path, idx.files[path].imports[o.imp].path)[file] ~= nil
         end)
       end
-    elseif links and next(links.targets) == nil or #sym.defs == 0 and not links then
+    elseif links and next(links.targets) == nil and not renamed_export(idx, locs) or #sym.defs == 0 and not links then
       return cb(('No definition of "%s" found; not renaming'):format(sym.name))
     elseif links and vim.tbl_count(links.targets) > 1 then
       return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, vim.tbl_count(links.targets)))
