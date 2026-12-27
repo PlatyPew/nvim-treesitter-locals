@@ -53,3 +53,66 @@ describe('locals.analyze', function()
     assert.equals('export 4:0 | 5:6', sym('lua', src, 5, 6))
   end)
 end)
+
+-- Language packs: { language, behaviour, source, row, col, expected symbol at that position }.
+local CASES = {
+  { "c", "local variable is not the struct field of the same name", "struct S { int count; };\nvoid f(struct S *s) {\n  int count = 0;\n  s->count = count;\n}\n", 2, 6, "local 2:6 | 3:13" },
+  { "c", "goto resolves to the label, not the variable of the same name", "void f(void) {\n  int out = 0;\n  goto out;\nout:\n  return;\n}\n", 2, 7, "local 3:0 | 2:7" },
+  { "c", "prototype parameter does not capture the global of the same name", "int add(int a, int b);\nint a;\nint g(void) { return a; }\n", 2, 21, "export 1:4 | 2:21" },
+  { "c", "global variable is not the struct tag of the same name", "struct config { int v; };\nstruct config config;\nint g(void) { return config.v; }\n", 2, 21, "export 1:14 | 2:21" },
+  { "c", "prototype inside a function body is the global function, not a local", "void g(void) {\n  int helper(int m);\n  helper(1);\n}\nint helper(int m) { return m; }\n", 2, 2, "export 1:6 4:4 | 2:2" },
+  { "cpp", "constructor parameter is not the member it initializes", "struct A {\n  int w;\n  A(int w) : w(w) {}\n  int area() { return w; }\n  int twice() { return area() * 2; }\n  ~A();\n};\nA a(1);\n", 2, 8, "local 2:8 | 2:15" },
+  { "cpp", "local is not the qualified name std::move", "void f() { int move = 1; std::move(move); }\n", 0, 15, "local 0:15 | 0:35" },
+  { "cpp", "parameter of an out-of-line method is visible in its body", "struct A { void f(int x); int v; static int count; };\nvoid A::f(int x) { use(x); }\nint A::count = 0;\nint count;\nA::~A() {}\n", 1, 23, "local 1:14 | 1:23" },
+  { "cpp", "local object built with constructor arguments is an ordered local variable, not a function declaration", "void g(int n) {\n  use(s);\n  std::string s(n);\n  s.size();\n}\nint s;\n", 3, 2, "local 2:14 | 3:2" },
+  { "cpp", "namespace alias defines the alias and does not define std", "namespace fs = std::filesystem;\nfs::path p;\nstd::string s;\n", 0, 15, "extern  | 0:15 2:0" },
+  { "python", "attribute and keyword argument are not the parameter of the same name", "class A:\n    def run(self, value):\n        self.value = value\n        return helper(value=value)\n", 1, 18, "local 1:18 | 2:21 3:28" },
+  { "python", "class field is invisible inside a method (bare name resolves to the module variable)", "x = 0\nclass A:\n    x = 1\n    y = x\n    def m(self):\n        return x\n", 5, 15, "export 0:0 | 5:15" },
+  { "python", "assignments nested deep under `global` (if/for/try/with/except) bind the module variable, not a new local", "cache = None\ndef get():\n    global cache\n    if cache is None:\n        for c in cands:\n            try:\n                with open(c) as f:\n                    cache = f\n            except OSError:\n                cache = 0\n    return cache\n", 7, 20, "export 0:0 7:20 9:16 | 2:11 3:7 10:11" },
+  { "python", "default parameter value is a reference to the outer name, not a parameter", "DEFAULT = 1\ndef f(a=DEFAULT, b: int = DEFAULT):\n    return a\n", 0, 0, "export 0:0 | 1:8 1:26" },
+  { "python", "typed **kwargs is a parameter, not a free name", "def f(*args: int, **kwargs: str):\n    return args, kwargs\n", 1, 17, "local 0:20 | 1:17" },
+  { "javascript", "constructor parameter is not the this.name field of the same name", "class A {\n  constructor(name) { this.name = name; }\n  size() { const size = 2; return this.size() + size + this.name; }\n}\n", 1, 14, "local 1:14 | 1:34" },
+  { "javascript", "original name of an aliased import binds nothing in this file", "import def, { orig as alias } from './m';\nconst helper = 1;\nexport const pub = helper + def + alias;\norig;\n", 3, 0, "extern  | 3:0" },
+  { "javascript", "var declared in a block is visible in the whole function", "function f(c) {\n  if (c) { var y = 1; }\n  return y;\n}\n", 2, 9, "local 1:15 | 2:9" },
+  { "javascript", "require() binding is an import, not an export of this file", "const fs = require('node:fs');\nconst { join, sep: s } = require('node:path');\nfunction go() { return fs.readFileSync(join(s)); }\n", 0, 6, "extern 0:6 | 2:23" },
+  { "javascript", "broken code whose root is an ERROR node does not throw", "const a: T<X, Y> = {\n  ...o,\n  k: (i, s) => {\n", 0, 6, "extern  | 0:6" },
+  { "tsx", "JSX attribute name is the props member, not the variable of the same name", "function Child({ t }: { t: number }) { return null; }\nconst t = 2;\nexport const e = <Child t={t}></Child>;\n", 2, 24, "member 0:24 | 2:24" },
+  { "tsx", "component is referenced by opening and closing tags; unexported in a module is file-private", "function Child({ t }: { t: number }) { return null; }\nconst t = 2;\nexport const e = <Child t={t}></Child>;\n", 0, 9, "file 0:9 | 2:18 2:32" },
+  { "tsx", "lowercase JSX tag is not the variable of the same name", "import { useForm } from './f';\nexport function C({ label }) {\n  const form = useForm();\n  return <form onSubmit={form.submit}><label>{label}</label><input /></form>;\n}\n", 2, 8, "local 2:8 | 3:25" },
+  { "tsx", "JSX namespace name parts are not variables", "const href = 1, svg = 2;\nconst e = <svg:rect xlink:href=\"a\" />;\n", 0, 6, "export 0:6 | " },
+  { "tsx", "type parameter of a function is local to it", "import x from './x';\ntype P<T> = { items: T[] };\nexport function List<T>({ items }: P<T>) { return <ul>{items.length}</ul>; }\n", 2, 21, "local 2:21 | 2:37" },
+  { "typescript", "type annotation and implements clause reach the interface declaration", "interface S { area(): number }\nclass K<T> implements S {\n  private name: T;\n  area() { return 1; }\n}\nconst name = 1;\nlet s: S = new K();\ns.area();\n", 6, 7, "export 0:10 | 1:22 6:7" },
+  { "typescript", "method call links interface signature and class method as one member", "interface S { area(): number }\nclass K<T> implements S {\n  private name: T;\n  area() { return 1; }\n}\nconst name = 1;\nlet s: S = new K();\ns.area();\n", 7, 2, "member 0:14 3:2 | 7:2" },
+  { "typescript", "constructor parameter property is the field reached by this.svc, apart from another method's parameter", "class A {\n  constructor(private readonly svc: S, svc2: S) {}\n  f(svc: S) { return this.svc ?? svc; }\n}\nenum E { A }\nconst A = E.A;\n", 2, 26, "member 1:31 | 2:26" },
+  { "typescript", "infer name inside a function type is bound by the conditional type, not a same-named value", "type Ret<T> = T extends (...args: infer A) => infer U ? [A, U] : never;\nconst U = 2;\n", 0, 60, "local 0:52 | 0:60" },
+  { "typescript", "tuple element label is not the variable of the same name", "const first = 1;\ntype Tup = [first: string, second?: number];\nfirst;\n", 0, 6, "export 0:6 | 2:0" },
+  { "rust", "struct field is not the local of the same name", "struct P { x: i32 }\nfn f(p: P) -> i32 {\n  let x = 1;\n  p.x + x\n}\n", 2, 6, "local 2:6 | 3:8" },
+  { "rust", "bare call inside an impl resolves to the free function, not the same-named method", "struct P;\nimpl P {\n  fn len(&self) -> usize { len() }\n}\nfn len() -> usize { 0 }\nfn g(p: P) { p.len(); len(); P::len(&p); }\n", 4, 3, "export 4:3 | 2:27 5:22" },
+  { "rust", "crate::env in a body is not the parameter env", "mod env;\nfn f(env: i32) -> i32 {\n  crate::env::set();\n  env\n}\n", 1, 5, "local 1:5 | 3:2" },
+  { "rust", "upper-case name in a tuple pattern refers to the constant instead of binding a new local", "const A: i32 = 1;\nfn f(t: (i32, i32)) -> i32 {\n  match t { (A, x) => x, _ => A }\n}\n", 0, 6, "export 0:6 | 2:13 2:30" },
+  { "rust", "macro name, method call inside macro arguments and locals of the same names stay apart", "macro_rules! info { () => {} }\nfn f(v: Vec<i32>) {\n  let len = 1;\n  let info = 2;\n  info!(\"{}\", v.len(), len, info);\n}\n", 3, 6, "local 3:6 | 4:28" },
+  { "go", "struct field is not the local of the same name", "package p\ntype Point struct{ X, name int }\nfunc f(p Point) int {\n\tname := 1\n\treturn p.name + name\n}\n", 4, 10, "member 1:22 | 4:10" },
+  { "go", "struct literal key is a field (also elided []Point{{X: X}}), map key and values stay the local", "package p\ntype Point struct{ X int }\nfunc f() {\n\tX := 1\n\t_ = Point{X: X}\n\t_ = map[int]int{X: X}\n\t_ = []Point{{X: X}}\n\t_ = map[int][]int{X: {X: X}}\n}\n", 3, 1, "local 3:1 | 4:14 5:17 5:20 6:17 7:19 7:23 7:26" },
+  { "go", "shadowing := initializer refers to the outer variable", "package p\nfunc f() int {\n\tx := 1\n\t{\n\t\tx := x + 1\n\t\t_ = x\n\t}\n\treturn x\n}\n", 2, 1, "local 2:1 | 4:7 7:8" },
+  { "go", "type parameters (type, receiver, func) are not the top-level type of the same name", "package p\ntype T int\ntype List[T any] struct{ items []T }\nfunc (l *List[T]) Push(x T) {}\nfunc Map[T any](x T) T { return x }\nvar _ T\n", 1, 5, "export 1:5 | 5:6" },
+  { "go", "package in a parameter type is not the parameter of the same name", "package p\nimport \"net/url\"\nfunc f(url string, v url.Values) string {\n\t_ = v\n\treturn url\n}\n", 2, 7, "local 2:7 | 4:8" },
+  { "java", "this.field is not the constructor parameter of the same name", "class A {\n  int count;\n  A(int count) { this.count = count; }\n  int get() { return count; }\n}\n", 2, 22, "member 1:6 | 2:22 3:21" },
+  { "java", "method call is not the local variable of the same name", "class A {\n  int size() { return 1; }\n  void f() {\n    int size = size();\n    g(size, size());\n  }\n}\n", 3, 15, "member 1:6 | 3:15 4:12" },
+  { "java", "use before a local declaration binds the field, not the later local", "class A {\n  int x;\n  void f() {\n    x = 1;\n    int x = 2;\n    x++;\n  }\n}\n", 3, 4, "member 1:6 | 3:4" },
+  { "java", "label is not the variable of the same name", "class A { void f(int outer) {\n  outer: while (true) { if (outer > 0) break outer; else continue outer; }\n} }\n", 1, 2, "local 1:2 | 1:45 1:66" },
+  { "java", "switch pattern variable does not leak into a later case rule (field of the same name)", "class A { Object c; int f(Object o) {\n  return switch (o) {\n    case String c -> c.length();\n    case Integer c -> c + 1;\n    default -> c.hashCode();\n  };\n} }\n", 4, 15, "member 0:17 | 4:15" },
+  { "zig", "assignment in a nested block refers to the outer local instead of defining a new one", "var g: u8 = 0;\nfn f() void {\n    var n: u8 = 0;\n    {\n        n = 1;\n        g += n;\n    }\n    _ = n;\n}\n", 2, 8, "local 2:8 | 4:8 5:13 7:8" },
+  { "zig", "struct field and .x initializer/access are not the local or parameter of the same name", "const Point = struct {\n    x: i32,\n    pub fn init(x: i32) Point {\n        return Point{ .x = x };\n    }\n    fn get(self: Point) i32 {\n        return self.x;\n    }\n};\nfn main() void {\n    const x: i32 = 5;\n    var p = Point.init(x);\n    p.x = x;\n    _ = p.get();\n}\n", 10, 10, "local 10:10 | 11:23 12:10" },
+  { "zig", "repeated blk: labels are separate symbols and not the variable named blk", "fn f() u8 {\n    const blk = 1;\n    const a = blk: { break :blk blk; };\n    const b = blk: { break :blk 2; };\n    outer: for (xs) |x| { continue :outer; }\n    return a + b;\n}\n", 3, 14, "local 3:14 | 3:28" },
+  { "zig", "if-expression payload in a container-level const is a local, not a member merged with the field of the same name", "const S = struct {\n    a: u8,\n    pub const Slice = if (al) |a| a else 0;\n    const W = for (xs) |q| q else 0;\n};\n", 2, 31, "local 2:31 | 2:34" },
+  { "zig", "same-named payloads of sibling if/while expressions in one block are separate symbols", "fn f() void {\n    const a = if (x) |v| v else 0;\n    const b = if (y) |v| v + 1 else 1;\n    const d = while (it.next()) |v| { break v; } else 0;\n}\n", 2, 22, "local 2:22 | 2:25" },
+}
+
+describe('language pack', function()
+  for _, case in ipairs(CASES) do
+    local lang, name, src, row, col, expected = unpack(case)
+    it(lang .. ': ' .. name, function()
+      assert.equals(expected, sym(lang, src, row, col))
+    end)
+  end
+end)
