@@ -19,20 +19,27 @@ local CONTAINERS = {
 
 local text = vim.treesitter.get_node_text
 
+local last = {} -- the tree `file_alias` read last, and what it found
+
 --- Name bound to the file itself, `L` in `const L = @This();` at the top level.
--- ponytail: only looked for above the first function, where it conventionally is; scanning the
--- whole file for every method would be quadratic.
+-- Asked for every top-level function and field, so the scan is remembered. A freed tree can leave its
+-- id to the next one: the text (or the buffer and its tick) has to be the same too.
 local function file_alias(root, source)
+  local id, tick = root:id(), type(source) == 'number' and vim.api.nvim_buf_get_changedtick(source) or 0
+  if last.id == id and last.source == source and last.tick == tick then
+    return last.alias
+  end
+  last = { id = id, source = source, tick = tick }
   for child in root:iter_children() do
-    if child:type() == 'function_declaration' then
-      return nil
-    elseif child:type() == 'variable_declaration' then
+    if child:type() == 'variable_declaration' then
       local value = child:named_child(child:named_child_count() - 1)
       if value and text(value, source) == '@This()' then
-        return text(child:named_child(0), source)
+        last.alias = text(child:named_child(0), source)
+        break
       end
     end
   end
+  return last.alias
 end
 
 --- Name members declared by `decl` are reached through: `S` for `const S = struct {...};` and for
@@ -64,9 +71,12 @@ local function is_file_method(decl, source)
   for child in decl:iter_children() do
     if child:type() == 'parameters' then
       local param = child:named_child(0)
-      local ptype = param and text(param, source):match('^[^:]+:[%s*]*(.+)$') -- without pointer stars
-      ptype = ptype and ptype:gsub('^const%s+', '')
-      return ptype ~= nil and (ptype == '@This()' or ptype == file_alias(decl:parent(), source))
+      local ptype = param and param:field('type')[1]
+      while ptype and (ptype:type() == 'pointer_type' or ptype:type() == 'nullable_type') do
+        ptype = ptype:named_child(ptype:named_child_count() - 1) -- `L` of `*align(4) const L`
+      end
+      local name = ptype and text(ptype, source)
+      return name ~= nil and (name == '@This()' or name == file_alias(decl:parent(), source))
     end
   end
   return false
@@ -88,14 +98,14 @@ return {
   -- `const x = @import("x.zig");`, `const T = @import("m.zig").T;` (also `const U = ...T;`).
   -- An import used in place (`@import("m.zig").f()`) goes by its own text, see `ref`.
   imports = [[
-    (variable_declaration (identifier) @import.name
+    (variable_declaration (identifier) @import.alias
       [(builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path)))
        (field_expression
          object: (builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path)))
          member: (identifier) @import.item)]
       (#eq? @_f "@import"))
     (field_expression
-      object: (builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path))) @import.name
+      object: (builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path))) @import.alias
       (#eq? @_f "@import"))
   ]],
   declare = 'const %s = %s;',
@@ -109,6 +119,7 @@ return {
     end
   end,
   qualified = true,
+  packages = true, -- `@import("std")`
   keywords = 'addrspace align allowzero and anyframe anytype asm break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable var volatile while',
 
   def = function(node, kind, name, source)

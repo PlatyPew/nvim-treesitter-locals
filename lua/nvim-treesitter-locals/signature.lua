@@ -4,6 +4,7 @@
 
 local api = vim.api
 local ts = vim.treesitter
+local locals = require('nvim-treesitter-locals.locals')
 local symbols = require('nvim-treesitter-locals.symbols')
 local langs = require('nvim-treesitter-locals.lang')
 
@@ -45,10 +46,25 @@ local function callee_name(node)
   return node
 end
 
+--- The type a C++ variable is constructed from, for the list in `T name(1, 2)`.
+---@param list TSNode
+---@return TSNode?
+local function constructed(list)
+  local declarator = list:parent()
+  local kind = declarator and declarator:type()
+  local declaration = declarator and declarator:parent()
+  -- `T name(a)` in a function parses as the prototype of a function, which nobody writes there
+  if declaration and declaration:type() == 'declaration'
+    and (kind == 'init_declarator' or kind == 'function_declarator' and declaration:parent():type() == 'compound_statement') then
+    return declaration:field('type')[1]
+  end
+end
+
 --- The innermost call whose argument list is open at `pos`.
 ---@param bufnr integer
 ---@param pos integer[]
----@return { name: integer[], active: integer, recv: boolean, keyword: string? }?
+---@return { name: integer[], active: integer, count: integer, recv?: string, keyword: string? }?
+---  `count`: arguments written so far; `recv`: last name of the object a method is called on, or its text
 local function find_call(bufnr, pos)
   local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
   if not ok or not parser then
@@ -90,6 +106,8 @@ local function find_call(bufnr, pos)
     local list, callee = node:parent(), nil
     if sib and langs.is_field(list, 'arguments') then
       callee = list:parent()
+    elseif sib and constructed(list) then
+      callee = constructed(list)
     elseif sib and sib:prev_sibling() and sib:prev_sibling():named() then
       callee = sib:prev_sibling() -- unfinished call: the tokens lie flat in an ERROR node
     end
@@ -97,10 +115,24 @@ local function find_call(bufnr, pos)
     if name then
       local sep = name:prev_sibling()
       local keyword = node:named() and node:field('name')[1]
+      local object = sep and not sep:named() and sep:type() ~= '::' and sep:prev_sibling()
+      if object and ts.get_node_text(sep, bufnr) == '.' and vim.bo[bufnr].filetype == 'lua' then
+        object = nil -- `a.f(x)` passes no self
+      end
+      local recv = object and ts.get_node_text(object, bufnr) or nil
+      -- the rest of the arguments, to tell overloads apart
+      local count, after = commas + (node:type() ~= '(' and 1 or 0), node:next_sibling()
+      while after and after:type() ~= ')' do
+        if after:type() == ',' or after:named() and count == 0 then
+          count = count + 1
+        end
+        after = after:next_sibling()
+      end
       return {
         name = { name:start() },
         active = commas,
-        recv = sep ~= nil and not sep:named() and sep:type() ~= '::',
+        count = count,
+        recv = recv and (recv:match('^[%w_.]*%.([%w_]+)$') or recv),
         keyword = keyword and ts.get_node_text(keyword, bufnr) or nil,
       }
     end
@@ -172,62 +204,145 @@ local function holds_function(after)
   return value:find('^function') ~= nil or value:find('^%b()[^\n{;]-=>') ~= nil
 end
 
+--- Where the text of a line in front of a declared name starts to be about that name: after an
+--- opening `class K {`, a finished statement, or the entry before it in a list.
+---@param head string
+---@return string
+local function own_head(head)
+  head = head:gsub('^.*[{};]', '')
+  local flat = head
+  for _, pair in ipairs({ '%b()', '%b[]', '%b<>' }) do -- commas in these separate something else
+    flat = flat:gsub(pair, function(s)
+      return ('x'):rep(#s)
+    end)
+  end
+  return head:sub(#(flat:match('^.*,') or '') + 1)
+end
+
+--- The signature a definition's text gives.
+---@param loc tsl.Location
+---@param call table see find_call
+---@param bufnr integer
+---@param constructor? boolean
+---@return tsl.Signature?, boolean? variadic
+local function describe(loc, call, bufnr, constructor)
+  if not loc.range then
+    return nil
+  end
+  local last = math.min(math.max(loc.range[2], loc.row), loc.row + MAX_LINES)
+  local lines = symbols.read_lines(loc.file, loc.bufnr, loc.row, last)
+  local ft = vim.bo[bufnr].filetype
+  -- Rust has `'a` lifetimes and no default values, so a quote never opens a string there
+  local quotes = ft == 'rust' and '"' or '"\'`'
+  local text = table.concat(lines, '\n')
+  local close = scan(text, loc.col + 1, quotes)
+  -- what precedes the declaration on its line (`class K {`, `impl S {`) is not part of it
+  local head = collapse(own_head(text:sub(1, loc.col)):gsub('^%s+', ''))
+  local record = head:find('%f[%w]record%s*$') -- its header declares the constructor
+  if not close or not (constructor or record or CALLABLE[loc.kind] or holds_function(text:sub(loc.end_col + 1))) then
+    return nil
+  end
+  -- a return type follows on the same line and ends where the body starts
+  local rest = text:sub(close + 1):match('^[^\n]*')
+  local ret = rest:match('^(.-)%s*:%s*$') or rest:match('^(.-)%s*[{;]')
+  ret = (ret or rest:match('^(.-)%s*=>') or rest:match('^%s*%->.*') or ''):gsub('%s*=>.*$', '')
+  if ft == 'lua' or head:find('^#') then -- the body of a one-line function or macro
+    ret = ''
+  end
+  local label = head .. collapse(text:sub(loc.col + 1, close)) .. collapse(ret)
+
+  local _, params = scan(label, #head + 1, quotes)
+  params = params or {}
+  local self = params[1] and label:sub(params[1][1], params[1][2])
+  -- `K.scale(k, 2)` passes the object itself
+  local through_type = ft ~= 'lua' and (call.recv == loc.recv or call.imports[call.recv])
+  if self and is_self(self) and (constructor or call.recv and (not through_type or self:find('^cls'))) then
+    table.remove(params, 1)
+  end
+  local named, variadic
+  for i, p in ipairs(params) do
+    local param = label:sub(p[1], p[2])
+    if call.keyword and param:match('^%**([%w_]+)') == call.keyword then
+      named = i - 1
+    end
+    -- `*args`, `...`, `xs ...int` take every further argument
+    if not variadic and (param:find('^%*[^*]') or param:find('...', 1, true)) then
+      variadic = i - 1
+    end
+    params[i] = { p[1] - 1, p[2] }
+  end
+  local active = named or variadic and math.min(call.active, variadic) or call.active
+  return { label = label, parameters = params, active = active, loc = loc }, variadic ~= nil
+end
+
+--- Constructors in the body of the class at `loc`. Read from the syntax tree of its file: many are
+--- no definitions of a name of their own.
+---@param loc tsl.Location
+---@param lang string
+---@return tsl.Location[]
+local function constructors(loc, lang)
+  local found = {}
+  if not loc.range or loc.vis == 'extern' then
+    return found
+  end
+  local lines = symbols.read_lines(loc.file, loc.bufnr, 0, loc.range[2])
+  local text = table.concat(lines, '\n') .. '\n'
+  local names = { constructor = true, __init__ = true, [loc.name] = true }
+  local root = ts.get_string_parser(text, lang):parse()[1]:root()
+  local name = root:named_descendant_for_range(loc.row, loc.col, loc.row, loc.end_col)
+  local body = name and name:parent():field('body')[1]
+  local function visit(node)
+    for child in node:iter_children() do
+      local named = child:field('parameters')[1] and (child:field('name')[1] or child:field('declarator')[1])
+      if named and names[ts.get_node_text(named, text)] then
+        local row, col, _, end_col = named:range()
+        found[#found + 1] = vim.tbl_extend('force', loc, { row = row, col = col, end_col = end_col, range = { row, (child:end_()) } })
+      elseif not child:field('body')[1] or child:type():find('template') then -- not into nested classes and methods
+        visit(child)
+      end
+    end
+  end
+  if body then
+    visit(body)
+  end
+  return found
+end
+
 --- Signature of the function called around `pos`.
 ---@param bufnr integer
 ---@param pos integer[] {row, col}, 0-based byte column
 ---@param cb fun(sig: tsl.Signature?)
 function M.signature(bufnr, pos, cb)
   local call = find_call(bufnr, pos)
-  if not call then
+  local analysis = call and locals.get(bufnr, call.name)
+  if not call or not analysis then
     return cb(nil)
   end
+  call.imports = {}
+  for _, import in ipairs(analysis.imports) do
+    call.imports[import.name or ''] = true
+  end
   symbols.definition(bufnr, call.name, function(locs)
-    local loc = vim.iter(locs):find(function(l)
-      return CALLABLE[l.kind]
-    end) or locs[1]
-    if not loc or not loc.range then
-      return cb(nil)
-    end
-    local last = math.min(math.max(loc.range[2], loc.row), loc.row + MAX_LINES)
-    local lines = symbols.read_lines(loc.file, loc.bufnr, loc.row, last)
-    local ft = vim.bo[bufnr].filetype
-    -- Rust has `'a` lifetimes and no default values, so a quote never opens a string there
-    local quotes = ft == 'rust' and '"' or '"\'`'
-    local text = table.concat(lines, '\n')
-    local close = scan(text, loc.col + 1, quotes)
-    if not close or not (CALLABLE[loc.kind] or holds_function(text:sub(loc.end_col + 1))) then
-      return cb(nil)
-    end
-    -- a return type follows on the same line and ends where the body starts
-    local rest = text:sub(close + 1):match('^[^\n]*')
-    local ret = rest:match('^(.-)%s*:%s*$') or rest:match('^(.-)%s*[{;]')
-    ret = (ret or rest:match('^(.-)%s*=>') or rest:match('^%s*%->.*') or ''):gsub('%s*=>.*$', '')
-    -- what precedes the declaration on its line (`class K {`, `impl S {`) is not part of it
-    local head = collapse(text:sub(1, loc.col):gsub('^.*[{};]', ''):gsub('^%s+', ''))
-    if ft == 'lua' or head:find('^#') then -- the body of a one-line function or macro
-      ret = ''
-    end
-    local label = head .. collapse(text:sub(loc.col + 1, close)) .. collapse(ret)
-
-    local _, params = scan(label, #head + 1, quotes)
-    params = params or {}
-    if call.recv and params[1] and is_self(label:sub(params[1][1], params[1][2])) then
-      table.remove(params, 1)
-    end
-    local named, variadic
-    for i, p in ipairs(params) do
-      local param = label:sub(p[1], p[2])
-      if call.keyword and param:match('^%**([%w_]+)') == call.keyword then
-        named = i - 1
+    local best, score
+    local function consider(loc, constructor)
+      local sig, variadic = describe(loc, call, bufnr, constructor)
+      if sig then
+        -- the overload with this many parameters, else one with room for the arguments, else the first
+        local fits = #sig.parameters == call.count and 3 or (#sig.parameters > call.count or variadic) and 2 or 1
+        if not best or fits > score then
+          best, score = sig, fits
+        end
       end
-      -- `*args`, `...`, `xs ...int` take every further argument
-      if not variadic and (param:find('^%*[^*]') or param:find('...', 1, true)) then
-        variadic = i - 1
-      end
-      params[i] = { p[1] - 1, p[2] }
     end
-    local active = named or variadic and math.min(call.active, variadic) or call.active
-    cb({ label = label, parameters = params, active = active, loc = loc })
+    for _, loc in ipairs(locs) do
+      consider(loc)
+    end
+    for _, loc in ipairs(best and {} or locs) do
+      for _, constructor in ipairs(constructors(loc, analysis.lang)) do
+        consider(constructor, true)
+      end
+    end
+    cb(best)
   end)
 end
 

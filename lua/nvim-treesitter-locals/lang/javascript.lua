@@ -16,19 +16,6 @@ local ecma = [[
   (class name: (_) @local.definition.class)
   (variable_declarator name: (identifier) @local.definition.function value: [(arrow_function) (function_expression)])
   (import_clause (identifier) @local.definition.import)
-  (variable_declarator
-    name: [
-      (identifier) @local.definition.import
-      (object_pattern [
-        (shorthand_property_identifier_pattern) @local.definition.import
-        (pair_pattern value: (identifier) @local.definition.import)
-      ])
-    ]
-    value: [
-      (call_expression function: (identifier) @_f)
-      (await_expression (call_expression function: (import)))
-    ]
-    (#eq? @_f "require"))
   (export_specifier alias: (identifier) @local.definition.var)
   (namespace_export (identifier) @local.definition.var)
 
@@ -68,8 +55,8 @@ local imports = [[
   (export_statement source: (string) @import.path)
   (import_statement
     (import_clause [
-      (identifier) @import.name
-      (namespace_import (identifier) @import.name)
+      (identifier) @import.alias
+      (namespace_import (identifier) @import.alias)
       (named_imports (import_specifier name: (_) @import.name !alias))
       (named_imports (import_specifier name: (_) @import.item alias: (identifier) @import.name))
     ])
@@ -77,13 +64,17 @@ local imports = [[
   (export_statement
     (export_clause (export_specifier name: (_) @import.name))
     source: (string) @import.path)
+  (export_statement (namespace_export (identifier) @import.alias) source: (string) @import.path)
+  (assignment_expression left: (_) @_l right: [(identifier) (object)] @export (#eq? @_l "module.exports"))
+  (export_statement value: [(identifier) (object)] @export)
+  (export_statement "default" declaration: (_ name: (_) @export))
   (call_expression
     function: [(import) (identifier) @_f]
     arguments: (arguments . [(string) (template_string)] @import.path)
     (#eq? @_f "require"))
   (variable_declarator
     name: [
-      (identifier) @import.name
+      (identifier) @import.alias
       (object_pattern (shorthand_property_identifier_pattern) @import.name)
       (object_pattern (pair_pattern key: (_) @import.item value: (identifier) @import.name))
     ]
@@ -129,22 +120,30 @@ local NAMED = {
   class_declaration = 'name',
   abstract_class_declaration = 'name',
   interface_declaration = 'name',
-  public_field_definition = 'name',
-  field_definition = 'property',
-  property_signature = 'name',
-  pair = 'key',
 }
-local SAME_KEYS = set('Partial Required Readonly Pick Omit') -- `Partial<T>` has the keys of `T`
+local KEYED = { pair = 'key', property_signature = 'name', public_field_definition = 'name', field_definition = 'property' }
+-- `Partial<T>` has the keys of `T`, and so have the elements of `Array<T>`
+local SAME_KEYS = set('Partial Required Readonly Pick Omit Array ReadonlyArray')
 
---- Name of the type whose keys a literal annotated with `node` has: `P` for `P`, `ns.P`, `P<X>`.
+local function is_nullish(node, source)
+  return node ~= nil and node:type() == 'literal_type' and text(node, source):find('^[nu]') ~= nil -- null, undefined
+end
+
+--- Name of the type whose keys a literal annotated with `node` has: `P` for `P`, `ns.P`, `P<X>`,
+--- `P | null` and, for the elements of an array, `P[]`.
 local function type_name(node, source)
-  if node and node:type() == 'type_annotation' then
-    node = node:named_child(0)
-  end
   while node and node:type() ~= 'type_identifier' do
-    local name = node:field('name')[1]
-    local args = node:field('type_arguments')[1]
-    node = args and SAME_KEYS[text(name, source)] and args:named_child(0) or name
+    local t = node:type()
+    if t == 'type_annotation' or t == 'array_type' or t == 'readonly_type' then
+      node = node:named_child(0)
+    elseif t == 'union_type' then
+      local a, b = node:named_child(0), node:named_child(1)
+      node = is_nullish(b, source) and a or is_nullish(a, source) and b or nil
+    else
+      local name = node:field('name')[1]
+      local args = node:field('type_arguments')[1]
+      node = args and SAME_KEYS[text(name, source)] and args:named_child(0) or name
+    end
   end
   local name = node and text(node, source)
   return name ~= 'Record' and name or nil
@@ -162,12 +161,25 @@ local function is_freeze(args, source)
   return fn and fn:type() == 'member_expression' and text(fn, source) == 'Object.freeze'
 end
 
+--- What is known about the tree of `node`, kept for the last tree: the hooks ask for every name.
+local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string> }
+local function tree_info(node)
+  local root = node:tree():root()
+  if not (last.root and last.root:equal(root)) then
+    last = { root = root, spaces = {}, paths = {}, owners = {} }
+  end
+  return last
+end
+
 --- Name the members of an object, type literal or class body are reached through: `a` for
---- `const a = { k: 1 }` and `x.a = { k: 1 }`, the type for `const a: T = { k: 1 }`. A literal
---- without a name is an owner of its own, told by its position.
-local function owner(body, source)
+--- `const a = { k: 1 }` and `x.a = { k: 1 }`, the type for `const a: T = { k: 1 }`, `a.b` for the
+--- inner one of `const a = { b: { k: 1 } }`. A literal without a name is an owner of its own, told
+--- by its position.
+local owner
+
+local function find_owner(body, source)
   local literal = body:type() == 'object'
-  local node = body:parent()
+  local node, element = body:parent(), false
   while true do
     local t = node:type()
     local up = node:parent()
@@ -176,6 +188,8 @@ local function owner(body, source)
       if name then
         return name
       end
+    elseif literal and t == 'array' then
+      element = true
     elseif is_freeze(node, source) then
       up = up:parent()
     elseif not (WRAPPER[t] or t == 'class' and not node:field('name')[1]) then
@@ -183,15 +197,24 @@ local function owner(body, source)
     end
     node = up
   end
-  local typed = literal and type_name(node:field('type')[1], source)
+  local t = node:type()
+  -- not every node is asked for its type: an argument list can have thousands of children
+  local typed = literal and (NAMED[t] or KEYED[t] or PARAM[t]) and type_name(node:field('type')[1], source)
   if typed then
     return typed
   end
-  local field = NAMED[node:type()]
+  local field = not element and (NAMED[t] or KEYED[t])
   local name = field and node:field(field)[1]
   if name and name:child_count() == 0 then
-    return text(name, source)
-  elseif node:type() == 'assignment_expression' then
+    local holder = KEYED[t] and node:parent()
+    if not holder then
+      return text(name, source)
+    elseif BODY[holder:type()] then
+      local path = owner(holder, source) .. '.' .. text(name, source)
+      tree_info(node).paths[path] = true -- for the ref hook, which runs after all definitions
+      return path
+    end
+  elseif t == 'assignment_expression' and not element then
     -- `P.prototype = {}` gives `P`, `module.exports = {}` gives `exports`
     local left = last_name(node:field('left')[1], source)
     if left then
@@ -200,6 +223,13 @@ local function owner(body, source)
   end
   local row, col = body:start()
   return '@' .. row .. ':' .. col
+end
+
+-- Every key asks, and every answer needs those of the literals around it.
+function owner(body, source)
+  local owners, id = tree_info(body).owners, body:id()
+  owners[id] = owners[id] or find_owner(body, source)
+  return owners[id]
 end
 
 --- Owner of the members set on `this` at `node`: the class, the object, or the constructor function.
@@ -224,6 +254,16 @@ local function this_owner(node, source)
   end
 end
 
+--- `a.b` for the expression `a.b`, with the owner of `this` in its place; nil when it is no path.
+local function path_of(node, source)
+  local t = node:type()
+  if t == 'member_expression' then
+    local base = path_of(node:field('object')[1], source)
+    return base and base .. '.' .. text(node:field('property')[1], source)
+  end
+  return t == 'this' and this_owner(node, source) or t == 'identifier' and text(node, source) or nil
+end
+
 --- `P` when `node` is the `name` of `P.prototype.name`.
 local function prototype_owner(node, source)
   local object = node:parent():field('object')[1]
@@ -231,6 +271,15 @@ local function prototype_owner(node, source)
   if property and text(property, source) == 'prototype' then
     return text(object:field('object')[1], source):match('^[%w_$]+$')
   end
+end
+
+--- Whether a variable's value is another module: `require('m')`, `await import('m')`.
+local function is_require(value, source)
+  if value and value:type() == 'await_expression' then
+    value = value:named_child(0)
+  end
+  local fn = value and value:type() == 'call_expression' and value:field('function')[1]
+  return fn and (fn:type() == 'import' or fn:type() == 'identifier' and text(fn, source) == 'require')
 end
 
 --- Where a `var` is bound: its function (next to the parameters) or the file, not its block.
@@ -266,16 +315,6 @@ local function is_commonjs(root, source)
   return false
 end
 
---- What is known about the tree of `node`, kept for the last tree: the hooks ask for every name.
-local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true> }
-local function tree_info(node)
-  local root = node:tree():root()
-  if not (last.root and last.root:equal(root)) then
-    last = { root = root, spaces = {} }
-  end
-  return last
-end
-
 --- Top-level names of a file without import/export are globals; in a module they are private.
 local function is_module(node, source)
   local info = tree_info(node)
@@ -300,6 +339,7 @@ return {
   query = ecma .. jsx,
   imports = imports,
   declare = 'const %s = %s;',
+  packages = true, -- './m' is a file, 'react' is not
   group = 'ecma', -- .js, .ts and .tsx files import each other
   qualified = true, -- `import * as ns` / `require()`: `ns.name` is a top-level name of the module
   ident = '^#?[%a_$\128-\255][%w_$\128-\255]*$',
@@ -321,7 +361,8 @@ return {
     local ptype = parent:type()
     if MEMBER[node:type()] then
       -- `key: () => {}`, `field = function () {}`, `exports.name = function () {}`
-      local value = parent:field('value')[1] or ptype == 'member_expression' and parent:parent():field('right')[1]
+      -- (an enum body is not asked: it can have thousands of children)
+      local value = ptype ~= 'enum_body' and parent:field('value')[1] or ptype == 'member_expression' and parent:parent():field('right')[1]
       local rule = { member = true, kind = kind }
       if kind == 'function' or value and FUNCTION_VALUE[value:type()] then
         rule.kind = 'method'
@@ -388,6 +429,7 @@ return {
 
     local stmt, var = decl, false
     if dtype == 'variable_declarator' then
+      kind = is_require(decl:field('value')[1], source) and 'import' or kind
       stmt = decl:parent()
       var = stmt:type() == 'variable_declaration'
     elseif dtype == 'for_in_statement' then
@@ -415,10 +457,12 @@ return {
     local space = block:parent()
     local path = space and space:type() == 'internal_module' and space:field('name')[1]:field('property')[1]
     return {
+      kind = kind,
       scope = scope,
       recv = path and text(path, source) or nil,
       decl = ambient or dtype == 'function_signature' or nil,
       private = top and is_module(node, source),
+      module = outer:type() == 'export_statement' or nil,
     }
   end,
 
@@ -453,6 +497,13 @@ return {
     if ntype == 'property_identifier' then
       local class = prototype_owner(node, source) -- `P.prototype.run.call(x)`
         or ptype == 'nested_identifier' and last_name(parent:field('object')[1], source) -- `A.B.C.T`
+      local object = not class and ptype == 'member_expression' and parent:field('object')[1]
+      if object and object:type() == 'member_expression' then
+        -- `a.b.k`: a literal of this file is known by its whole path, not by any `b`
+        local paths = tree_info(node).paths
+        local path = next(paths) and path_of(object, source)
+        class = path and paths[path] and path
+      end
       return class and { member = true, recv = class } or nil
     end
     -- `module.exports = a`, `module.exports = { a }`

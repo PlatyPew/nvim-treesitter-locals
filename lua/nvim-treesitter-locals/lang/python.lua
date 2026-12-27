@@ -14,12 +14,20 @@ local SCOPE = {
 
 --- The scope node around `node` and its child holding `node`; for a function or class that child
 --- is the `block`, or part of the header (name, parameters, annotations, bases).
+-- Walks down from the root: every node:parent() does that by itself, so climbing up is quadratic.
 local function around(node)
-  local child, parent = node, node:parent()
-  while parent and not SCOPE[parent:type()] do
-    child, parent = parent, parent:parent()
+  local at, scope, child = node:tree():root(), nil, nil
+  while not at:equal(node) do
+    local next_node = at:child_with_descendant(node)
+    if not next_node then
+      break
+    end
+    if SCOPE[at:type()] then
+      scope, child = at, next_node
+    end
+    at = next_node
   end
-  return parent, child
+  return scope, child
 end
 
 --- Whether `name` is one of the words in the text of `node`.
@@ -43,7 +51,7 @@ end
 ---@field named table<string, tsl.python.Class> by path
 ---@field count table<string, integer> classes (paths) with that name
 ---@field modules table<string, true> dotted modules imported whole (`import a.b`)
----@field replace? true `replace` is the one of dataclasses
+---@field replace table<string, true> names the `replace` of dataclasses or copy is imported under
 
 --- Names of the function or class `node` and of those around it, joined by dots.
 local function path_of(node, source)
@@ -71,9 +79,9 @@ local function class_of(object, facts, source)
   end
   local text = ts.get_node_text(object, source)
   if text == 'self' or text == 'cls' then
-    local node = object:parent()
+    local node = around(object)
     while node and node:type() ~= 'class_definition' do
-      node = node:parent()
+      node = around(node)
     end
     return node and facts.classes[node:id()]
   elseif not facts.count[text] then
@@ -115,15 +123,16 @@ local function facts_of(node, source)
     (assignment left: [(identifier) @bound (pattern_list (identifier) @bound) (tuple_pattern (identifier) @bound)])
     (assignment left: [(attribute) @field (pattern_list (attribute) @field)])
     (as_pattern_target (attribute) @field)
-    (import_from_statement module_name: (dotted_name) @_from name: (dotted_name) @replace
+    (import_from_statement module_name: (dotted_name) @_from name: [
+      (dotted_name) @replace (aliased_import name: (dotted_name) @replace)]
       (#any-of? @_from "dataclasses" "copy") (#eq? @replace "replace"))
   ]])
-  local facts = { root = root, governed = {}, ruled = {}, bound = {}, classes = {}, named = {}, count = {}, modules = {} }
+  local facts = { root = root, governed = {}, ruled = {}, bound = {}, classes = {}, named = {}, count = {}, modules = {}, replace = {} }
   for id, n in query:iter_captures(root, source) do
     local cap = query.captures[id]
     if cap == '_from' then -- only there for its predicate
     elseif cap == 'replace' then
-      facts.replace = true
+      facts.replace[ts.get_node_text(n:parent():field('alias')[1] or n, source)] = true
     elseif cap == 'module' then
       facts.modules[ts.get_node_text(n, source)] = true
     elseif cap == 'class' then
@@ -227,7 +236,7 @@ local function declared(node, name, source, reading)
         end
       end
       direct = direct and not body
-    elseif child:type() ~= 'lambda_parameters' and facts.bound[id .. name] then
+    elseif facts.bound[id .. name] then
       return nil -- a lambda or comprehension with a variable of that name
     end
     node = scope
@@ -264,19 +273,19 @@ local function keyword(node, name, source)
   end
   local facts, text = facts_of(node, source), ts.get_node_text(last_name, source)
   local object = callee:field('object')[1]
+  local from = object and ts.get_node_text(object, source)
   local copied
   if text == '_replace' then
     copied = object
-  elseif text == 'replace' then
-    local from = object and ts.get_node_text(object, source)
-    copied = (from == 'dataclasses' or from == 'copy' or (not from and facts.replace)) and node:parent():parent():named_child(0)
+  elseif not object and facts.replace[text] or text == 'replace' and (from == 'dataclasses' or from == 'copy') then
+    copied = node:parent():parent():named_child(0)
   end
   if copied then
     return { member = true, recv = owner_of(copied, name, facts, source) }
   end
   local class = class_of(callee, facts, source)
   if class then
-    return not defining(class, '__init__', facts) and { member = true, recv = owner_of(callee, name, facts, source) }
+    return not defining(class, '__init__', facts) and not defining(class, '__new__', facts) and { member = true, recv = owner_of(callee, name, facts, source) }
   end
   return text:find('^_*%u') ~= nil and { member = true, recv = text }
 end
@@ -321,23 +330,23 @@ return {
     (typed_parameter [(list_splat_pattern (identifier) @local.definition.parameter)
       (dictionary_splat_pattern (identifier) @local.definition.parameter)])
 
-    ; names in strings: `-> 'Node'`, `__all__ = ['Node']`
-    ((type (string (string_content) @local.reference)) (#lua-match? @local.reference "^[%a_][%w_]*$"))
+    ; names in strings: `-> 'Node | None'`, `-> t.Optional['Node']`, `cast('Node', x)`, `__all__ = ['Node']`
+    (type (string (string_content) @local.references))
+    (type (subscript subscript: (string (string_content) @local.references)))
+    ((call function: (_) @_cast arguments: (argument_list . (string (string_content) @local.references)))
+      (#any-of? @_cast "cast" "typing.cast" "t.cast"))
     ((_ left: (identifier) @_all right: [(list (string (string_content) @local.reference)) (tuple (string (string_content) @local.reference))])
       (#eq? @_all "__all__") (#lua-match? @local.reference "^[%a_][%w_]*$"))
   ]]):gsub('TYPEPARAM', TYPEPARAM),
 
-  -- `import a.b` binds `a`, and `a.b` as receiver (see ref); `from . import x` names the file itself
+  -- `import a.b` binds `a`, and `a.b` as receiver (see ref)
   imports = [[
     (import_statement name: (dotted_name . (identifier) @import.path @import.name))
     (import_statement name: (dotted_name (identifier) . (identifier)) @import.path @import.name)
-    (import_statement name: (aliased_import name: (dotted_name) @import.path alias: (identifier) @import.name))
+    (import_statement name: (aliased_import name: (dotted_name) @import.path alias: (identifier) @import.alias))
     (import_from_statement module_name: (_) @import.path name: [
       (dotted_name) @import.name
       (aliased_import name: (dotted_name) @import.item alias: (identifier) @import.name)])
-    (import_from_statement module_name: (relative_import . (import_prefix) .) name: [
-      (dotted_name) @import.path @import.name
-      (aliased_import name: (dotted_name) @import.path alias: (identifier) @import.name)])
     (import_from_statement module_name: (_) @import.path (wildcard_import))
   ]],
 
@@ -349,6 +358,7 @@ return {
   end,
 
   member_scopes = { class_definition = 'member' },
+  globals = false, -- a name nothing in the file binds is a builtin
   qualified = true, -- `mod.name` reaches the top-level `name` of mod.py
   declare = '%s = %s',
   keywords = 'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield',
@@ -413,12 +423,14 @@ return {
     local ptype = parent:type()
     if node:type() == 'string_content' then
       local holder = parent:parent()
-      if holder:type() ~= 'type' then
-        return { scope = 'global' } -- in `__all__`
+      local first = holder:type() == 'type' and not holder:prev_named_sibling()
+      if holder:type() == 'type' and holder:parent():type() == 'type_parameter' then
+        holder = holder:parent():parent()
+      elseif holder:type() ~= 'type' and holder:type() ~= 'subscript' then
+        return { scope = 'global' } -- in `__all__` or `cast()`
       end
-      local generic = holder:parent():type() == 'type_parameter' and holder:parent():parent()
-      local text = generic and ts.get_node_text(generic, source) or ''
-      if text:find('^Literal%W') or text:find('^Annotated%W') then
+      local head = ts.get_node_text(holder:child(0), source):match('[%w_]+$')
+      if head == 'Literal' or (head == 'Annotated' and not first) then
         return false -- plain strings
       end
     end
@@ -433,7 +445,14 @@ return {
         return keyword(node, name, source)
       end
     elseif ptype == 'keyword_pattern' then
-      return { member = true } -- `x` in `case Point(x=px)`
+      -- `x` in `case Point(x=px)`
+      local pattern = parent:parent():parent()
+      local class = pattern and pattern:type() == 'class_pattern' and pattern:named_child(0)
+      local last_name = class and class:named_child(class:named_child_count() - 1)
+      return {
+        member = true,
+        recv = last_name and (owner_of(last_name, name, facts_of(node, source), source) or ts.get_node_text(last_name, source)) or nil,
+      }
     elseif ptype == 'global_statement' then
       return { scope = 'global' }
     elseif ptype == 'dotted_name' then
@@ -449,9 +468,6 @@ return {
         return { member = true } -- `RED` in `case Color.RED | Color.BLUE`
       end
       return nil
-    end
-    if declared(node, name, source, true) == 'global' then
-      return { scope = 'global' }
     end
     -- defaults, annotations and bases are evaluated outside the scope they are written in, as is
     -- the first iterable of a comprehension; only type parameters are seen from there
@@ -474,8 +490,15 @@ return {
     elseif stype == 'lambda' then
       outside = child:type() == 'lambda_parameters'
     elseif stype then
-      local first = child:type() == 'for_in_clause' and child:prev_named_sibling():type() ~= 'for_in_clause'
-      outside = first and select(3, node:start()) >= select(3, child:field('right')[1]:start())
+      local first = scope:named_child(1)
+      while first and first:type() ~= 'for_in_clause' do -- a comment
+        first = first:next_named_sibling()
+      end
+      local iterable = first and first:equal(child) and first:field('right')[1]
+      outside = iterable and select(3, node:start()) >= select(3, iterable:start())
+    end
+    if declared(outside and scope or node, name, source, true) == 'global' then
+      return { scope = 'global' }
     end
     return outside and { scope = 'parent' } or nil
   end,

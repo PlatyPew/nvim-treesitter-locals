@@ -49,8 +49,9 @@ end
 
 --- First of `node` and its ancestors whose type is in `types`, else the root.
 local function up(node, types)
-  while node:parent() and not types[node:type()] do
-    node = node:parent()
+  local parent = node:parent()
+  while parent and not types[node:type()] do
+    node, parent = parent, parent:parent()
   end
   return node
 end
@@ -68,12 +69,90 @@ end
 
 --- Whether a declaration carries the storage class `word` (`static`, `extern`).
 local function storage(decl, word)
-  for child in decl:iter_children() do
-    if child:type() == 'storage_class_specifier' and child:child(0):type() == word then
+  for child, field in decl:iter_children() do
+    if field == 'declarator' then
+      return false -- (the list of declarators may be long)
+    elseif child:type() == 'storage_class_specifier' and child:child(0):type() == word then
       return true
     end
   end
   return false
+end
+
+local KIND = { identifier = 'var', field_identifier = 'field', type_identifier = 'type' }
+
+--- The name a declarator, or a declaration's first one, is about.
+local function innermost(node)
+  local inner = node
+  while inner do
+    node, inner = inner, inner:field('declarator')[1]
+  end
+  return node
+end
+
+--- Whether `node` stands where a declaration has the name it declares: not its type or value.
+local function names(node)
+  local parent = node:parent()
+  if parent:type():find('declarat') or parent:type() == 'type_definition' then
+    for child, field in parent:iter_children() do
+      if child:equal(node) then
+        return field == 'declarator' or not field -- (`&name` in C++ has no field)
+      end
+    end
+  end
+  return false
+end
+
+--- The name behind the macro `node`: in `struct { ... } PACKED name;` and `int *RESTRICT name` the
+--- parser takes the macro for the name, and the name for an error.
+-- ponytail: a macro is told by its spelling, so in `struct { ... } NAME PACKED;` it is the wrong one.
+local function behind(node, source)
+  local text = vim.treesitter.get_node_text(node, source)
+  if text:find('^[%u%d_]+$') or text:find('^__') then
+    local last = node
+    local err = last:next_sibling()
+    while not err and (last:type():find('_declarator$') or KIND[last:type()]) do
+      last = last:parent() -- (a parameter ends before the error)
+      err = last:next_sibling()
+    end
+    local name = err and err:type() == 'ERROR' and err:named_child_count() == 1 and err:named_child(0)
+    return name and name:type() == 'identifier' and names(node) and name or nil
+  end
+end
+
+--- Where a declared name stands and its kind there: for a name behind a macro the place the macro
+--- took. nil when `node` declares nothing: that macro, or any other name in an error.
+---@return TSNode?, string?
+local function declared(node, kind, source)
+  if node:parent():type() == 'ERROR' then
+    local macro = node:parent():prev_sibling()
+    macro = macro and innermost(macro)
+    local name = macro and KIND[macro:type()] and behind(macro, source)
+    if name and name:equal(node) then
+      return macro, KIND[macro:type()]
+    end
+  elseif not (KIND[node:type()] and behind(node, source)) then
+    return node, kind
+  end
+end
+
+--- What the fields of the struct around `node` are reached through: its tag, or the first name
+--- declared with it (`typedef struct { ... } name;`). A struct with neither is part of the next.
+local function owner_name(node, source)
+  repeat
+    node = up(node, TAGS)
+    local holder = node:parent()
+    local name = node:field('name')[1]
+    if holder and not name then
+      name = holder:field('declarator')[1]
+      name = name and innermost(name)
+      name = name and behind(name, source) or name
+    end
+    if name then
+      return vim.treesitter.get_node_text(name, source):match('[%a_][%w_]*')
+    end
+    node = holder
+  until not node
 end
 
 --- Whether `node` is `&operand`.
@@ -81,18 +160,60 @@ local function address(node)
   return node:type() == 'pointer_expression' and node:child(0):type() == '&'
 end
 
+--- The rule for a name declared at `node`.
+---@return tsl.DefRule|false
+local function rule(node, kind, source)
+  local owner = declaration(node)
+  local otype = owner:type()
+  if otype == 'labeled_statement' then
+    -- a label belongs to the function, however deep the block it stands in
+    return { ns = 'label', kind = 'label', scope = label_scope(owner) }
+  elseif kind == 'macro' then
+    return { scope = 'global' } -- `#define` ignores blocks
+  elseif TAGS[otype] then
+    if #owner:field('body') == 0 then
+      -- `struct S;` declares the tag unless `struct S { ... }` is in sight; `struct S s;` uses it
+      return forward(owner) and { ns = 'tag', weak = true, decl = true } or false
+    end
+    return { ns = 'tag' }
+  elseif otype == 'field_declaration' then
+    return { kind = kind, member = true, recv = owner_name(owner, source) }
+  elseif kind ~= 'type' and otype:find('parameter_declaration$') then
+    -- `char *s`, `int v[]`, `int (*cb)(int)`; ordered: the type in `node *node` is not the parameter
+    return { kind = 'parameter', ordered = true }
+  elseif otype == 'declaration' or otype == 'function_definition' then
+    if owner:parent():type() == 'function_definition' then
+      return { ordered = false } -- K&R `int f(a) int a; { }`: also names the `a` in the list
+    end
+    local decl = kind == 'function' and otype == 'declaration' or storage(owner, 'extern')
+    -- a prototype or `extern` inside a function body still names the global
+    local block = decl and around(owner):type() == 'compound_statement'
+    return {
+      kind = kind,
+      private = storage(owner, 'static'),
+      decl = decl,
+      scope = block and 'global' or nil,
+    }
+  end
+  return { kind = kind }
+end
+
 ---@type tsl.Pack
 return {
-  declaration = declaration, -- these two are shared with the C++ pack
+  declaration = declaration, -- these four are shared with the C++ pack
   around = around,
+  declared = declared,
+  rule = rule,
   query = [[
     (union_specifier name: (type_identifier) @local.definition.type body: (_))
+    (enum_specifier name: (type_identifier) @local.definition.type)
     (enumerator name: (identifier) @local.definition.var)
     (pointer_declarator declarator: (type_identifier) @local.definition.type)
     (array_declarator declarator: (type_identifier) @local.definition.type)
     (function_declarator declarator: (type_identifier) @local.definition.type)
     (pointer_declarator declarator: (field_identifier) @local.definition.field)
     (array_declarator declarator: (field_identifier) @local.definition.field)
+    (ERROR . (identifier) @local.definition.var .) ; see `declared`
     (preproc_params (identifier) @local.definition.parameter)
     (function_declarator parameters: (parameter_list) @local.scope) ; see `scope`
   ]],
@@ -110,7 +231,11 @@ return {
       while d and d:type() ~= 'function_declarator' do
         d = d:type():find('_declarator$') and (d:field('declarator')[1] or d:named_child(0))
       end
-      if not d and declaration(fn):type() == 'function_definition' then
+      local owner = not d and declaration(fn)
+      if owner and owner:type() == 'ERROR' then
+        owner = owner:parent() -- C++ `MACRO A::A(int a) : b(a) {}`
+      end
+      if owner and owner:type() == 'function_definition' then
         return false
       end
     end
@@ -120,41 +245,11 @@ return {
   keywords = 'auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while',
 
   def = function(node, kind, _, source)
-    local owner = declaration(node)
-    local otype = owner:type()
-    if otype == 'labeled_statement' then
-      -- a label belongs to the function, however deep the block it stands in
-      return { ns = 'label', kind = 'label', scope = label_scope(owner) }
-    elseif kind == 'macro' then
-      return { scope = 'global' } -- `#define` ignores blocks
-    elseif TAGS[otype] then
-      if #owner:field('body') == 0 then
-        -- `struct S;` declares the tag unless `struct S { ... }` is in sight; `struct S s;` uses it
-        return forward(owner) and { ns = 'tag', weak = true, decl = true } or false
-      end
-      return { ns = 'tag' }
-    elseif otype == 'field_declaration' then
-      local tag = up(owner, TAGS):field('name')[1]
-      return { recv = tag and vim.treesitter.get_node_text(tag, source):match('^[%w_]+') }
-    elseif kind ~= 'type' and otype:find('parameter_declaration$') then
-      -- `char *s`, `int v[]`, `int (*cb)(int)`; ordered: the type in `node *node` is not the parameter
-      return { kind = 'parameter', ordered = true }
-    elseif otype == 'declaration' or otype == 'function_definition' then
-      if owner:parent():type() == 'function_definition' then
-        return { ordered = false } -- K&R `int f(a) int a; { }`: also names the `a` in the list
-      end
-      local decl = kind == 'function' and otype == 'declaration' or storage(owner, 'extern')
-      -- a prototype or `extern` inside a function body still names the global
-      local block = decl and around(owner):type() == 'compound_statement'
-      return {
-        private = storage(owner, 'static'),
-        decl = decl,
-        scope = block and 'global' or nil,
-      }
-    end
+    node, kind = declared(node, kind, source)
+    return node and rule(node, kind, source) or false
   end,
 
-  ref = function(node)
+  ref = function(node, _, source)
     local parent = node:parent()
     local ptype = parent:type()
     if ptype == 'call_expression' and is_field(node, 'function') then
@@ -167,6 +262,8 @@ return {
       return { ns = 'label' } -- `goto out;`, `&&out` (GNU address of a label)
     elseif TAGS[ptype] and is_field(node, 'name') then
       return { ns = 'tag' } -- `enum E e;`
+    elseif node:type() == 'field_identifier' and behind(node, source) then
+      return { member = false } -- a macro in the place of a field
     end
   end,
 }

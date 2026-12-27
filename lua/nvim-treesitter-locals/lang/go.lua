@@ -9,6 +9,8 @@ local WRAPPERS = {
   parenthesized_type = true,
   type_constraint = true, -- a literal of a type parameter: `S ~[]int`
   negated_type = true,
+  interface_type = true, -- a constraint: `interface{ ~[]int }`
+  type_elem = true,
 }
 
 --- The `n`th ancestor. Unfinished code is one big ERROR node: any ancestor may be missing there.
@@ -33,11 +35,13 @@ local function declared(node, name, source)
     types = { tree = tree, by_name = {}, embeds = {} }
     local query = vim.treesitter.query.parse('go', '[(type_spec) (type_alias) (type_parameter_declaration)] @type')
     for _, decl in query:iter_captures(tree:root(), source) do
-      -- visible everywhere, or from its name to the end of the block, function or type around it
+      -- visible everywhere, or from its name to the end of the block, function or type around it;
+      -- a type parameter in its whole list: `[S ~[]E, E any]`
       local nested = is_local(decl)
+      local from = decl:type() == 'type_parameter_declaration' and up(decl, 1) or decl
       local entry = {
         node = decl,
-        s = nested and select(3, decl:start()) or 0,
+        s = nested and select(3, from:start()) or 0,
         e = nested and select(3, up(decl, 2):end_()) or math.huge,
       }
       for _, name_node in ipairs(decl:field('name')) do
@@ -46,14 +50,28 @@ local function declared(node, name, source)
         table.insert(types.by_name[text], entry)
       end
     end
-  end
-  local pos, best = select(3, node:start()), nil
-  for _, entry in ipairs(types.by_name[name] or {}) do
-    if entry.s <= pos and pos < entry.e and (not best or entry.s >= best.s) then
-      best = entry
+    for _, list in pairs(types.by_name) do
+      table.sort(list, function(a, b)
+        return a.s < b.s -- top-level ones first, wherever they stand
+      end)
     end
   end
-  return best and best.node
+  local pos, list = select(3, node:start()), types.by_name[name] or {}
+  -- the last one that starts before `node` and still holds there: thousands of functions may have a `T`
+  local lo, hi = 1, #list
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    if list[mid].s <= pos then
+      lo = mid + 1
+    else
+      hi = mid - 1
+    end
+  end
+  for i = hi, 1, -1 do
+    if pos < list[i].e then
+      return list[i].node
+    end
+  end
 end
 
 --- The type a type node stands for, without pointer and type arguments and through the names
@@ -140,6 +158,17 @@ local function embedded(struct, name, source)
   end
 end
 
+--- Owner of the struct that embeds the type named by `node`: `T` for the `P` in `type T struct{ P }`.
+local function embedder(node, source)
+  local field = node:parent()
+  while field and (field:type() == 'qualified_type' or field:type() == 'generic_type') do
+    field = field:parent()
+  end
+  if field and field:type() == 'field_declaration' and not field:field('name')[1] then
+    return owner(up(field, 2), source)
+  end
+end
+
 local FUNCS = { function_declaration = true, method_declaration = true, func_literal = true }
 
 ---@type tsl.Pack
@@ -164,11 +193,9 @@ return {
   ]],
   -- A package is a directory. An unaliased import is bound to the last part of its path
   -- that is not a major version (`lib/v2`, `gopkg.in/yaml.v3`).
-  -- ponytail: the core reads the node text, not the #gsub! result, so today only one-part paths
-  -- (`import "util"`) get their name; `import "a/b/util"` needs an alias until it honours metadata.
   -- Blank imports bind nothing; a dot import has no name: the whole package is imported.
   imports = [[
-    (import_spec name: (package_identifier) @import.name
+    (import_spec name: (package_identifier) @import.alias
       path: (interpreted_string_literal (interpreted_string_literal_content) @import.path))
     (import_spec name: (dot) path: (interpreted_string_literal (interpreted_string_literal_content) @import.path))
     ((import_spec !name path: (interpreted_string_literal (interpreted_string_literal_content) @import.path @import.name))
@@ -186,6 +213,8 @@ return {
     parameter_list = true,
   },
   qualified = true,
+  dir_package = true,
+  globals = false, -- other packages are reached through imports only
   keywords = 'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var',
   -- `_` alone is no name (this also refuses `__` and `_1`, which nobody misses)
   ident = '^_*[%a\128-\255][%w_\128-\255]*$',
@@ -216,7 +245,7 @@ return {
     elseif ptype == 'field_declaration' then
       return { recv = owner(up(parent, 2), source) }
     elseif ptype == 'method_elem' then
-      return { recv = owner(up(parent, 1), source) }
+      return { recv = owner(up(parent, 1), source), decl = true }
     elseif ptype == 'package_clause' then
       return false -- see ref
     elseif ptype == 'parameter_declaration' or ptype == 'variadic_parameter_declaration' then
@@ -260,10 +289,12 @@ return {
     local parent = node:parent()
     local ptype = parent and parent:type()
     if ptype == 'qualified_type' then
-      return is_field(node, 'name') and { member = true } or nil -- `pkg.Type`
+      return is_field(node, 'name') and { member = true, embed = embedder(node, source) } or nil -- `pkg.Type`
+    elseif ntype == 'type_identifier' and (ptype == 'field_declaration' or ptype == 'generic_type') then
+      return { embed = embedder(node, source) }
     elseif ptype == 'literal_element' and is_field(parent, 'key') then
-      -- ponytail: `Named{k: v}` with a type from another file is taken as a struct literal; the
-      -- key of a map or slice type declared elsewhere needs a workspace lookup.
+      -- ponytail: `Named{k: v}` with a type from another file is taken as a struct literal; when it is
+      -- a map or slice there, the key is bound to nothing instead of to the variable or constant.
       local t = literal_type(up(parent, 2), source)
       local ttype = t and t:type()
       if EXPR_KEYS[ttype] or (ttype == 'qualified_type' and name:find('^[%l_]')) then
@@ -271,7 +302,8 @@ return {
       elseif ttype == 'struct_type' then
         return embedded(t, name, source) or { member = true, recv = owner(t, source) }
       end
-      return { member = true }
+      local named = ttype == 'type_identifier' or ttype == 'qualified_type'
+      return { member = true, recv = named and vim.treesitter.get_node_text(t, source) or nil }
     end
   end,
 }

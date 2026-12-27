@@ -7,6 +7,7 @@ local api = vim.api
 local uv = vim.uv
 local ts = vim.treesitter
 local locals = require('nvim-treesitter-locals.locals')
+local langs = require('nvim-treesitter-locals.lang')
 
 local M = {}
 
@@ -15,6 +16,8 @@ local M = {}
 ---@field syms tsl.Symbol[] occurrences carry no `sym` back-reference
 ---@field funcs tsl.Location[] every function definition (see M.funcs)
 ---@field imports tsl.Import[]
+---@field exports? table<string, true> see tsl.Analysis
+---@field bases table<string, string[]>
 ---@field sec? integer mtime the entry was built from (absent: built from a modified buffer)
 ---@field nsec? integer
 ---@field size? integer
@@ -24,14 +27,16 @@ local M = {}
 ---@field root string
 ---@field files table<string, tsl.FileEntry> by absolute path
 ---@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
+---@field owners table<string, table<string, true>> owner of members -> paths that define some
 
-local VERSION = 4 -- bump when the stored shape or the analysis changes
+local VERSION = 6 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
 local BUDGET_NS = 10e6 -- parsing time per event-loop turn
 
 local indexes = {} ---@type table<string, tsl.Index>
+local set_file ---@type fun(index: tsl.Index, path: string, entry: tsl.FileEntry?)
 
 local function config()
   local cfg = require('nvim-treesitter-locals').get_config().cross_file
@@ -74,11 +79,14 @@ local ext_lang = {} ---@type table<string, string|false>
 
 --- Treesitter language of a file, when it has a parser and a locals query.
 ---@param path string
+---@param cpp? boolean the project has C++ files, so its `.h` files are taken for C++ too
 ---@return string?
-local function lang_of(path)
+local function lang_of(path, cpp)
   local ext = path:match('%.([%w_+-]+)$')
   if not ext then
     return nil
+  elseif cpp and ext == 'h' then
+    return lang_of('x.hpp') or lang_of('x.h')
   end
   local lang = ext_lang[ext]
   if lang == nil then
@@ -95,7 +103,8 @@ local function lang_of(path)
   return lang or nil
 end
 
---- Every function definition of an analysis, file-private ones included: what encloses a call.
+--- Every function definition of an analysis, constructors (see tsl.RefRule.range) and file-private
+--- ones included: what encloses a call.
 ---@param analysis tsl.Analysis
 ---@return tsl.Location[] without `file`
 function M.funcs(analysis)
@@ -107,34 +116,88 @@ function M.funcs(analysis)
         funcs[#funcs + 1] = { name = s.name, kind = kind, row = o.row, col = o.col, end_col = o.end_col, range = o.range }
       end
     end
+    for _, o in ipairs(s.refs) do
+      if o.range then
+        funcs[#funcs + 1] = { name = s.name, kind = 'method', row = o.row, col = o.col, end_col = o.end_col, range = o.range }
+      end
+    end
   end
   return funcs
 end
 
---- The workspace-relevant part of an analysis, detached from it.
+--- Whether other files may see a symbol, or it something in them.
+---@param sym tsl.Symbol
+---@param path string
+---@param lang string
+function M.shared(sym, path, lang)
+  if sym.vis == 'file' then -- `static` in a C header: the files that include it do
+    return langs.get(lang).merge_exports == true and path:find('%.[hH][%w+]*$') ~= nil
+  end
+  return sym.vis ~= 'local' and not (sym.ns and sym.ns:find('@')) -- see tsl.DefRule.ns
+end
+
+local KEPT = {
+  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed',
+}
+
+--- The index entry for an analysis: its workspace-relevant part, detached from it.
 ---@param analysis tsl.Analysis
----@return tsl.Symbol[]
-local function summarize(analysis)
+---@param path string
+---@return tsl.FileEntry
+function M.entry(analysis, path)
   local function strip(list)
     local out = {}
     for i, o in ipairs(list) do
-      out[i] = { row = o.row, col = o.col, end_col = o.end_col, def = o.def, decl = o.decl, range = o.range, recv = o.recv, kind = o.kind }
+      local occ = {}
+      for _, field in ipairs(KEPT) do
+        occ[field] = o[field]
+      end
+      out[i] = occ
     end
     return out
   end
   local syms = {}
   for _, s in ipairs(analysis.symbols) do
-    if s.vis ~= 'local' and s.vis ~= 'file' then
-      syms[#syms + 1] = { name = s.name, kind = s.kind, vis = s.vis, defs = strip(s.defs), refs = strip(s.refs) }
+    local aliased = s.imports and vim.iter(s.imports):any(function(i)
+      return analysis.imports[i].item ~= nil -- `local f = require('m').g`: a use of `f` is one of `g`
+    end)
+    if aliased or M.shared(s, path, analysis.lang) then
+      syms[#syms + 1] = {
+        name = s.name,
+        kind = s.kind,
+        vis = s.vis,
+        ns = s.ns,
+        module = s.module,
+        imports = s.imports,
+        defs = strip(s.defs),
+        refs = strip(vim.list_extend(vim.list_slice(s.refs), s.keys or {})),
+      }
     end
   end
-  return syms
+  return {
+    lang = analysis.lang,
+    syms = syms,
+    funcs = M.funcs(analysis),
+    imports = analysis.imports,
+    exports = analysis.exports,
+    bases = analysis.bases,
+  }
+end
+
+--- An index of nothing but one file, for buffers outside of a workspace.
+---@param analysis tsl.Analysis
+---@param path string
+---@return tsl.Index
+function M.single(analysis, path)
+  local index = { root = vim.fs.dirname(path), files = {}, names = {}, owners = {} }
+  set_file(index, path, M.entry(analysis, path))
+  return index
 end
 
 ---@param index tsl.Index
 ---@param path string
 ---@param entry tsl.FileEntry?
-local function set_file(index, path, entry)
+function set_file(index, path, entry)
   local old = index.files[path]
   if old then
     for _, s in ipairs(old.syms) do
@@ -145,10 +208,18 @@ local function set_file(index, path, entry)
           index.names[s.name] = nil
         end
       end
+      for _, def in ipairs(s.vis == 'member' and s.defs or {}) do
+        if def.recv then
+          index.owners[def.recv][path] = nil
+        end
+      end
     end
   end
   index.files[path] = entry
-  index.modules, index.resolved = nil, nil
+  if not (old and entry) then
+    index.modules = nil
+  end
+  index.resolved, index.links = nil, nil -- what symbols.lua found out about names, see there
   for _, s in ipairs(entry and entry.syms or {}) do
     local by_path = index.names[s.name]
     if not by_path then
@@ -157,6 +228,12 @@ local function set_file(index, path, entry)
     end
     by_path[path] = by_path[path] or {}
     table.insert(by_path[path], s)
+    for _, def in ipairs(s.vis == 'member' and s.defs or {}) do
+      if def.recv then
+        index.owners[def.recv] = index.owners[def.recv] or {}
+        index.owners[def.recv][path] = true
+      end
+    end
   end
 end
 
@@ -175,7 +252,7 @@ local function save(index)
   local files = {}
   for path, entry in pairs(index.files) do
     if entry.sec then
-      files[path] = { lang = entry.lang, syms = entry.syms, funcs = entry.funcs, imports = entry.imports, sec = entry.sec, nsec = entry.nsec, size = entry.size }
+      files[path] = entry
     end
   end
   local file = cache_file(index.root)
@@ -194,7 +271,7 @@ local function get(root)
   if index then
     return index
   end
-  index = { root = root, files = {}, names = {}, waiters = {} }
+  index = { root = root, files = {}, names = {}, owners = {}, waiters = {} }
   indexes[root] = index
   local f = has_buffer and io.open(cache_file(root), 'rb')
   if f then
@@ -202,6 +279,7 @@ local function get(root)
     f:close()
     if ok and type(data) == 'table' and data.version == VERSION and data.root == root then
       for path, entry in pairs(data.files) do
+        entry.tick = nil -- of a buffer of that session
         set_file(index, path, entry)
       end
     end
@@ -268,9 +346,10 @@ local function overlay_buffers(index)
       local tick = api.nvim_buf_get_changedtick(buf)
       local entry = index.files[path]
       if not entry or entry.tick ~= tick then
-        local analysis = locals.get(buf)
-        if analysis then
-          entry = { lang = analysis.lang, syms = summarize(analysis), funcs = M.funcs(analysis), imports = analysis.imports, tick = tick }
+        local ok, analysis = pcall(locals.get, buf) -- a buffer that cannot be analyzed is left out
+        if ok and analysis then
+          entry = M.entry(analysis, path)
+          entry.tick = tick
           local st = not vim.bo[buf].modified and uv.fs_stat(path)
           if st then
             entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
@@ -285,17 +364,13 @@ end
 
 ---@param path string
 ---@param lang string
----@return tsl.Symbol[] syms, tsl.Location[] funcs, tsl.Import[] imports
-local function summarize_file(path, lang)
+---@return tsl.Analysis?
+function M.analyze_file(path, lang)
   local f = assert(io.open(path, 'rb'))
   local text = f:read('*a')
   f:close()
   local parser = ts.get_string_parser(text, lang)
-  local analysis = locals.analyze(parser:parse()[1]:root(), text, lang)
-  if not analysis then
-    return {}, {}, {}
-  end
-  return summarize(analysis), M.funcs(analysis), analysis.imports
+  return locals.analyze(parser:parse()[1]:root(), text, lang)
 end
 
 --- Bring the index of `root` up to date, then call `cb` with it.
@@ -318,8 +393,13 @@ function M.update(root, cb)
     end
     local waiters = index.waiters
     index.waiters = {}
+    local failed
     for _, waiter in ipairs(waiters) do
-      waiter(index)
+      local ok, err = pcall(waiter, index)
+      failed = failed or not ok and err
+    end
+    if failed then -- after everybody has been served
+      error(failed, 0)
     end
   end
 
@@ -347,8 +427,11 @@ function M.update(root, cb)
 
     local buffers = loaded_buffers()
     local seen, count, queue = {}, 0, {}
+    local cpp = vim.iter(paths):any(function(rel)
+      return rel:find('%.[ch][cpxh+][px+]?$') ~= nil
+    end)
     for _, rel in ipairs(paths) do
-      local lang = wanted(rel) and lang_of(rel)
+      local lang = wanted(rel) and lang_of(rel, cpp)
       local path = root .. '/' .. rel
       local st = lang and uv.fs_stat(path)
       if st and st.type == 'file' and st.size <= MAX_SIZE then
@@ -380,16 +463,11 @@ function M.update(root, cb)
       while i <= #queue and uv.hrtime() - started < BUDGET_NS do
         local path, lang, st = unpack(queue[i])
         i = i + 1
-        local ok, syms, funcs, imports = pcall(summarize_file, path, lang)
-        set_file(index, path, {
-          lang = lang,
-          syms = ok and syms or {},
-          funcs = ok and funcs or {},
-          imports = ok and imports or {},
-          sec = st.mtime.sec,
-          nsec = st.mtime.nsec,
-          size = st.size,
-        })
+        local ok, analysis = pcall(M.analyze_file, path, lang)
+        local entry = ok and analysis and M.entry(analysis, path)
+          or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} }
+        entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
+        set_file(index, path, entry)
         index.dirty = true
       end
       if i <= #queue then
@@ -415,87 +493,317 @@ function M.module_name(path)
   return DIR_MODULES[name] and vim.fs.basename(vim.fs.dirname(path)) or name
 end
 
---- The files an import written in `from` may refer to, as a set of paths.
---- Module paths are matched from their end against file paths (`a.b` finds lua/a/b.lua and
---- a/b/init.lua), then against directories (a Go package). Among several, the ones closest to the
---- importing file win.
+--- Paths of the project by the ways imports write them.
+---@param index tsl.Index
+local function modules_of(index)
+  if index.modules then
+    return index.modules
+  end
+  -- stem: path without extension; dirs: absolute directory; file, dir: last name of the module path
+  -- and of the directory, to the parts of the path before it
+  local m = { stem = {}, dirs = {}, file = {}, dir = {}, base = {}, prefix = {} }
+  local function add(map, key, value)
+    map[key] = map[key] or {}
+    table.insert(map[key], value)
+  end
+  local dir_parts = {}
+  for path in pairs(index.files) do
+    local stem, dir, base = path:gsub('%.[^./]*$', ''), vim.fs.dirname(path), vim.fs.basename(path)
+    if not dir_parts[dir] then
+      dir_parts[dir] = vim.split(dir:sub(#index.root + 2), '/', { plain = true, trimempty = true })
+      local parts = dir_parts[dir]
+      add(m.dir, parts[#parts] or '', { dir = dir, parts = parts })
+    end
+    add(m.dirs, dir, path)
+    add(m.stem, stem, path)
+    add(m.base, base, path)
+    local parts = vim.list_extend({}, dir_parts[dir])
+    local name = vim.fs.basename(stem)
+    if not (DIR_MODULES[name] and #parts > 0) then
+      parts[#parts + 1] = name
+    end
+    add(m.file, parts[#parts], { path = path, parts = parts })
+  end
+  index.modules = m
+  return m
+end
+
+--- First match of `pattern` in the manifest `name` nearest above `dir`, and the directory it is in.
+---@return string? match, string? dir
+local function manifest(index, dir, name, pattern)
+  local cache = modules_of(index).prefix
+  local key = name .. dir
+  if cache[key] == nil then
+    local file = vim.fs.find(name, { path = dir, upward = true, stop = vim.fs.dirname(index.root) })[1]
+    local f = file and io.open(file)
+    local text = f and f:read('*a') or ''
+    if f then
+      f:close()
+    end
+    cache[key] = { text:match(pattern), file and vim.fs.dirname(file) }
+  end
+  return unpack(cache[key], 1, 2)
+end
+
+--- Number of leading directories two directories share.
+---@param a string
+---@param b string
+---@return integer
+local function shared_dirs(a, b)
+  local n = 0
+  local other = vim.split(b, '/', { plain = true })
+  for i, part in ipairs(vim.split(a, '/', { plain = true })) do
+    if other[i] ~= part then
+      break
+    end
+    n = i
+  end
+  return n
+end
+
+---@return table<string, true> files, string[]? rest
+local function resolve(index, from, import_path)
+  local m = modules_of(index)
+  local lang = index.files[from] and index.files[from].lang or lang_of(from) or ''
+  local pack = langs.get(lang)
+  local group = pack.group or lang
+  local here = vim.fs.dirname(from)
+
+  local function same_group(path)
+    local other = index.files[path].lang
+    return (langs.get(other).group or other) == group
+  end
+  local function set(paths)
+    local out = {}
+    for _, path in ipairs(paths or {}) do
+      if same_group(path) then
+        out[path] = true
+      end
+    end
+    return next(out) and out or nil
+  end
+  --- The file at an absolute path, written with or without extension, or that of the directory.
+  local function exact(path)
+    if index.files[path] then
+      return { [path] = true }
+    end
+    local found = set(m.stem[path])
+    for name in pairs(found and {} or DIR_MODULES) do
+      found = found or set(m.stem[path .. '/' .. name])
+    end
+    return found
+  end
+  local function inside(dir, path)
+    return path == dir or vim.startswith(path, dir .. '/')
+  end
+
+  -- ./a, ../a and Python's .a, ..a
+  if import_path:find('^%.%.?/') then
+    local path = vim.fs.normalize(here .. '/' .. import_path)
+    -- `./a.js` may be the output of a.ts
+    return exact(path) or exact((path:gsub('%.[cm]?jsx?$', ''))) or {}
+  elseif import_path:find('^%.') then
+    local dots, rest = import_path:match('^(%.+)/?(.*)$')
+    local dir = here
+    for _ = 2, #dots do
+      dir = vim.fs.dirname(dir)
+    end
+    return exact(rest == '' and dir or dir .. '/' .. rest:gsub('%.', '/')) or {}
+  end
+
+  local wanted = {}
+  for part in import_path:gmatch('[^./\\:%s]+') do
+    if not NO_NAME[part] then
+      wanted[#wanted + 1] = part
+    end
+  end
+
+  if group == 'rust' then
+    local CRATE = { 'main', 'lib' }
+    local name = vim.fs.basename(from):match('^[^.]*')
+    local own = (name == 'mod' or name == 'main' or name == 'lib') and here or here .. '/' .. name
+    local function crate_root()
+      for dir in vim.fs.parents(from) do
+        for _, root in ipairs(CRATE) do
+          for _, sub in ipairs({ '', '/src' }) do
+            if index.files[dir .. sub .. '/' .. root .. '.rs'] then
+              return dir .. sub
+            end
+          end
+        end
+        if #dir <= #index.root then
+          return index.root
+        end
+      end
+    end
+    local first = import_path:match('^[%w_]+')
+    local starts = {}
+    if first == 'crate' then
+      starts[1] = crate_root()
+    elseif first == 'self' then
+      starts[1] = own
+    elseif first == 'super' then
+      starts[1] = own
+      for _ in import_path:gmatch('super') do
+        starts[1] = vim.fs.dirname(starts[1])
+      end
+    else
+      starts = { own, here, crate_root() }
+    end
+    if first ~= 'crate' and first ~= 'self' and first ~= 'super' then
+      local crate = manifest(index, here, 'Cargo.toml', '%[package%].-name%s*=%s*"([^"]+)"')
+      if crate and crate:gsub('-', '_') == wanted[1] then
+        table.remove(wanted, 1)
+        starts, first = { crate_root() }, 'crate'
+      end
+    end
+    local rooted = first == 'crate' or first == 'self' or first == 'super'
+    for _, start in ipairs(starts) do
+      for n = #wanted, rooted and 0 or 1, -1 do
+        local path = table.concat(vim.list_extend({ start }, wanted, 1, n), '/')
+        local found = exact(path) or n == 0 and (exact(path .. '/main') or exact(path .. '/lib'))
+        if found and (rooted or not found[from]) then
+          return found, vim.list_slice(wanted, n + 1)
+        end
+      end
+    end
+    local here_too = (index.names[wanted[1]] or {})[from]
+    if rooted then
+      return {}
+    elseif #wanted > 1 and here_too and vim.iter(here_too):any(function(sym)
+      return #sym.defs > 0 -- (`std` itself is a name used in the file)
+    end) then
+      return { [from] = true }, wanted -- `use Enum::*`
+    end
+  end
+
+  if pack.dir_package then
+    local module, dir = manifest(index, here, 'go.mod', 'module%s+"?([^%s"]+)')
+    if module then
+      if not inside(module, import_path) then
+        return {}
+      end
+      return set(m.dirs[dir .. import_path:sub(#module + 1)]) or {}
+    end
+  end
+
+  -- a file by its name: sub/util.zig, "lib/list.h"
+  local ext = import_path:match('%.([%w_+-]+)$')
+  local ext_of = ext and lang_of('x.' .. ext)
+  if ext_of and (langs.get(ext_of).group or ext_of) == group then
+    for _, dir in ipairs({ here, index.root }) do
+      local path = vim.fs.normalize(dir .. '/' .. import_path)
+      if index.files[path] then
+        return { [path] = true }
+      end
+    end
+    local tail = '/' .. import_path:gsub('^[./]*/', '')
+    local best, found = -1, {}
+    for _, path in ipairs(m.base[vim.fs.basename(import_path)] or {}) do
+      if path ~= from and vim.endswith(path, tail) then
+        local shared = shared_dirs(here, vim.fs.dirname(path))
+        if shared > best then
+          best, found = shared, {}
+        end
+        found[path] = shared == best or nil
+      end
+    end
+    return found
+  elseif pack.packages and not import_path:find('/') then
+    return {}
+  end
+
+  --- Files whose module path, or whose directory, ends with the first `n` wanted parts.
+  local function matching(n)
+    local function ends_with(parts)
+      for i = 0, n - 1 do
+        if parts[#parts - i] ~= wanted[n - i] then
+          return false
+        end
+      end
+      return true
+    end
+    for _, kind in ipairs(pack.dir_package and { 'dir' } or { 'file', 'dir' }) do
+      local best, score = {}, { -1, 0 }
+      for _, cand in ipairs(m[kind][wanted[n]] or {}) do
+        local dir = cand.dir or vim.fs.dirname(cand.path)
+        local ok = ends_with(cand.parts) and (cand.path ~= from or n < #wanted) and (cand.dir or same_group(cand.path))
+        if ok and #cand.parts > n then
+          -- a file of a package is not found by its bare name, but for scripts next to it
+          local prefix = index.root .. '/' .. table.concat(cand.parts, '/', 1, #cand.parts - n)
+          ok = prefix == here or not (m.stem[prefix .. '/__init__'] or m.stem[prefix .. '/init'])
+        end
+        if ok then
+          local shared, extra = shared_dirs(here, dir), #cand.parts
+          if shared > score[1] or shared == score[1] and extra < score[2] then
+            best, score = {}, { shared, extra }
+          end
+          if shared == score[1] and extra == score[2] then
+            for _, path in ipairs(cand.dir and m.dirs[cand.dir] or { cand.path }) do
+              best[path] = (path ~= from or n < #wanted) and same_group(path) or nil
+            end
+          end
+        end
+      end
+      if next(best) then
+        return best
+      end
+    end
+  end
+
+  for _ = 1, 2 do
+    for n = #wanted, 1, -1 do
+      local found = matching(n)
+      for path in pairs(found or {}) do -- names after the file have to be known there
+        local by_path = n < #wanted and index.names[wanted[n + 1]]
+        if n < #wanted and not (by_path and by_path[path]) then
+          found[path] = nil
+        end
+      end
+      if found and next(found) then
+        return found, vim.list_slice(wanted, n + 1)
+      elseif import_path:find('/') then
+        break
+      end
+    end
+    -- the project under its own name: `import proj.util` in proj/
+    if #wanted < 2 or wanted[1] ~= vim.fs.basename(index.root) then
+      break
+    end
+    table.remove(wanted, 1)
+  end
+  return {}
+end
+
+--- The files an import written in `from` refers to, as a set of paths, and the names at the end of
+--- the import path that lie inside of them (`B` of `a::B`, a type in a.rs). An empty set: the
+--- import names nothing in the project.
+---
+--- Relative paths, paths with a file extension and paths under a manifest are followed exactly.
+--- Others (`a.b`) are matched from their end against file paths (lua/a/b.lua, a/b/init.lua), then
+--- against directories; among several, the ones closest to the importing file win.
+---@param index tsl.Index
+---@param from string importing file
+---@param import_path string
+---@return table<string, true> files, string[] rest
+function M.resolve_path(index, from, import_path)
+  index.resolved = index.resolved or {}
+  local key = from .. '\0' .. import_path
+  local hit = index.resolved[key]
+  if not hit then
+    hit = { resolve(index, from, import_path) }
+    index.resolved[key] = hit
+  end
+  return hit[1], hit[2] or {}
+end
+
+--- The files alone.
 ---@param index tsl.Index
 ---@param from string importing file
 ---@param import_path string
 ---@return table<string, true>
 function M.resolve(index, from, import_path)
-  index.resolved = index.resolved or {}
-  local key = from .. '\0' .. import_path
-  if index.resolved[key] then
-    return index.resolved[key]
-  end
-  if not index.modules then
-    -- last name of every file's module path, and of every directory, to the files behind it
-    index.modules = { file = {}, dir = {} }
-    for path in pairs(index.files) do
-      local parts = vim.split(path:sub(#index.root + 2):gsub('%.[^./]*$', ''), '/', { plain = true })
-      if DIR_MODULES[parts[#parts]] and #parts > 1 then
-        parts[#parts] = nil
-      end
-      local dir = vim.split(vim.fs.dirname(path):sub(#index.root + 2), '/', { plain = true })
-      for kind, comps in pairs({ file = parts, dir = dir }) do
-        local last = comps[#comps]
-        index.modules[kind][last] = index.modules[kind][last] or {}
-        table.insert(index.modules[kind][last], { path = path, parts = comps })
-      end
-    end
-  end
-
-  local wanted = {}
-  for part in import_path:gmatch('[^./\\:]+') do
-    if not NO_NAME[part] then
-      wanted[#wanted + 1] = part
-    end
-  end
-  local function ends_with(parts, n)
-    for i = 0, n - 1 do
-      if parts[#parts - i] ~= wanted[n - i] then
-        return false
-      end
-    end
-    return true
-  end
-  local found = {}
-  -- as written, then without the last part: a file extension or the imported item (`a::b::Item`)
-  for n = #wanted, math.max(#wanted - 1, 1), -1 do
-    for _, kind in ipairs({ 'file', 'dir' }) do
-      for _, cand in ipairs(index.modules[kind][wanted[n]] or {}) do
-        if cand.path ~= from and ends_with(cand.parts, n) then
-          found[#found + 1] = cand.path
-        end
-      end
-      if #found > 0 then
-        break
-      end
-    end
-    if #found > 0 then
-      break
-    end
-  end
-
-  local function shared(path)
-    local n = 0
-    while n < #path and n < #from and path:byte(n + 1) == from:byte(n + 1) do
-      n = n + 1
-    end
-    return n
-  end
-  local best, set = 0, {}
-  for _, path in ipairs(found) do
-    best = math.max(best, shared(vim.fs.dirname(path) .. '/'))
-  end
-  for _, path in ipairs(found) do
-    if shared(vim.fs.dirname(path) .. '/') == best then
-      set[path] = true
-    end
-  end
-  index.resolved[key] = set
-  return set
+  return (M.resolve_path(index, from, import_path))
 end
 
 --- Forget the index of `root`, or every index, in memory and on disk.

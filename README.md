@@ -112,9 +112,9 @@ What the other features can and cannot do follows from that:
 - **Declaration** is a prototype or forward declaration where the language has them, otherwise the import that brings the name into the file.
 - **Imports** are followed to the file they name (`require('a.b')`, `from a import b`, `import { b } from './a'`, `use a::b`), so an alias or imported name finds the right file even when several files define the name.
 - **Call hierarchy** groups references by the function they sit in. Every use counts, not only calls.
-- **Signature help** shows the text of the declaration. With several same-named definitions it shows the first; constructors and calls through values (function pointers, lambdas) give nothing.
+- **Signature help** shows the text of the declaration. Among overloads it picks the one that takes as many arguments as are written; types are not compared. A call that creates an object shows the constructor. Calls through values (function pointers, lambdas) give nothing.
 - **Completion** offers names visible at the cursor, exports of other files and keywords. After `a.` it offers the members of the module or class `a` names when that can be told, otherwise every member with the typed prefix.
-- **Extract and inline variable** only act when the result still parses, and refuse instead of guessing (a variable that is written again is not inlined; an expression in a loop header is not extracted).
+- **Extract and inline variable** only act when the result still parses, and refuse instead of guessing (a variable that is written again is not inlined, nor is a value with a call in it into several uses, a loop or a closure; an expression in a loop header is not extracted).
 
 Language-specific rules exist for C, C++, Go, Java, JavaScript, Lua, Python, Rust, TSX, TypeScript and Zig. Other languages work from their `locals` query alone, which is usually less precise.
 

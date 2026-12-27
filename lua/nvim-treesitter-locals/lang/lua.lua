@@ -1,4 +1,5 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 local get_text = vim.treesitter.get_node_text
 
 local IDENT = '^[%a_][%w_]*$'
@@ -44,16 +45,6 @@ local function is_method(fn)
   return name and name:type() == 'method_index_expression' or false
 end
 
-local function has_param(fn, name, source)
-  local params = fn:field('parameters')[1]
-  for param in (params and params:iter_children() or function() end) do
-    if get_text(param, source) == name then
-      return true
-    end
-  end
-  return false
-end
-
 --- Namespace of the name `self` inside `function T:f`, one per method, so that it never resolves
 --- to a `self` outside of it. A `self` declared inside the method is found there as usual; else
 --- the name is the implicit parameter, which has no text to define or rename: a free name.
@@ -82,14 +73,121 @@ local function indexed(node)
 end
 
 -- Owners. The members of one table have to end up with the same owner name (`recv`), however they
--- are written: `{ x = 1 }` where the table is made, `M.x` through its name, `self.x` in a method.
--- nil means the default, '' a table without a name, `self@<byte>` an object known only there.
+-- are written: `{ x = 1 }` where the table is made, `M.x` through its name, `self.x` in a method,
+-- `obj.x` in a constructor. nil means the default, '' a table without a name, `<name>@<byte>` an
+-- object known only there.
 local recv_of, made
 
---- Class in `setmetatable(t, Class)`.
-local function class_of(call, source)
-  if call:type() == 'function_call' and get_text(call:field('name')[1], source) == 'setmetatable' then
-    return call:field('arguments')[1]:named_child(1)
+local BINDINGS = [[
+  (variable_declaration) @var
+  (function_declaration) @fn
+  (function_definition) @fn
+  (for_statement) @loop
+  (function_call name: (identifier) @_fn (#eq? @_fn "setmetatable")) @meta
+]]
+
+---@class tsl.lua.Binding
+---@field s integer
+---@field e integer bytes the name is visible between
+---@field value? TSNode what a local is set to where it is declared
+---@field at? TSNode declaration of a local
+---@field fn? TSNode function it is a parameter of
+---@field loop? true
+---@field import? boolean bound to a module
+---@field class? TSNode its metatable
+---@field owner? string
+
+--- What binds the names of a file: every local, parameter and loop variable by name, in source
+--- order, and the names of its imports. The last file is kept: the hooks run once per name.
+local file ---@type { root: TSNode, names: table<string, tsl.lua.Binding[]>, imports: table<string, true> }
+
+--- Binding of `name` visible at a byte.
+-- ponytail: linear in the file's bindings of that name; bisect if thousands of them show up slow.
+---@return tsl.lua.Binding?
+local function find(name, pos)
+  local list = file.names[name] or {}
+  for i = #list, 1, -1 do
+    if list[i].s <= pos and pos <= list[i].e then
+      return list[i]
+    end
+  end
+end
+
+local function start_of(node)
+  return (select(3, node:start()))
+end
+
+local function end_of(node)
+  return (select(3, node:end_()))
+end
+
+local function read_bindings(node, source)
+  local root = node:root()
+  if file and file.root:id() == root:id() then -- `file.root` is alive, so its id is not reused
+    return
+  end
+  file = { root = root, names = {}, imports = {} }
+  local function add(name, binding)
+    file.names[name] = file.names[name] or {}
+    table.insert(file.names[name], binding)
+  end
+  local imported = {}
+  local imports = langs.query('lua', 'imports')
+  for id, name in (imports and imports:iter_captures(root, source) or function() end) do
+    if imports.captures[id] == 'import.name' then
+      imported[name:id()], file.imports[get_text(name, source)] = true, true
+    end
+  end
+  local query = vim.treesitter.query.parse('lua', BINDINGS)
+  local calls = {}
+  for id, item in query:iter_captures(root, source) do
+    local cap = query.captures[id]
+    if cap == 'var' then
+      local list = item:named_child(0)
+      local values = list and list:type() == 'assignment_statement' and list:named_child(1)
+      list = values and list:named_child(0) or list
+      values = values and values:field('value') or {}
+      local e = end_of(item:parent())
+      for i, name in ipairs(list and list:field('name') or {}) do
+        add(get_text(name, source), { s = end_of(item), e = e, at = item, value = values[i], import = imported[name:id()] })
+      end
+    elseif cap == 'fn' then
+      local params = item:field('parameters')[1]
+      local s, e = start_of(params or item), end_of(item)
+      if is_method(item) then
+        add('self', { s = s, e = e, fn = item })
+      end
+      for param in (params and params:iter_children() or function() end) do
+        add(get_text(param, source), { s = s, e = e, fn = item })
+      end
+    elseif cap == 'loop' then
+      local clause, body = item:field('clause')[1], item:field('body')[1]
+      clause = clause and clause:type() == 'for_generic_clause' and clause:named_child(0) or clause
+      for _, name in ipairs(clause and body and clause:field('name') or {}) do
+        add(get_text(name, source), { s = start_of(body), e = end_of(body), loop = true })
+      end
+    elseif cap == 'meta' then
+      calls[#calls + 1] = item
+    end
+  end
+  for _, list in pairs(file.names) do
+    table.sort(list, function(a, b)
+      return a.s < b.s
+    end)
+  end
+  for _, call in ipairs(calls) do -- `setmetatable(x, Class)`, `x = setmetatable({}, Class)`
+    local args = call:field('arguments')[1]
+    local class = args and args:named_child(1)
+    local function set(name, at)
+      local binding = name and name:type() == 'identifier' and find(get_text(name, source), end_of(at))
+      if binding then
+        binding.class = binding.class or class
+      end
+    end
+    if class then
+      set(args:named_child(0), call)
+      set(target(call))
+    end
   end
 end
 
@@ -104,106 +202,111 @@ local function fn_owner(fn, source)
   return tbl and recv_of(tbl, source)
 end
 
---- Owner of the object in a `local self`, given its name node.
-local function local_self_owner(var, source)
-  local value
-  local list = var:parent()
-  local stmt = list:parent()
-  if stmt:type() == 'assignment_statement' then
-    for i, v in ipairs(list:field('name')) do
-      value = v:equal(var) and stmt:named_child(1):field('value')[i] or value
-    end
-  end
-  local fn = enclosing(var)
-  local vtype = value and value:type()
-  local named = vtype == 'identifier' or vtype == 'dot_index_expression'
-  if named and not (fn and has_param(fn, get_text(value, source), source)) then
-    return recv_of(value, source) -- another name of that object
-  end
-  -- a constructor (`function M.new`) makes an `M`; elsewhere the metatable tells
-  local class = value and (not fn or is_method(fn) or not fn_owner(fn, source)) and class_of(value, source)
-  local owner = class and recv_of(class, source)
+--- Owner told by the functions around `node`: `T` anywhere inside `function T.f`.
+local function around(node, source)
+  local fn, owner = enclosing(node), nil
   while fn and not owner do
     owner, fn = fn_owner(fn, source), enclosing(fn)
   end
   return owner
 end
 
---- Name node of the last `local self` among the statements of `block` before `stmt`.
-local function local_self(block, stmt, source)
-  local found
-  for child in block:iter_children() do
-    if child:equal(stmt) then
-      break
-    elseif child:type() == 'variable_declaration' then
-      local list = child:named_child(0)
-      if list and list:type() == 'assignment_statement' then
-        list = list:named_child(0)
-      end
-      for _, name in ipairs(list and list:field('name') or {}) do
-        found = get_text(name, source) == 'self' and name or found
-      end
+--- Owner of the objects with this metatable: the table it looks names up in, or itself.
+local function class_owner(class, source)
+  local ctype = class:type()
+  local binding = ctype == 'identifier' and find(get_text(class, source), start_of(class))
+  local ctor = binding and binding.value or class
+  for field in (ctor:type() == 'table_constructor' and ctor:iter_children() or function() end) do
+    local name, value = field:field('name')[1], field:field('value')[1]
+    if name and value and value:type() == 'identifier' and get_text(name, source) == '__index' then
+      return recv_of(value, source)
     end
   end
-  return found
+  return recv_of(class, source)
 end
 
---- Owner of the object `self` is at `node`, told by what binds the name there.
-local function self_owner(node, source)
-  local child, parent = node, node:parent()
-  while parent do
-    local ptype = parent:type()
-    if ptype == 'block' then
-      local var = local_self(parent, child, source)
-      if var then
-        return local_self_owner(var, source)
-      end
-    elseif ptype == 'for_statement' and is_field(child, 'body') then
-      local clause = parent:field('clause')[1]
-      for _, name in ipairs((clause:type() == 'for_generic_clause' and clause:named_child(0) or clause):field('name')) do
-        if get_text(name, source) == 'self' then
-          return 'self@' .. select(3, parent:start())
-        end
-      end
-    elseif
-      (ptype == 'function_definition' or ptype == 'function_declaration' and not is_field(child, 'name'))
-      and (is_method(parent) or has_param(parent, 'self', source))
-    then
-      -- a callback's own `self` is not the object of the code around it
-      local callback = parent:parent():type() == 'arguments'
-      return callback and 'self@' .. select(3, parent:start()) or fn_owner(parent, source)
-    end
-    child, parent = parent, parent:parent()
+--- Owner of the object a local name stands for; nil: its own name.
+---@param b tsl.lua.Binding
+local function object_owner(b, name, source)
+  if name == 'self' and (b.loop or b.fn and b.fn:parent():type() == 'arguments') then
+    return 'self@' .. b.s -- a callback's own `self` is not the object of the code around it
+  elseif name == 'self' and b.fn then
+    return fn_owner(b.fn, source)
+  elseif b.import then
+    return nil
   end
-  local fn = enclosing(node) -- a `self` of the whole file, or a missing `local`
-  while fn do
-    local owner = fn_owner(fn, source)
-    if owner then
-      return owner
+  local vtype = b.value and b.value:type()
+  if vtype == 'dot_index_expression' then
+    return recv_of(b.value, source) -- another name of that object
+  elseif vtype == 'identifier' then
+    local text = get_text(b.value, source)
+    local other = find(text, start_of(b.value))
+    if text == 'self' or not (other and other.fn) then
+      return recv_of(b.value, source)
     end
-    fn = enclosing(fn)
   end
+  local top = b.at and not b.at:parent():parent()
+  if name == 'self' then
+    -- a constructor (`function M.new`) makes an `M`; elsewhere the metatable tells
+    local fn = b.at and enclosing(b.at)
+    local maker = fn and not is_method(fn) and fn_owner(fn, source)
+    return maker or b.class and class_owner(b.class, source) or fn and around(b.at, source)
+  end
+  -- `local M = setmetatable({}, mt)` is a module of its own, one in a function an instance
+  return b.class and not top and class_owner(b.class, source) or nil
+end
+
+--- Owner of the table that `name` stands for at a byte. A name that hides an import is not it.
+local function named(name, binding, source)
+  if not binding then
+    return file.imports[name] and name .. '@' or name
+  elseif not binding.owner then
+    local own = file.imports[name] and not binding.import and name .. '@' .. binding.s or name
+    binding.owner = own -- for `setmetatable(x, x)`
+    binding.owner = object_owner(binding, name, source) or own
+  end
+  return binding.owner
+end
+
+--- Owner of the table stored under a key: the key, told apart from an import of that name.
+local function keyed(key)
+  return file.imports[key] and '.' .. key or key
+end
+
+--- Owner of the table stored under a string key; nil for a key that no `.name` can reach.
+local function string_keyed(node, source)
+  local content = node:type() == 'string' and node:field('content')[1]
+  local key = content and get_text(content, source)
+  return key and key:find(IDENT) and keyed(key) or nil
 end
 
 --- Name a member is reached through: the last name of the chain, the last part of the path for
---- `require('a.b')`, the owner of the object for `self`.
+--- `require('a.b')`, the owner of the object for a local name.
 function recv_of(tbl, source)
+  read_bindings(tbl, source)
   local ttype = tbl:type()
   if ttype == 'dot_index_expression' then
-    return get_text(tbl:field('field')[1], source)
+    return keyed(get_text(tbl:field('field')[1], source))
+  elseif ttype == 'bracket_index_expression' then
+    return string_keyed(tbl:field('field')[1], source)
   elseif ttype == 'function_call' and get_text(tbl:field('name')[1], source) == 'require' then
     return get_text(tbl:field('arguments')[1], source):match('([%w_-]+)["\']%s*%)?$')
   elseif ttype == 'identifier' or ttype == 'global' then
-    local text = get_text(tbl, source)
-    if text == 'self' then
-      return self_owner(tbl, source)
+    local name = get_text(tbl, source)
+    local binding = find(name, start_of(tbl))
+    if name == 'self' and not binding then -- a missing `local`
+      return around(tbl, source)
     end
-    return text
+    return named(name, binding, source)
   end
 end
 
 --- Owner of the fields in a table constructor: the name the table is stored under, or its class.
 function made(ctor, source)
+  if ctor:type() ~= 'table_constructor' then
+    return '' -- half-typed code: fields without their table
+  end
+  read_bindings(ctor, source)
   local node, parent = ctor, ctor:parent()
   local function climb() -- `M or {}`, `({})`
     while parent:type() == 'binary_expression' or parent:type() == 'parenthesized_expression' do
@@ -213,30 +316,32 @@ function made(ctor, source)
   climb()
   local class
   if parent:type() == 'arguments' and parent:named_child(0):equal(node) then
-    class = class_of(parent:parent(), source)
-    if class then
-      node = parent:parent()
-      parent = node:parent()
+    local call = parent:parent()
+    if call:type() == 'function_call' and get_text(call:field('name')[1], source) == 'setmetatable' then
+      class = parent:named_child(1)
+      node, parent = call, call:parent()
       climb()
     end
   end
   if parent:type() == 'field' then
     local name = parent:field('name')[1]
-    if name and name:type() ~= 'string' and not name:prev_sibling() then
-      return get_text(name, source)
+    if name and not name:prev_sibling() then
+      return keyed(get_text(name, source))
     end
-    return class and recv_of(class, source) or ''
+    local key = name and string_keyed(name, source)
+    if key then
+      return key
+    end
   end
   local var, stmt = target(node)
-  local text = var and get_text(var, source)
-  local declared = stmt and stmt:parent():type() == 'variable_declaration'
-  if text == 'self' then
-    return (declared and local_self_owner or recv_of)(var, source) or 'self'
+  local name = var and get_text(var, source)
+  local binding = var and var:type() == 'identifier' and find(name, end_of(stmt))
+  if binding then
+    return named(name, binding, source)
   end
-  local top = stmt and (declared and stmt:parent() or stmt):parent():type() == 'chunk'
   local owner = var and recv_of(var, source)
-  -- `local M = setmetatable({ x = 1 }, mt)` is a module of its own, one in a function an instance
-  return top and owner or class and recv_of(class, source) or owner or ''
+  local top = stmt and not stmt:parent():parent()
+  return top and owner or class and class_owner(class, source) or owner or ''
 end
 
 ---@type tsl.Pack
@@ -294,7 +399,7 @@ return {
     local ptype = parent:type()
     local tbl = indexed(node)
     if tbl then
-      local fn = kind == 'var' and assigns_function(parent:parent())
+      local fn = assigns_function(parent:parent())
       return { member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = recv_of(tbl, source) }
     elseif ptype == 'field' and is_field(node, 'name') then
       if node:type() ~= 'string' and node:prev_sibling() then

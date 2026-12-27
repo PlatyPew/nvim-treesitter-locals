@@ -151,11 +151,11 @@ return {
     (scoped_use_list path: (_) @import.path list: (use_list [
       (identifier) @import.name
       (use_as_clause path: (identifier) @import.item alias: (identifier) @import.name)
-      (use_as_clause path: (self) alias: (identifier) @import.name)
+      (use_as_clause path: (self) alias: (identifier) @import.alias)
     ]))
     (use_declaration argument: (use_list [
       (identifier) @import.path @import.name
-      (use_as_clause path: (identifier) @import.path alias: (identifier) @import.name)
+      (use_as_clause path: (identifier) @import.path alias: (identifier) @import.alias)
     ]))
     ; `use a::b::{self}` binds `b`
     (scoped_use_list path: [
@@ -163,11 +163,11 @@ return {
       (scoped_identifier name: (identifier) @import.name) @import.path
     ] list: (use_list (self)))
     (use_declaration argument: (identifier) @import.path @import.name)
-    (use_declaration argument: (use_as_clause path: (identifier) @import.path alias: (identifier) @import.name))
+    (use_declaration argument: (use_as_clause path: (identifier) @import.path alias: (identifier) @import.alias))
     (use_wildcard (_) @import.path)
     (mod_item name: (identifier) @import.path @import.name !body)
     (extern_crate_declaration name: (identifier) @import.path @import.name !alias)
-    (extern_crate_declaration name: (identifier) @import.path alias: (identifier) @import.name)
+    (extern_crate_declaration name: (identifier) @import.path alias: (identifier) @import.alias)
   ]],
   declare = 'let %s = %s;',
   -- a binding is visible after its `let` statement / `if let` condition

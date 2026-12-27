@@ -50,6 +50,6 @@ return vim.tbl_extend('force', js, {
     (enum_assignment name: (property_identifier) @local.definition.field)
   ]],
   imports = js.imports .. [[
-    (import_statement (import_require_clause (identifier) @import.name source: (string) @import.path))
+    (import_statement (import_require_clause (identifier) @import.alias source: (string) @import.path))
   ]],
 })

@@ -5,6 +5,7 @@
 local api = vim.api
 local locals = require('nvim-treesitter-locals.locals')
 local index = require('nvim-treesitter-locals.index')
+local symbols = require('nvim-treesitter-locals.symbols')
 local langs = require('nvim-treesitter-locals.lang')
 
 local M = {}
@@ -21,6 +22,8 @@ local IDENT = '[%w_\128-\255]*$'
 local SELF = { self = true, this = true, Self = true, cls = true }
 -- Languages where a single `:` reaches a member; elsewhere it is a label, a type or a slice.
 local COLON = { lua = true }
+-- Languages where an import without `item` is a whole module; elsewhere it can be an item too.
+local MODULES = { lua = true, go = true, zig = true }
 
 local function group_of(lang)
   return langs.get(lang).group or lang
@@ -32,7 +35,8 @@ end
 ---@param lang string
 ---@return string? prefix nil when no name can be typed here (a number)
 ---@return string? sep the member access operator before the prefix
----@return string? recv the name before the operator
+---@return string? recv the name before the operator; the path in `require('path').`
+---@return string? first the name the chain in front of the operator starts with (`a` in `a.b.`)
 local function context(bufnr, pos, lang)
   local line = api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''
   local head = line:sub(1, pos[2])
@@ -52,7 +56,43 @@ local function context(bufnr, pos, lang)
   elseif head:find('%.$') then -- `a..b`, `...`
     return prefix
   end
-  return prefix, sep, recv ~= '' and recv or nil
+  local required = head:match('%f[%w_]require%s*%(?%s*["\']([^"\']+)["\']%s*%)?$')
+  local first = head:match('[%w_.:\128-\255]*$'):match('^[%w_\128-\255]+')
+  return prefix, sep, required or recv ~= '' and recv or nil, first
+end
+
+--- Syntax tree and symbol table for completing at `pos`. With no name typed yet (`a.`) the parser
+--- takes the next name in the file for the member, so one is put in for it.
+---@return TSNode? root, tsl.Analysis? analysis, integer|string source
+local function analyze(bufnr, pos, analysis, prefix, sep)
+  if not sep or prefix ~= '' then
+    return vim.treesitter.get_parser(bufnr):parse()[1]:root(), analysis, bufnr
+  end
+  local lines = api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local line = lines[pos[1] + 1]
+  lines[pos[1] + 1] = line:sub(1, pos[2]) .. 'x' .. line:sub(pos[2] + 1)
+  local text = table.concat(lines, '\n') .. '\n'
+  local root = vim.treesitter.get_string_parser(text, analysis.lang):parse()[1]:root()
+  return root, locals.analyze(root, text, analysis.lang), text
+end
+
+--- Name of the table or struct that a file is as a module: `M` for a Lua file ending in `return M`,
+--- `Self` for a Zig file with `const Self = @This();`.
+---@param path string
+---@param lang string
+---@return string?
+local function module_table(path, lang)
+  if lang ~= 'lua' and lang ~= 'zig' then
+    return 'exports' -- JavaScript
+  end
+  local lines = symbols.read_lines(path, nil, 0, 1e5)
+  for i = #lines, 1, -1 do
+    local name = lines[i]:match('^return%s+([%w_]+)%s*;?%s*$') or lines[i]:match('^return%s+setmetatable%(([%w_]+)')
+      or lines[i]:match('^const%s+([%w_]+)%s*=%s*@This%(%)')
+    if name then
+      return name
+    end
+  end
 end
 
 --- Whether the text before `pos` is prose: a comment or a string.
@@ -73,10 +113,12 @@ function M.complete(bufnr, pos, cb)
   if not analysis or in_text(bufnr, pos) then
     return cb({}, false)
   end
-  local prefix, sep, recv = context(bufnr, pos, analysis.lang)
+  local prefix, sep, recv, first = context(bufnr, pos, analysis.lang)
   if not prefix then
     return cb({}, false)
   end
+  local tree, source
+  tree, analysis, source = analyze(bufnr, pos, analysis, prefix, sep)
   local pack = langs.get(analysis.lang)
   local group = group_of(analysis.lang)
   local file = index.path(bufnr)
@@ -90,17 +132,9 @@ function M.complete(bufnr, pos, cb)
     end
   end
 
-  -- After `a.` the parser glues the next name in the file on as the member: it is not real.
-  local glued
-  if sep and prefix == '' and not api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1]:find('%S', col + 1) then
-    glued = vim.iter(analysis.occs):find(function(o)
-      return o.row > row
-    end)
-  end
-
   --- Whether an occurrence in the buffer is the word being typed.
   local function typed(o)
-    return o == glued or (o.row == row and o.col <= col and col <= o.end_col)
+    return o.row == row and o.col <= col and col <= o.end_col
   end
 
   --- Whether a symbol of the buffer occurs anywhere but as the word being typed.
@@ -115,10 +149,10 @@ function M.complete(bufnr, pos, cb)
     return false
   end
 
-  --- Whether a member is defined on the receiver. `here`: a symbol of the buffer.
-  local function owned(sym, here)
-    return recv ~= nil and vim.iter(sym.defs):any(function(def)
-      return def.recv == recv and not (here and typed(def))
+  --- Whether a member is defined on `owner`. `here`: a symbol of the buffer.
+  local function owned(sym, owner, here)
+    return sym.vis == 'member' and vim.iter(sym.defs):any(function(def)
+      return def.recv == owner and not (here and typed(def))
     end)
   end
 
@@ -155,6 +189,40 @@ function M.complete(bufnr, pos, cb)
     end
   end
 
+  --- Whether a member can be used by its bare name at the cursor.
+  local function bare(def)
+    local node = tree:named_descendant_for_range(def.row, def.col, def.row, def.end_col)
+    while node do
+      if (pack.scope and pack.scope(node, source) or (pack.member_scopes or {})[node:type()]) == 'both' then
+        local named = node
+        while named and not named:field('name')[1] do
+          named = named:parent()
+        end
+        local owner = named and vim.treesitter.get_node_text(named:field('name')[1], source)
+        return owner ~= nil and owner:match('[^.:]*$') == def.recv and vim.treesitter.is_in_node_range(node, row, col)
+      end
+      node = node:parent()
+    end
+    return false
+  end
+
+  --- The class, struct or table whose code the cursor is in.
+  local function enclosing()
+    local best, start
+    for _, sym in ipairs(analysis.symbols) do
+      for _, def in ipairs(sym.defs) do
+        local kind = def.kind or sym.kind
+        local owner = (kind == 'method' or kind == 'function') and def.recv
+          or (kind == 'class' or kind == 'type' or kind == 'enum') and sym.name
+        local inside = owner and def.range and def.range[1] <= row and row <= def.range[2]
+        if inside and (not start or def.range[1] >= start) then
+          best, start = owner, def.range[1]
+        end
+      end
+    end
+    return best
+  end
+
   local function names(idx)
     local ordered = pack.ordered ~= nil
     local visible = {}
@@ -181,12 +249,11 @@ function M.complete(bufnr, pos, cb)
     for _, sym in ipairs(visible) do
       add(sym.name, sym.kind, sym.vis == 'local' and 1 or 2)
     end
-    -- where members are also reached by bare name (methods of a Java class), offer them too
-    if vim.tbl_contains(vim.tbl_values(pack.member_scopes or {}), 'both') then
-      offer(analysis.symbols, function(sym)
-        return sym.vis == 'member' and elsewhere(sym) and 2
-      end)
-    end
+    -- where members are also reached by bare name (methods of a Java class), offer those of the
+    -- scopes around the cursor
+    offer(analysis.symbols, function(sym)
+      return sym.vis == 'member' and elsewhere(sym) and vim.iter(sym.defs):any(bare) and 2
+    end)
     if idx and prefix ~= '' then
       scan(idx, function(sym)
         return sym.vis == 'export' and 3
@@ -197,39 +264,119 @@ function M.complete(bufnr, pos, cb)
     end
   end
 
-  local function members(idx)
-    local own = vim.iter(analysis.symbols):any(function(sym)
-      return sym.vis == 'member' and owned(sym, true)
+  --- Offer the members of `owner`. Those in other files count unless the buffer defines `owner`
+  --- itself: two files may both have a table `M`.
+  local function members_of(idx, owner)
+    local found, defined = false, false
+    for _, sym in ipairs(analysis.symbols) do
+      found = found or owned(sym, owner, true)
+      defined = defined or sym.name == owner and sym.vis ~= 'extern' and #sym.defs > 0
+    end
+    offer(analysis.symbols, function(sym)
+      return owned(sym, owner, true) and 1
     end)
-    -- the files behind the receiver: an import alias, else a module of that name (unless the
-    -- buffer defines members on it: then it is the buffer's own table)
-    local files = {}
-    if idx and recv and not SELF[recv] and not own then
-      for _, import in ipairs(analysis.imports) do
-        if import.name == recv then
-          files = vim.tbl_extend('force', files, index.resolve(idx, file, import.path))
+    if idx and (pack.merge_exports or not defined) then
+      for path, entry in pairs(idx.files) do
+        if path ~= file and group_of(entry.lang) == group then
+          found = vim.iter(entry.syms):any(function(sym)
+            return owned(sym, owner)
+          end) or found
+          offer(entry.syms, function(sym)
+            return owned(sym, owner) and 1
+          end, path, idx.root)
         end
       end
-      files = next(files) and files or index.resolve(idx, file, recv)
     end
+    return found
+  end
+
+  --- Offer what `import` brings in: the members of the imported item, or the top-level names of
+  --- the module. False when that is a value of unknown type.
+  local function imported(idx, import)
+    local item, files = import.item or import.name, index.resolve(idx, file, import.path)
+    -- `import store` is the module even when it holds a `store` (a Java path names the class itself)
+    local whole = MODULES[analysis.lang] or analysis.lang ~= 'java' and import.path:match('[^./:]*$') == item
+    local function has(path)
+      local syms = (import.item or not whole) and idx.names[item] and idx.names[item][path]
+      return vim.iter(syms or {}):any(function(sym)
+        return sym.vis ~= 'extern' and #sym.defs > 0
+      end)
+    end
+    if (import.item or not whole) and not vim.iter(vim.tbl_keys(files)):any(has) then
+      local module = index.resolve(idx, file, import.path .. '.' .. item) -- `from package import module`
+      files = next(module) and module or files
+    end
+    local known = next(files) == nil
     for path in pairs(files) do
-      if group_of(idx.files[path].lang) == group then
-        offer(idx.files[path].syms, function(sym)
-          return (sym.vis == 'member' or pack.qualified and sym.vis == 'export') and 1
+      local entry = idx.files[path]
+      if has(path) then
+        local function member(sym)
+          return owned(sym, item) and 1
+        end
+        known = vim.iter(entry.syms):any(member) or known
+        offer(entry.syms, member, path, idx.root)
+      elseif group_of(entry.lang) == group then
+        known = true
+        local table_name = module_table(path, entry.lang)
+        offer(entry.syms, function(sym)
+          if sym.vis == 'member' then
+            return (owned(sym, table_name) or not table_name and entry.lang == 'lua') and 1
+          end
+          local hidden = entry.lang == 'go' and not sym.name:find('^%u')
+          return pack.qualified and sym.vis == 'export' and not hidden and 1
         end, path, idx.root)
       end
     end
-    if #items > 0 then
-      return
+    return known
+  end
+
+  local function members(idx)
+    local owner = SELF[recv] and enclosing()
+    if owner then
+      members_of(idx, owner)
+    elseif not SELF[recv] then
+      -- what the pack makes of the receiver can say more than its text: the type of a variable
+      local occ = analysis:at(row, math.max(col - #prefix, 0))
+      local seen_as = occ and occ.recv
+      for _, name in ipairs(recv and { recv, seen_as } or { seen_as }) do
+        for _, import in ipairs(analysis.imports) do
+          if import.name == name then
+            local known = not idx or imported(idx, import)
+            members_of(nil, name)
+            if known then
+              return
+            end
+          end
+        end
+        if members_of(idx, name) then
+          return
+        end
+      end
+      if vim.iter(analysis.imports):any(function(import)
+        return import.name == first and first ~= recv and (not idx or not next(index.resolve(idx, file, import.path)))
+      end) then
+        return -- `os.path.`: nothing of the project
+      end
+      -- a module by its name, unless the name is something else here
+      local other = vim.iter(analysis.symbols):any(function(sym)
+        return sym.name == recv and sym.vis ~= 'extern' and #sym.defs > 0
+      end)
+      if idx and recv and not other and next(index.resolve(idx, file, recv)) then
+        imported(idx, { path = recv, name = recv })
+        return
+      end
+    end
+    if sep == '::' and not owner then
+      return -- a path names a type or module, and this one is not of the project
     end
     offer(analysis.symbols, function(sym)
       -- a field or method bound in its class body (C++) is a member as well
       local member = sym.vis == 'member' or sym.vis == 'local' and (sym.kind == 'field' or sym.kind == 'method')
-      return member and elsewhere(sym) and (owned(sym, true) and 1 or 2)
+      return member and elsewhere(sym) and 2
     end)
     if idx and not SELF[recv] then
       scan(idx, function(sym)
-        return sym.vis == 'member' and (owned(sym) and 1 or 3)
+        return sym.vis == 'member' and 3
       end)
     end
   end

@@ -53,7 +53,7 @@ function M.workspace_edit(locs, new_name)
   for _, loc in ipairs(locs) do
     local uri = uri_of(loc)
     changes[uri] = changes[uri] or {}
-    table.insert(changes[uri], { range = range_of(loc), newText = new_name })
+    table.insert(changes[uri], { range = range_of(loc), newText = loc.text or new_name })
   end
   return { changes = changes }
 end
@@ -186,11 +186,8 @@ local function item_origin(item)
 end
 
 handlers['textDocument/prepareCallHierarchy'] = function(bufnr, params, reply)
-  symbols.definition(bufnr, { params.position.line, params.position.character }, function(locs)
-    local items = vim.tbl_map(call_item, vim.tbl_filter(function(loc)
-      return loc.kind == 'function' or loc.kind == 'method'
-    end, locs))
-    reply(#items > 0 and items or nil)
+  symbols.functions(bufnr, { params.position.line, params.position.character }, function(locs)
+    reply(#locs > 0 and vim.tbl_map(call_item, locs) or nil)
   end)
 end
 
@@ -248,7 +245,8 @@ local function server(dispatchers)
     end
 
     if method == 'initialize' then
-      reply({ capabilities = capabilities, serverInfo = { name = M.name } })
+      -- at once: a request sent right after the first buffer was opened has to find the client attached
+      callback(nil, { capabilities = capabilities, serverInfo = { name = M.name } })
     elseif method == 'shutdown' then
       reply(nil)
     elseif not handlers[method] then

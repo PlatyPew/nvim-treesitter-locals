@@ -12,10 +12,14 @@
 ---@field weak? boolean|'scope' only a definition when the name does not already resolve (`x = 1`
 ---  in Lua, bound at the top level); 'scope': when not already defined in its own scope (Go `:=`)
 ---@field from? integer ordered definitions: byte offset from which the name is visible
----@field private? boolean a top-level name that other files cannot see (`static`, `local`)
+---@field private? boolean a name other files cannot see (`static`, `local`, a member that is not `pub`)
+---@field module? boolean a top-level name other files see through an import only (`export const x`),
+---  in a language where some top-level names are global
 ---@field decl? boolean declaration without a body (prototype, `extern`); real definitions win
 ---@field ordered? boolean override declare-before-use ordering for this definition
----@field ns? string extra namespace, for names that never clash with ordinary ones (labels)
+---@field ns? string extra namespace, for names that never clash with ordinary ones (labels). It holds
+---  across files too, but for `module` and `import`: the names of a file as others see them. One with
+---  an `@` in it (`self@120`) names something only this file knows.
 ---@field range? TSNode node covering exactly the whole declaration (document symbols, hover)
 ---@field recv? string members: name of the owner (class, table), when the default is wrong
 
@@ -27,14 +31,21 @@
 ---@field export? boolean the reference exports the name (`export { name }`)
 ---@field recv? string members: name it is reached through, when the default is wrong
 ---@field ns? string
+---@field types? boolean names a type: a variable of that name does not hide it (C++ `struct stat`)
+---@field embed? string the type is also a member of this owner, under its own name (Go)
+---@field range? TSNode the reference names a function without being its definition: the whole
+---  declaration of a constructor, which belongs to the symbol of its class
 
 ---@class tsl.Pack
----@field query? string extra query using the `@local.*` capture names, run after the stock one
+---@field query? string extra query using the `@local.*` capture names, run after the stock one;
+---  `@local.references` makes one of every word in a node (a type written as a string)
 ---@field imports? string query for imports: `@import.path` captures the module (`a.b`, `./a/b.js`,
 ---  `a::b`), optional `@import.name` captures in the same match are the names it is bound to in
 ---  this file (an alias, or the imported names), optional `@import.item` the original name of a
----  renamed import (`orig` in `import { orig as alias }`). Without a name the whole module is
----  imported.
+---  renamed import (`orig` in `import { orig as alias }`), and `@import.alias` instead of
+---  `@import.name` for a name made up in this file (`import * as m`, a default import). Without a
+---  name everything in the module is imported. `@export` captures the table a file returns or
+---  exports as a whole (`M` in `return M`): importers reach the members of that one.
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes
 ---@field declare? string format for a new local variable, with `%s` for name and value
@@ -44,6 +55,10 @@
 ---@field ordered_root? boolean whether top-level variables are ordered too
 ---@field member_scopes? table<string, 'member'|'both'> scope node types whose definitions are
 ---  members. 'both': also visible by bare name inside (Java, C++). 'member': only in the body itself.
+---@field dir_package? boolean the files of a directory are one module, seeing each other's names (Go)
+---@field packages? boolean an import path without a `/` names an external package, never a file
+---@field globals? boolean false: a top-level name reaches other files through imports only, so a name
+---  nothing in a file binds is a builtin and never the one another file defines
 ---@field merge_exports? boolean same-named top-level symbols in different files are one symbol (C)
 ---@field qualified? boolean top-level symbols are also reached with member syntax (`mod.name`)
 ---@field group? string languages sharing a group see each other's symbols (default: the language)
