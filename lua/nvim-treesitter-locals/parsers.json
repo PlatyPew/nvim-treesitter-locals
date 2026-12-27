@@ -1,0 +1,78 @@
+{
+  "release": "0.4",
+  "parsers": {
+    "cpp": {
+      "url": "https://github.com/tree-sitter/tree-sitter-cpp",
+      "revision": "8b5b49eb196bec7040441bee33b2c9a4838d6967"
+    },
+    "go": {
+      "url": "https://github.com/tree-sitter/tree-sitter-go",
+      "revision": "2346a3ab1bb3857b48b29d779a1ef9799a248cd7"
+    },
+    "java": {
+      "url": "https://github.com/tree-sitter/tree-sitter-java",
+      "revision": "e10607b45ff745f5f876bfa3e94fbcc6b44bdc11"
+    },
+    "javascript": {
+      "url": "https://github.com/tree-sitter/tree-sitter-javascript",
+      "revision": "58404d8cf191d69f2674a8fd507bd5776f46cb11"
+    },
+    "python": {
+      "url": "https://github.com/tree-sitter/tree-sitter-python",
+      "revision": "293fdc02038ee2bf0e2e206711b69c90ac0d413f"
+    },
+    "rust": {
+      "url": "https://github.com/tree-sitter/tree-sitter-rust",
+      "revision": "77a3747266f4d621d0757825e6b11edcbf991ca5"
+    },
+    "tsx": {
+      "url": "https://github.com/tree-sitter/tree-sitter-typescript",
+      "revision": "75b3874edb2dc714fb1fd77a32013d0f8699989f",
+      "location": "tsx"
+    },
+    "typescript": {
+      "url": "https://github.com/tree-sitter/tree-sitter-typescript",
+      "revision": "75b3874edb2dc714fb1fd77a32013d0f8699989f",
+      "location": "typescript"
+    },
+    "zig": {
+      "url": "https://github.com/tree-sitter-grammars/tree-sitter-zig",
+      "revision": "6479aa13f32f701c383083d8b28360ebd682fb7d"
+    }
+  },
+  "sha256": {
+    "macos-arm64": {
+      "cpp": "aa0cef5a3eead8a64a6bdc93a17c9b5f6b843f1abd72d22e459d973f5cc5e0a7",
+      "go": "4a614dc3be536fc9069c3fc9720377dd1a24408978a57ee9c0c39b338a94f0e6",
+      "java": "28d7a825c2f594562a06f97d7539f296f7c4ab83bfaa0b2d63624e5911519b63",
+      "javascript": "21302560f040724afef417b69446fca13a0f82997f51842d4e98cfbaebd6e14a",
+      "python": "0dd611690a8ddca2f623aa2c0ecb853787667bcc5bbf80c17374f286a9d4df23",
+      "rust": "a49211683c11a0e5705b2a13846868dcd87b6c8e5b10f3e4d301be70ee23d678",
+      "tsx": "6197bf407f4056bc89af96adf290c284de2ccd07b72d83395b6b22ef4a4d9be9",
+      "typescript": "cd2d68abf99548e6c4376b6ef35deee06fcd099a6d7fcbb8aab70fc988a65c24",
+      "zig": "47f1e5f025821f05e56a8c1276de365d12ed265728b5329c56a6e3aee7de6242"
+    },
+    "linux-arm64": {
+      "cpp": "14ed40b6699330e92130e8574e4837822ee6c1da1ea1df81786d8e0146625557",
+      "go": "1a2dcc02b6617df74ef7fd6f3d2c76e74e9eca82433bf37b0e05f56fec8a7040",
+      "java": "ab02eeb27805eb9676c9a5920ee6926ad7f4a110cb28105f675225b25ad4ced7",
+      "javascript": "929a22d68a5505cddd7d403fe261645afba5ae819232b793e2e91759d221e331",
+      "python": "1e6973a4fe3a6d048b08ccce409d997b2d66be4c8f4f8b45c57e87eedbc39719",
+      "rust": "c2acfb0375fec9a82b865109baa12a2392e6f43751d0bcf0c8334a828425baec",
+      "tsx": "f9f3cbd1f11c907c4ad828ef40d3c87c176430b2bc2df0286e354b680fa86479",
+      "typescript": "fb515c0c452ed63ea93cd2d237e1384e69d1648801d8d4a15fb618bb14dac7dd",
+      "zig": "d7b466cf8b9e81f361b7b34ebd7148b35469bb9d5db2532108184f7dc7fd8917"
+    },
+    "linux-x86_64": {
+      "cpp": "5329ac300066bc68a24103e4e6eaa1713f3ea1fa2305804a5f803acf52ffc17c",
+      "go": "086389598bd710813d76bf72d0558c1e6a4822546cba9ca9c67b3f8f07eeafb5",
+      "java": "d861b6b8d4c5b462486eb048eac6fd8e45b1891a6b7db7d3b19ac3dc70df9d84",
+      "javascript": "9e20a0d72412a4a8b3eef9e1ef5a4f73b9421b426b549eba493f48f6be75c425",
+      "python": "9bdd8050d5c9880f126176ce525f13ff7c9b97cd073c52deaa970167eed16a84",
+      "rust": "61fa1588f31fd218217520603e4fb1def29974d86ebdcaff1f65893637498691",
+      "tsx": "debb121f6a48203c5098959d26e43b82a05f3d4eb8fa8d46f133752810d86934",
+      "typescript": "24db8d6df6c430c808f312800509ff497fdab299ff087692f702dec0fae3c6d4",
+      "zig": "b2d6d74a211a1d9f5bc8a25a881b19fa36ffe454929188b12bdbe97318f6d092"
+    }
+  }
+}

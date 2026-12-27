@@ -54,20 +54,25 @@ function M.show(locs, title)
   end
 end
 
---- Report a rename that touched other files or left uncertain occurrences alone.
+--- Report a rename that touched other files or may be incomplete.
 ---@param edits integer
 ---@param files integer
 ---@param skipped integer?
-function M.renamed(edits, files, skipped)
+---@param unread integer?
+function M.renamed(edits, files, skipped, unread)
+  skipped, unread = skipped or 0, unread or 0
   local parts = {}
   if files > 1 then
     parts[1] = ('Renamed %d occurrences in %d files (not saved: use :wall).'):format(edits, files)
   end
-  if skipped and skipped > 0 then
+  if skipped > 0 then
     parts[#parts + 1] = ('Left %d occurrences that may belong to another definition.'):format(skipped)
   end
+  if unread > 0 then
+    parts[#parts + 1] = ('Did not look in %d files of related languages without a usable parser.'):format(unread)
+  end
   if #parts > 0 then
-    vim.notify(table.concat(parts, ' '), skipped and skipped > 0 and vim.log.levels.WARN or vim.log.levels.INFO)
+    vim.notify(table.concat(parts, ' '), skipped + unread > 0 and vim.log.levels.WARN or vim.log.levels.INFO)
   end
 end
 

@@ -1,0 +1,122 @@
+# Prebuilt parsers for `parsers = true`.
+#   branch: build all, compare with parsers.json, load them on every platform.
+#   tag:    the same, then publish.
+#     "release" in parsers.json is this tag    -> the files go into the GitHub release of the tag.
+#     "release" is an older tag (same parsers) -> nothing to upload, users keep downloading from that
+#       release; only check that it still serves exactly the files of parsers.json.
+#
+# This must never cost money: only standard runners (free in a public repository), nothing runs if
+# the repository is private, no artifacts and no cache (storage is billed). Every job builds the
+# files itself instead: that takes about a minute and the hashes prove that they are the same.
+name: parsers
+
+on:
+  push:
+    branches: ['**']
+    tags: ['**'] # "paths" does not apply to tags
+    paths:
+      - .github/workflows/parsers.yml
+      - scripts/build-parsers.*
+      - lua/nvim-treesitter-locals/parsers.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parsers-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  test:
+    if: github.event.repository.private == false
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            nvim_0_11: 38a7c6317f94503841096c00e8fde05ef04b9472fc9d7d62b6e033cecd6f7991
+            nvim_0_13: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            nvim_0_11: 99bb3c53604e83ce18fc0b459e34cf1a5e212f4e5fbe2eb136b3c18092ae9905
+            nvim_0_13: 2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
+          - os: macos-15
+            platform: macos-arm64
+            nvim_0_11: 9c84686ce84bbab725ff3d88ca3ac1d6da5a72128b68d9dd8094e34d4049a126
+            nvim_0_13: e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build all platforms, fail if a hash differs from parsers.json
+        run: python3 scripts/build-parsers.py "$RUNNER_TEMP/dist"
+      - name: Load every parser of this platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          NVIM_0_11: ${{ matrix.nvim_0_11 }}
+          NVIM_0_13: ${{ matrix.nvim_0_13 }}
+        run: |
+          for nvim in "v0.11.7 $NVIM_0_11" "v0.13.0 $NVIM_0_13"; do
+            read -r version sha <<< "$nvim"
+            dir=$RUNNER_TEMP/$version
+            mkdir "$dir"
+            curl -fsSL --retry 5 -o "$dir.tar.gz" \
+              "https://github.com/neovim/neovim/releases/download/$version/nvim-$PLATFORM.tar.gz"
+            echo "$sha  $dir.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$dir.tar.gz" -C "$dir" --strip-components 1
+            "$dir/bin/nvim" --version | head -n 1
+            "$dir/bin/nvim" --clean -l scripts/build-parsers.test.lua "$RUNNER_TEMP/dist" "$PLATFORM"
+          done
+
+  release:
+    needs: test
+    if: github.event.repository.private == false && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build again, these are the tested files if the hashes match
+        run: |
+          python3 scripts/build-parsers.py "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          sha256sum -- *.so > SHA256SUMS
+      - name: Publish, if parsers.json names this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          release=$(jq -r .release lua/nvim-treesitter-locals/parsers.json)
+          if [ "$release" != "$TAG" ]; then
+            echo "The parsers of $TAG are those of release $release, nothing to upload."
+            exit 0
+          fi
+          # A published release is never changed: users may be downloading from it, and their copy of
+          # the plugin has its hashes. A draft is invisible until it is complete. So do not create
+          # the release of such a tag by hand, this job would leave it without the files.
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>&1) || true
+          case $draft in
+            false) echo "$TAG is already published, nothing to upload."; exit 0 ;;
+            true) ;;
+            'release not found') gh release create "$TAG" --verify-tag --draft --title "$TAG" --generate-notes ;;
+            *) echo "$draft"; exit 1 ;;
+          esac
+          gh release upload "$TAG" --clobber "$RUNNER_TEMP"/dist/*
+          gh release edit "$TAG" --draft=false
+      - name: Download every file as a user does and check it
+        run: |
+          release=$(jq -r .release lua/nvim-treesitter-locals/parsers.json)
+          mkdir "$RUNNER_TEMP/public"
+          cd "$RUNNER_TEMP/public"
+          for file in "$RUNNER_TEMP"/dist/*.so; do
+            curl -fsSL --retry 5 --retry-all-errors -O \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$release/${file##*/}"
+          done
+          sha256sum -c "$RUNNER_TEMP/dist/SHA256SUMS"

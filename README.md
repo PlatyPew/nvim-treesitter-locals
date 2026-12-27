@@ -14,7 +14,8 @@ This project is a rewrite of [nvim-treesitter-refactor](https://github.com/nvim-
 ## Requirements
 
 - Neovim >= 0.11
-- A parser and a `locals.scm` query for each language (as installed by nvim-treesitter or tree-sitter-manager.nvim). C and Lua need neither: Neovim bundles the parsers and this plugin brings the queries, used only when none is installed
+- A parser for each language. Neovim bundles C and Lua; get others from nvim-treesitter or tree-sitter-manager.nvim, or let this plugin [download them](#prebuilt-parsers)
+- A `locals.scm` query for each language. This plugin brings one for the languages it has rules for (see [below](#how-accurate-is-it)), used only when none is installed
 - Optional: `git` or [ripgrep](https://github.com/BurntSushi/ripgrep) so project scans respect `.gitignore`; [snacks.nvim](https://github.com/folke/snacks.nvim) for a picker (the quickfix list is used otherwise)
 
 ## Installation
@@ -38,6 +39,13 @@ Using [lazy.nvim](https://github.com/folke/lazy.nvim):
 }
 ```
 
+Or with Neovim 0.12's built-in `vim.pack` and nothing else, parsers included:
+
+```lua
+vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })
+require("nvim-treesitter-locals").setup({ parsers = true, lsp = true, cross_file = true })
+```
+
 ## Setup Options
 
 | Option                  | Type           | Default | Description                                                    |
@@ -46,8 +54,33 @@ Using [lazy.nvim](https://github.com/folke/lazy.nvim):
 | `keymaps`               | table          | `{}`    | Buffer-local keybindings (see below)                           |
 | `cross_file`            | boolean\|table | `false` | Work across the whole project instead of the buffer only       |
 | `lsp`                   | boolean        | `false` | Attach an in-process LSP server that answers from Treesitter   |
+| `parsers`               | boolean        | `false` | Download a prebuilt parser when a language has none installed  |
 
-Features are enabled in every buffer whose language has a parser and a `locals` query.
+Features are enabled in every buffer whose language has a parser and a `locals` query. `.jsx` and `.tsx` files use the `javascript` and `tsx` parsers: the plugin registers these filetypes with Neovim (`vim.treesitter.language.register()`) unless something else has, so `vim.treesitter.start()` works in them too.
+
+### Prebuilt parsers
+
+With `parsers = true`, opening a C++, Go, Java, JavaScript, Python, Rust, TSX, TypeScript or Zig file for which no parser is installed downloads one, in the background, from this repository's [GitHub releases](https://github.com/PlatyPew/nvim-treesitter-locals/releases). It needs `curl`.
+
+- **Platforms**: macOS arm64, Linux arm64 and Linux x86_64 (glibc; musl systems such as Alpine are not supported).
+- **Verification**: the file must match the SHA-256 in [`parsers.json`](lua/nvim-treesitter-locals/parsers.json), which comes with the plugin, before it is stored or loaded. It is checked again in every session that uses it.
+- **Installed parsers win**: nothing is downloaded or loaded when a parser is on the `runtimepath`.
+- **Failures** (offline, wrong checksum) are reported once per language and retried in the next session.
+- **Project index**: it covers every language downloaded so far, but never starts a download. In a project that mixes languages (`.ts` with `.tsx` or `.js`), references and rename miss the files of a language until you have opened one of them once. A rename that leaves such files out warns you.
+- **Removal**: delete `stdpath('data')/nvim-treesitter-locals/parsers/`.
+
+Only the parser is downloaded, not highlight queries. If your config calls `vim.treesitter.start()` for every filetype, it now succeeds for these languages and turns off the regular syntax highlighting with nothing to replace it. Check for a query first:
+
+```lua
+vim.api.nvim_create_autocmd("FileType", {
+  callback = function(args)
+    local lang = vim.treesitter.language.get_lang(args.match)
+    if lang and vim.treesitter.language.add(lang) and vim.treesitter.query.get(lang, "highlights") then
+      vim.treesitter.start(args.buf, lang)
+    end
+  end,
+})
+```
 
 ### In-process LSP server
 

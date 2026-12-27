@@ -76,6 +76,13 @@
 
 local M = {}
 
+-- Neovim does not know which parsers these filetypes use; plugins that install parsers tell it.
+for ft, lang in pairs({ javascriptreact = 'javascript', typescriptreact = 'tsx' }) do
+  if vim.treesitter.language.get_lang(ft) == ft then
+    vim.treesitter.language.register(lang, ft)
+  end
+end
+
 local packs = {} ---@type table<string, tsl.Pack>
 
 ---@param lang string
@@ -140,18 +147,36 @@ function M.query(lang, field)
   return queries[key] or nil
 end
 
+--- Text of a query in `locals/`, preceded by the one it names in a first line `; inherits: <name>`.
+---@param name string
+---@return string?
+local function own_text(name)
+  local path = vim.api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. name .. '.scm', false)[1]
+  if not path then
+    return nil
+  end
+  local text = table.concat(vim.fn.readfile(path), '\n')
+  local base = text:match('^; inherits: ([%w_]+)')
+  return base and own_text(base) .. '\n' .. text or text
+end
+
 local own = {} ---@type table<string, vim.treesitter.Query|false>
 
---- The locals query the plugin brings for the parsers bundled with Neovim (C and Lua), which come
---- without one.
+--- The locals query the plugin brings for each language with a pack, because a bare parser (bundled
+--- with Neovim, or downloaded by parsers.lua) comes without one. nil when there is none or it does
+--- not fit the parser.
 ---@param lang string
 ---@return vim.treesitter.Query?
 function M.own_locals(lang)
   if own[lang] == nil then
     own[lang] = false
-    local path = vim.api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. lang .. '.scm', false)[1]
-    if path then
-      own[lang] = vim.treesitter.query.parse(lang, table.concat(vim.fn.readfile(path), '\n'))
+    local text = own_text(lang)
+    if text then
+      local ok, q = pcall(vim.treesitter.query.parse, lang, text)
+      own[lang] = ok and q or false
+      if not ok then
+        vim.notify_once(('nvim-treesitter-locals: own %s locals query ignored: %s'):format(lang, q), vim.log.levels.WARN)
+      end
     end
   end
   return own[lang] or nil
@@ -163,7 +188,12 @@ end
 ---@param lang string
 ---@return vim.treesitter.Query?
 function M.locals(lang)
-  return vim.treesitter.query.get(lang, 'locals') or M.own_locals(lang)
+  -- an installed query written for another version of the grammar throws
+  local ok, q = pcall(vim.treesitter.query.get, lang, 'locals')
+  if not ok then
+    vim.notify_once(('nvim-treesitter-locals: installed %s locals query ignored: %s'):format(lang, q), vim.log.levels.WARN)
+  end
+  return ok and q or M.own_locals(lang)
 end
 
 --- True when `node` is the child of its parent stored under `field` (e.g. the `field` of `a.b`).

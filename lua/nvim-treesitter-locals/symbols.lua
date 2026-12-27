@@ -1602,11 +1602,12 @@ end
 
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
---- other definitions that may have to be renamed as well.
+--- other definitions that may have to be renamed as well,
+--- `unread` the files that may use the symbol but have no usable parser.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param new_name string
----@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?)
+---@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?)
 function M.rename(bufnr, pos, new_name, cb)
   linked(bufnr, pos, function(occ, analysis, locs, idx, links)
     if not occ or not analysis or not locs then
@@ -1707,7 +1708,13 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
 
-    cb(nil, edits, skipped)
+    local unread = 0
+    for lang, count in pairs(idx and idx.unread or {}) do
+      if langs.group(lang) == langs.group(analysis.lang) then
+        unread = unread + count
+      end
+    end
+    cb(nil, edits, skipped, unread)
   end, false, true)
 end
 

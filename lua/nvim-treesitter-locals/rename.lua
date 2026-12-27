@@ -26,7 +26,7 @@ function M.smart_rename_ts(bufnr)
     if not api.nvim_buf_is_valid(bufnr) or api.nvim_buf_get_changedtick(bufnr) ~= tick then
       return warn('the buffer changed, rename cancelled')
     end
-    symbols.rename(bufnr, pos, new_name, function(err, locs, skipped)
+    symbols.rename(bufnr, pos, new_name, function(err, locs, skipped, unread)
       if err or not locs then
         return warn(err or 'rename failed')
       end
@@ -44,7 +44,7 @@ function M.smart_rename_ts(bufnr)
       else
         vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
       end
-      require('nvim-treesitter-locals.ui').renamed(#locs, vim.tbl_count(files), skipped)
+      require('nvim-treesitter-locals.ui').renamed(#locs, vim.tbl_count(files), skipped, unread)
     end)
   end)
 end

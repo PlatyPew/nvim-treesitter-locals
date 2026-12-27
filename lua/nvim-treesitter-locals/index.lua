@@ -29,6 +29,7 @@ local M = {}
 ---@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
 ---@field cpp? boolean its `.h` files are taken for C++; nil: not known yet
+---@field unread table<string, integer> language without a usable parser -> number of its files
 
 local VERSION = 10 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
@@ -77,6 +78,7 @@ function M.path(bufnr)
 end
 
 local ext_lang = {} ---@type table<string, string|false>
+local unusable = {} ---@type table<string, true?> languages
 
 --- Whether a language has a parser and a locals query.
 local function usable(lang)
@@ -89,7 +91,8 @@ end
 --- Treesitter language of a file, when it has a parser and a locals query.
 ---@param path string
 ---@param cpp? boolean the project has C++ files, so its `.h` files are taken for C++ too
----@return string?
+---@return string? lang
+---@return string? unusable the language, when it lacks one of them
 local function lang_of(path, cpp)
   local ext = path:match('%.([%w_+-]+)$')
   if not ext then
@@ -101,11 +104,16 @@ local function lang_of(path, cpp)
   if lang == nil then
     local ft = vim.filetype.match({ filename = path })
     lang = ft and ts.language.get_lang(ft) or false
-    if not (lang and usable(lang)) then
-      -- Neovim 0.11 takes every `.h` file for C++, and brings a parser for C only
-      lang = ext == 'h' and usable('c') and 'c'
+    if ext == 'h' and not (lang and usable(lang)) and usable('c') then
+      lang = 'c' -- Neovim 0.11 takes every `.h` file for C++, and brings a parser for C only
     end
     ext_lang[ext] = lang
+    if lang then
+      unusable[lang] = not usable(lang) or nil
+    end
+  end
+  if unusable[lang] then
+    return nil, lang
   end
   return lang or nil
 end
@@ -129,6 +137,14 @@ end
 function M.undecided(bufnr)
   local root = M.header_lang(bufnr) == 'c' and vim.bo[bufnr].filetype == 'c' and M.root(bufnr)
   return root and not (indexes[root] and indexes[root].cpp ~= nil) and usable('cpp') or false
+end
+
+--- A parser was loaded: look again at the files that had none.
+function M.recheck()
+  ext_lang = {}
+  for _, index in pairs(indexes) do
+    index.checked = nil
+  end
 end
 
 --- Every function definition of an analysis, constructors (see tsl.RefRule.range) and file-private
@@ -299,7 +315,7 @@ local function get(root)
   if index then
     return index
   end
-  index = { root = root, files = {}, names = {}, owners = {}, waiters = {} }
+  index = { root = root, files = {}, names = {}, owners = {}, unread = {}, waiters = {} }
   indexes[root] = index
   local f = has_buffer and io.open(cache_file(root), 'rb')
   if f then
@@ -463,7 +479,6 @@ function M.update(root, cb, fresh)
     end
 
     local buffers = loaded_buffers()
-    local seen, count, queue = {}, 0, {}
     local cpp, c = false, false
     for _, rel in ipairs(paths) do
       cpp = cpp or rel:find('%.[ch][cpxh+][px+]?$') ~= nil
@@ -477,54 +492,76 @@ function M.update(root, cb, fresh)
     end
     index.dirty = index.dirty or index.cpp ~= cpp
     index.cpp = cpp
-    for _, rel in ipairs(paths) do
-      local lang = wanted(rel) and lang_of(rel, cpp)
-      local path = root .. '/' .. rel
-      local st = lang and uv.fs_stat(path)
-      if st and st.type == 'file' and st.size <= MAX_SIZE then
-        if count == MAX_FILES then
-          vim.notify_once(('nvim-treesitter-locals: only the first %d files of %s are indexed'):format(MAX_FILES, root), vim.log.levels.WARN)
-          break
+    paths = vim.tbl_filter(wanted, paths)
+
+    local function scan()
+      buffers = loaded_buffers()
+      local seen, count, queue = {}, 0, {}
+      index.unread = {}
+      for _, rel in ipairs(paths) do
+        local lang, without = lang_of(rel, cpp)
+        if without then
+          index.unread[without] = (index.unread[without] or 0) + 1
         end
-        count = count + 1
-        seen[path] = true
-        local e = index.files[path]
-        local fresh = e and e.lang == lang and e.sec == st.mtime.sec and e.nsec == st.mtime.nsec and e.size == st.size
-        if not fresh and not buffers[path] then
-          queue[#queue + 1] = { path, lang, st }
+        local path = root .. '/' .. rel
+        local st = lang and uv.fs_stat(path)
+        if st and st.type == 'file' and st.size <= MAX_SIZE then
+          if count == MAX_FILES then
+            vim.notify_once(('nvim-treesitter-locals: only the first %d files of %s are indexed'):format(MAX_FILES, root), vim.log.levels.WARN)
+            break
+          end
+          count = count + 1
+          seen[path] = true
+          local e = index.files[path]
+          local fresh = e and e.lang == lang and e.sec == st.mtime.sec and e.nsec == st.mtime.nsec and e.size == st.size
+          if not fresh and not buffers[path] then
+            queue[#queue + 1] = { path, lang, st }
+          end
         end
       end
-    end
-    for path in pairs(index.files) do
-      if not seen[path] and not buffers[path] then
-        set_file(index, path, nil)
-        index.dirty = true
+      for path in pairs(index.files) do
+        if not seen[path] and not buffers[path] then
+          set_file(index, path, nil)
+          index.dirty = true
+        end
       end
+
+      -- ponytail: parsing runs on the main loop in short slices; move cold builds to child nvim
+      -- processes if first-use latency on very large trees matters.
+      local i = 1
+      local function step()
+        local started = uv.hrtime()
+        while i <= #queue and uv.hrtime() - started < BUDGET_NS do
+          local path, lang, st = unpack(queue[i])
+          i = i + 1
+          local ok, analysis = pcall(M.analyze_file, path, lang)
+          local entry = ok and analysis and M.entry(analysis, path)
+            or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} }
+          entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
+          set_file(index, path, entry)
+          index.dirty = true
+        end
+        if i <= #queue then
+          vim.defer_fn(step, 0) -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
+        else
+          index.checked = uv.now()
+          finish()
+        end
+      end
+      step()
     end
 
-    -- ponytail: parsing runs on the main loop in short slices; move cold builds to child nvim
-    -- processes if first-use latency on very large trees matters.
-    local i = 1
-    local function step()
-      local started = uv.hrtime()
-      while i <= #queue and uv.hrtime() - started < BUDGET_NS do
-        local path, lang, st = unpack(queue[i])
-        i = i + 1
-        local ok, analysis = pcall(M.analyze_file, path, lang)
-        local entry = ok and analysis and M.entry(analysis, path)
-          or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} }
-        entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
-        set_file(index, path, entry)
-        index.dirty = true
-      end
-      if i <= #queue then
-        vim.defer_fn(step, 0) -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
-      else
-        index.checked = uv.now()
-        finish()
+    if not require('nvim-treesitter-locals').get_config().parsers then
+      return scan()
+    end
+    local without = {}
+    for _, rel in ipairs(paths) do
+      local _, lang = lang_of(rel, cpp)
+      if lang then
+        without[lang] = true
       end
     end
-    step()
+    require('nvim-treesitter-locals.parsers').load_stored(without, scan)
   end)
 end
 

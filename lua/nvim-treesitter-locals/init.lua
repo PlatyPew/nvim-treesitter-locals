@@ -11,6 +11,7 @@ local M = {}
 ---@field keymaps? NvimTreesitterLocalsKeymaps Buffer-local keybindings
 ---@field cross_file? NvimTreesitterLocalsCrossFileOpts|boolean Work across the whole project (default: false)
 ---@field lsp? boolean Attach an in-process LSP server answering from treesitter (default: false)
+---@field parsers? boolean Download a prebuilt parser when a language has none installed (default: false)
 
 ---@class NvimTreesitterLocalsKeymaps
 ---@field goto_definition? string|false Go to definition (LSP -> treesitter fallback)
@@ -32,6 +33,7 @@ local defaults = {
   keymaps = {},
   cross_file = false,
   lsp = false,
+  parsers = false,
 }
 
 local config = defaults
@@ -65,6 +67,9 @@ local function attach(buf)
     return
   end
   if not require('nvim-treesitter-locals.locals').supported(buf) then
+    if config.parsers then
+      require('nvim-treesitter-locals.parsers').ensure(buf, attach)
+    end
     return
   end
   if config.highlight_definitions then
