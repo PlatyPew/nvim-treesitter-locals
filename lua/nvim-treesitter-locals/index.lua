@@ -25,7 +25,7 @@ local M = {}
 ---@field files table<string, tsl.FileEntry> by absolute path
 ---@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
 
-local VERSION = 2 -- bump when the stored shape or the analysis changes
+local VERSION = 3 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted

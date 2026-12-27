@@ -288,7 +288,7 @@ end
 
 -- Requests implemented next to the feature they belong to. Each module exports
 -- `lsp = { capabilities = {...}, handlers = { [method] = fun(bufnr, params, reply) } }`.
-local FEATURES = {}
+local FEATURES = { 'signature', 'completion', 'refactor' }
 local features_loaded = false
 
 --- Attach the server to a buffer. One client serves every buffer.

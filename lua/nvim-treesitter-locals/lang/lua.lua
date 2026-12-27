@@ -4,7 +4,8 @@ local is_field = require('nvim-treesitter-locals.lang').is_field
 local function assigns_function(list)
   local stmt = list:parent()
   local values = stmt and stmt:type() == 'assignment_statement' and stmt:named_child(1)
-  return values and list:named_child_count() == 1 and values:named_child(0):type() == 'function_definition'
+  local first = values and list:named_child_count() == 1 and values:named_child(0)
+  return first and first:type() == 'function_definition' or false
 end
 
 ---@type tsl.Pack

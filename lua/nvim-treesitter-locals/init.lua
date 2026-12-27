@@ -22,6 +22,9 @@ local M = {}
 ---@field smart_rename_ts? string|false Rename symbol (treesitter only)
 ---@field goto_implementation? string|false List all usages
 ---@field find_references_xref? string|false List all occurrences, definitions included
+---@field signature_help? string|false Show the signature of the call around the cursor (normal and insert mode)
+---@field extract_variable? string|false Extract the selected expression into a variable (visual mode)
+---@field inline_variable? string|false Replace the variable under the cursor by its value
 
 ---@type NvimTreesitterLocalsOpts
 local defaults = {
@@ -33,7 +36,7 @@ local defaults = {
 
 local config = defaults
 
--- action -> { module, function, description }
+-- action -> { module, function, description, mode (default: normal) }
 local keymap_actions = {
   goto_definition = { 'navigation', 'goto_definition', 'Go to definition' },
   goto_definition_ts = { 'navigation', 'goto_definition_ts', 'Go to definition (treesitter)' },
@@ -44,6 +47,9 @@ local keymap_actions = {
   smart_rename_ts = { 'rename', 'smart_rename_ts', 'Smart rename (treesitter)' },
   goto_implementation = { 'navigation', 'goto_implementation', 'Go to implementation' },
   find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },
+  signature_help = { 'signature', 'signature_help', 'Signature help', { 'n', 'i' } },
+  extract_variable = { 'refactor', 'extract_variable', 'Extract variable', 'x' },
+  inline_variable = { 'refactor', 'inline_variable', 'Inline variable' },
 }
 
 --- Get resolved config. Returns defaults if setup() hasn't been called.
@@ -75,7 +81,7 @@ local function attach(buf)
     for action, lhs in pairs(config.keymaps or {}) do
       local spec = keymap_actions[action]
       if lhs and spec then
-        vim.keymap.set('n', lhs, function()
+        vim.keymap.set(spec[4] or 'n', lhs, function()
           require('nvim-treesitter-locals.' .. spec[1])[spec[2]]()
         end, { buffer = buf, desc = spec[3] })
       end

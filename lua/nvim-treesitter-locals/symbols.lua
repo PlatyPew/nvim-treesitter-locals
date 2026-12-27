@@ -578,7 +578,12 @@ function M.outgoing_calls(bufnr, pos, cb)
 end
 
 --- Lines `first..last` (0-based, inclusive) of a file, from its buffer when loaded.
-local function read_lines(file, bufnr, first, last)
+---@param file string
+---@param bufnr integer?
+---@param first integer
+---@param last integer
+---@return string[]
+function M.read_lines(file, bufnr, first, last)
   if not bufnr then
     for _, buf in ipairs(api.nvim_list_bufs()) do
       if api.nvim_buf_is_loaded(buf) and index.path(buf) == file then
@@ -607,7 +612,7 @@ function M.hover(bufnr, pos, cb)
       return cb(nil)
     end
     local first, last = loc.range[1], loc.range[2]
-    local lines = read_lines(loc.file, loc.bufnr, first, math.min(last, first + HOVER_LINES - 1))
+    local lines = M.read_lines(loc.file, loc.bufnr, first, math.min(last, first + HOVER_LINES - 1))
     if #lines == 0 then
       return cb(nil)
     end

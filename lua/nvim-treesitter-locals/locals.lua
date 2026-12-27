@@ -377,8 +377,8 @@ function M.analyze(root, source, lang)
       if not recv and bind ~= root_scope and (bind.member or OWNERS[bind.node:type():match('^%a+')]) then
         -- a member declared in a class-like body belongs to the name of that body
         if bind.owner == nil then
-          local owner = bind.node:field('name')[1]
-          bind.owner = owner and ts.get_node_text(owner, source) or false
+          local owner = bind.node:field('name')[1] or bind.node:field('type')[1] -- `impl Type`
+          bind.owner = owner and ts.get_node_text(owner, source):match('^[%w_]+') or false
         end
         recv = bind.owner or nil
       end
@@ -557,6 +557,9 @@ function M.get(bufnr, pos)
     parser:parse({ pos[1], 0, pos[1] + 1, 0 })
     local range = { pos[1], pos[2], pos[1], pos[2] }
     ltree = parser:language_for_range(range)
+    if ltree ~= parser and ltree:lang() == parser:lang() then
+      ltree = parser -- the language injected into itself (Rust macro arguments): one file, one table
+    end
     tree = ltree:tree_for_range(range)
   else
     parser:parse()
