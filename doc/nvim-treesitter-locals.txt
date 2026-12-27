@@ -1,286 +1,272 @@
-*nvim-treesitter-locals.txt*  Treesitter-based locals for Neovim
+*nvim-treesitter-locals.txt*  LSP-like navigation and refactoring from Treesitter
 
 ==============================================================================
 CONTENTS                                      *nvim-treesitter-locals-contents*
 
   1. Introduction ........................ |nvim-treesitter-locals-introduction|
   2. Requirements ........................ |nvim-treesitter-locals-requirements|
-  3. Installation ........................ |nvim-treesitter-locals-installation|
-  4. Setup ............................... |nvim-treesitter-locals-setup|
-  5. Highlight ........................... |nvim-treesitter-locals-highlight|
-  6. Navigation .......................... |nvim-treesitter-locals-navigation|
-  7. Cross-File References ............... |nvim-treesitter-locals-xref|
-  8. Rename .............................. |nvim-treesitter-locals-rename|
+  3. Setup ............................... |nvim-treesitter-locals-setup|
+  4. In-process LSP server ............... |nvim-treesitter-locals-lsp|
+  5. Keymaps ............................. |nvim-treesitter-locals-keymaps|
+  6. Cross-file .......................... |nvim-treesitter-locals-cross-file|
+  7. Accuracy ............................ |nvim-treesitter-locals-accuracy|
+  8. Lua API ............................. |nvim-treesitter-locals-api|
   9. Commands ............................ |nvim-treesitter-locals-commands|
-  10. Highlight Groups ................... |nvim-treesitter-locals-hl-groups|
+  10. Highlight groups ................... |nvim-treesitter-locals-hl-groups|
+  11. Adding a language .................. |nvim-treesitter-locals-languages|
 
 ==============================================================================
 1. Introduction                           *nvim-treesitter-locals-introduction*
 
-nvim-treesitter-locals provides LSP-like functionality powered by treesitter
-locals queries. It works without any LSP server, using only Neovim's built-in
-treesitter support.
+nvim-treesitter-locals gives the navigation and refactoring a language server
+would, from Treesitter alone:
 
-Features:
-- Highlight definitions and usages of the symbol under the cursor
-- Go to definition (LSP fallback with treesitter)
-- Navigate between usages (next/previous with wraparound)
-- Smart rename (all references in scope)
-- Cross-file goto definition, implementation, and references
+- go to definition and declaration, find references, call hierarchy
+- rename across the project, extract variable, inline variable
+- hover, signature help, completion of names in scope
+- document and workspace symbols, highlighting of the symbol under the cursor
 
-All features with LSP equivalents (goto definition, rename) will
-automatically use LSP when a capable server is attached, falling back to
-treesitter otherwise. Treesitter-only variants are also available if you
-prefer to bypass LSP.
+It works in the current buffer and across every file of the project.
 
-Cross-file features require snacks.nvim for the picker UI.
-
-No default keybinds are set. No setup function is required.
+No default keybinds are set. Every feature is a plain Lua function; |setup()|
+is only needed for options, keymaps and the LSP server.
 
 ==============================================================================
 2. Requirements                           *nvim-treesitter-locals-requirements*
 
-- Neovim >= 0.10
-- `locals.scm` query files for your language(s)
-- snacks.nvim (optional, for cross-file picker features)
-- ripgrep (optional, for faster cross-file reference search)
-
-Neovim ships `locals.scm` for some built-in languages. For additional
-languages, you can install query files from the nvim-treesitter queries
-repository or write your own.
-
-Query files should define these captures:
-- `@local.definition.*` - where symbols are defined
-- `@local.reference` - where symbols are used
-- `@local.scope` - scope boundaries (functions, blocks, etc.)
+- Neovim >= 0.11
+- A parser and a `locals.scm` query for each language (as installed by
+  nvim-treesitter or tree-sitter-manager.nvim)
+- Optional: `git` or ripgrep, so project scans respect `.gitignore`
+- Optional: snacks.nvim for a picker (the quickfix list is used otherwise)
 
 ==============================================================================
-3. Installation                           *nvim-treesitter-locals-installation*
+3. Setup                                         *nvim-treesitter-locals-setup*
 
 Using lazy.nvim: >lua
-  {
-    'PlatyPew/nvim-treesitter-locals',
-  }
+    {
+      "PlatyPew/nvim-treesitter-locals",
+      opts = {
+        highlight_definitions = true,
+        cross_file = true,
+        lsp = true,
+        keymaps = {
+          smart_rename = "gnr",
+          goto_next_usage = "]]",
+          goto_previous_usage = "[[",
+          goto_implementation = "gni",
+          goto_definition = "gnd",
+        },
+      },
+    }
 <
+Options:
 
-Using vim-plug: >vim
-  Plug 'PlatyPew/nvim-treesitter-locals'
-<
+`highlight_definitions`  boolean, default false
+    Highlight the symbol under the cursor on |CursorHold|.
+
+`keymaps`                table, default {}
+    Buffer-local keybindings. See |nvim-treesitter-locals-keymaps|.
+
+`cross_file`             boolean or table, default false
+    Work across the whole project instead of the buffer only.
+    See |nvim-treesitter-locals-cross-file|.
+
+`lsp`                    boolean, default false
+    Attach an in-process LSP server that answers from Treesitter.
+    See |nvim-treesitter-locals-lsp|.
+
+Features are enabled in every buffer whose language has a parser and a
+`locals` query.
 
 ==============================================================================
-4. Setup                                       *nvim-treesitter-locals-setup*
+4. In-process LSP server                           *nvim-treesitter-locals-lsp*
 
-                                        *nvim-treesitter-locals.setup()*
-`require('nvim-treesitter-locals').setup({opts})`
-  Configure the plugin with the given options. All options are optional.
+With `lsp = true` a server named `ts-locals` attaches to supported buffers. It
+runs inside Neovim and makes the standard LSP entry points work without a
+language server:
 
-Options: ~
+  Definition          |vim.lsp.buf.definition()|, CTRL-]
+  Declaration         |vim.lsp.buf.declaration()|
+  References          |vim.lsp.buf.references()|, grr
+  Call hierarchy      |vim.lsp.buf.incoming_calls()|, |vim.lsp.buf.outgoing_calls()|
+  Rename              |vim.lsp.buf.rename()|, grn (whole project)
+  Code actions        |vim.lsp.buf.code_action()|, gra (extract / inline variable)
+  Hover               |vim.lsp.buf.hover()|, K
+  Signature help      |vim.lsp.buf.signature_help()|, insert-mode CTRL-S
+  Completion          |vim.lsp.omnifunc()|, |vim.lsp.completion|, completion plugins
+  Document highlight  |vim.lsp.buf.document_highlight()|
+  Document symbols    |vim.lsp.buf.document_symbol()|, gO
+  Workspace symbols   |vim.lsp.buf.workspace_symbol()|
 
-  `highlight_definitions`  (boolean, default: false)
-    Enable automatic highlighting of definitions/usages on CursorHold for
-    all treesitter buffers.
-
-  `keymaps`  (table, default: {})
-    Keybinding table. Set a key to a string to bind it, or `false` to
-    disable a default. Available keys:
-      `goto_definition`        Go to definition (LSP -> treesitter fallback)
-      `goto_definition_ts`     Go to definition (treesitter only)
-      `goto_next_usage`        Next usage (wraps around)
-      `goto_previous_usage`    Previous usage (wraps around)
-      `smart_rename`           Rename symbol (LSP -> treesitter fallback)
-      `smart_rename_ts`        Rename symbol (treesitter only)
-      `goto_implementation`    All usages across project (cross-file)
-      `find_references_xref`   Cross-file references
-
-  `cross_file`  (boolean|table, default: false)
-    Enable cross-file features. Set `true` to auto-detect file patterns
-    from the buffer language. Pass a table for more control:
-      `root_markers`   (string[])  Project root markers.
-                       Default: {".git", "Makefile", "compile_commands.json"}
-      `file_patterns`  (string[])  File patterns to scan.
-                       Default: auto-detect from language
-      `lang`           (string)    Treesitter language override.
-                       Default: auto-detect from filetype
-
-    Auto-detected languages: C, C++, Python, JavaScript, TypeScript, Lua,
-    Rust, Go, Java, Zig.
-
-Example: >lua
-  require('nvim-treesitter-locals').setup({
-    highlight_definitions = true,
-    keymaps = {
-      smart_rename = 'gnr',
-      goto_definition = 'gnd',
-      goto_next_usage = ']]',
-      goto_previous_usage = '[[',
-      goto_implementation = 'gni',
-      find_references_xref = 'gnR',
-    },
-    cross_file = true,
-  })
-<
+LSP pickers (Snacks, Telescope, fzf-lua) work with it too. For each request
+the server stands down when a real language server attached to the buffer
+supports that request, so results are never duplicated.
 
 ==============================================================================
-5. Highlight                                 *nvim-treesitter-locals-highlight*
+5. Keymaps                                     *nvim-treesitter-locals-keymaps*
 
-Highlight the definition and all usages of the symbol under the cursor.
-This feature is opt-in: you must explicitly enable it.
+Keys of the `keymaps` option. Each maps a key of your choice, buffer-locally:
 
-Functions:
-
-                                *nvim-treesitter-locals.highlight.enable()*
-`require('nvim-treesitter-locals.highlight').enable({bufnr})`
-  Enable automatic highlighting for {bufnr} (default: current buffer).
-  Sets up `CursorHold` to highlight and `CursorMoved`/`InsertEnter` to clear.
-
-                                *nvim-treesitter-locals.highlight.disable()*
-`require('nvim-treesitter-locals.highlight').disable({bufnr})`
-  Disable automatic highlighting for {bufnr} and clear any active highlights.
-
-                                *nvim-treesitter-locals.highlight.toggle()*
-`require('nvim-treesitter-locals.highlight').toggle({bufnr})`
-  Toggle automatic highlighting for {bufnr}.
-
-                        *nvim-treesitter-locals.highlight.highlight_definitions()*
-`require('nvim-treesitter-locals.highlight').highlight_definitions({bufnr})`
-  Manually trigger highlighting for the symbol under the cursor.
-
-                        *nvim-treesitter-locals.highlight.clear_highlights()*
-`require('nvim-treesitter-locals.highlight').clear_highlights({bufnr})`
-  Clear all definition/usage highlights.
-
-Example: Enable for all buffers with a treesitter parser: >lua
-  vim.api.nvim_create_autocmd('FileType', {
-    callback = function(args)
-      local ok = pcall(vim.treesitter.get_parser, args.buf)
-      if ok then
-        require('nvim-treesitter-locals.highlight').enable(args.buf)
-      end
-    end,
-  })
-<
+  `goto_definition`       Go to definition (LSP, treesitter fallback)
+  `goto_definition_ts`    Go to definition (treesitter only)
+  `goto_declaration`      Go to declaration (prototype, or the import)
+  `goto_next_usage`       Next usage in the buffer (wraps around)
+  `goto_previous_usage`   Previous usage in the buffer (wraps around)
+  `smart_rename`          Rename symbol (LSP, treesitter fallback)
+  `smart_rename_ts`       Rename symbol (treesitter only)
+  `goto_implementation`   List all usages, definitions excluded
+  `find_references_xref`  List all occurrences, definitions included
+  `signature_help`        Signature of the call around the cursor (normal and
+                        insert mode)
+  `extract_variable`      Extract the selected expression into a variable
+                        (visual mode)
+  `inline_variable`       Replace the variable under the cursor by its value
 
 ==============================================================================
-6. Navigation                               *nvim-treesitter-locals-navigation*
+6. Cross-file                               *nvim-treesitter-locals-cross-file*
 
-Navigate to definitions and between usages of symbols.
-
-Functions:
-
-                        *nvim-treesitter-locals.navigation.goto_definition()*
-`require('nvim-treesitter-locals.navigation').goto_definition({bufnr})`
-  Go to the definition of the symbol under the cursor.
-  Uses LSP `textDocument/definition` if a capable server is attached,
-  otherwise falls back to treesitter. When `cross_file` is enabled, shows
-  local and external definitions in a picker instead of jumping directly.
-
-                        *nvim-treesitter-locals.navigation.goto_definition_ts()*
-`require('nvim-treesitter-locals.navigation').goto_definition_ts({bufnr})`
-  Go to the definition using treesitter only (bypasses LSP).
-  Always operates on the local buffer.
-
-                        *nvim-treesitter-locals.navigation.goto_next_usage()*
-`require('nvim-treesitter-locals.navigation').goto_next_usage({bufnr})`
-  Jump to the next usage of the symbol under the cursor.
-  Wraps around to the first usage after the last.
-
-                        *nvim-treesitter-locals.navigation.goto_previous_usage()*
-`require('nvim-treesitter-locals.navigation').goto_previous_usage({bufnr})`
-  Jump to the previous usage of the symbol under the cursor.
-  Wraps around to the last usage before the first.
-
-                        *nvim-treesitter-locals.navigation.goto_implementation()*
-`require('nvim-treesitter-locals.navigation').goto_implementation({bufnr})`
-  Show all usages of the symbol under the cursor across the project.
-  Collects local buffer references and cross-file references via ripgrep
-  and treesitter. Results shown in a picker. Requires `cross_file` enabled
-  and snacks.nvim.
-
-Example keybinds: >lua
-  local nav = require('nvim-treesitter-locals.navigation')
-  vim.keymap.set('n', 'gd', nav.goto_definition, { desc = 'Go to definition' })
-  vim.keymap.set('n', '<a-*>', nav.goto_next_usage, { desc = 'Next usage' })
-  vim.keymap.set('n', '<a-#>', nav.goto_previous_usage, { desc = 'Previous usage' })
-  vim.keymap.set('n', 'gi', nav.goto_implementation, { desc = 'Go to implementation' })
+`cross_file = true` indexes the project the buffer belongs to. Pass a table to
+adjust it: >lua
+    cross_file = {
+      -- default, in priority order
+      root_markers = { ".git", "Makefile", "compile_commands.json" },
+      -- only index matching files (default: every supported language)
+      file_patterns = { "*.c", "*.h" },
+    }
 <
+The index holds the symbols files share: top-level definitions, members, and
+names a file uses but does not define. It is built in the background on first
+use, refreshed when files change, follows unsaved buffers, and is stored in
+`stdpath('cache')/nvim-treesitter-locals/`. Ignored files, files over 1 MB and
+a project root equal to your home directory are skipped.
 
 ==============================================================================
-7. Cross-File References                         *nvim-treesitter-locals-xref*
+7. Accuracy                                   *nvim-treesitter-locals-accuracy*
 
-Find all cross-file references for the symbol under the cursor. Requires
-`cross_file` enabled and snacks.nvim for the picker UI. Uses ripgrep to
-narrow candidates, then treesitter to parse and verify matches.
+Names are resolved through real scopes: shadowing, declaration order,
+closures, and fields kept apart from variables of the same name. Across files,
+a top-level definition is linked to the files that use the name without
+defining it themselves.
 
-Functions:
+Treesitter has no type information, so members (`obj.name`) are matched by
+name and then narrowed by how they are reached: `self.name`, `Class.name` and
+`module.name` find their definition; `some_variable.name` matches every
+definition of `name`. When a rename meets occurrences that could belong to
+another definition it leaves them alone and tells you how many.
 
-                        *nvim-treesitter-locals.xref.find_references()*
-`require('nvim-treesitter-locals.xref').find_references({bufnr})`
-  Find all cross-file references (definitions + usages) for the symbol
-  under the cursor. Results are sorted with definitions first, then by
-  file and position. Shown in a picker.
+- Declaration is a prototype or forward declaration where the language has
+  them, otherwise the import that brings the name into the file.
+- Imports are followed to the file they name, so an alias or imported name
+  finds the right file even when several files define the name.
+- Call hierarchy groups references by the function they sit in. Every use
+  counts, not only calls.
+- Signature help shows the text of the declaration. With several same-named
+  definitions it shows the first; constructors and calls through values give
+  nothing.
+- Completion offers names visible at the cursor, exports of other files and
+  keywords. After `a.` it offers the members of the module or class `a` names
+  when that can be told, otherwise every member with the typed prefix.
+- Extract and inline variable only act when the result still parses, and
+  refuse instead of guessing.
 
-Example keybind: >lua
-  local xref = require('nvim-treesitter-locals.xref')
-  vim.keymap.set('n', 'gR', xref.find_references, { desc = 'Cross-file references' })
-<
+Language-specific rules exist for C, C++, Go, Java, JavaScript, Lua, Python,
+Rust, TSX, TypeScript and Zig. Other languages work from their `locals` query
+alone, which is usually less precise.
 
 ==============================================================================
-8. Rename                                       *nvim-treesitter-locals-rename*
+8. Lua API                                         *nvim-treesitter-locals-api*
 
-Rename the symbol under the cursor and all its references within scope.
+Modules live under `require('nvim-treesitter-locals.<module>')`. `bufnr`
+defaults to the current buffer. One result jumps directly; several open a
+picker. A rename edits every affected buffer and leaves them unsaved.
 
-Functions:
+navigation.goto_definition({bufnr})     *nvim-treesitter-locals.goto_definition()*
+    Go to definition: a language server when one is attached, treesitter
+    otherwise.
 
-                        *nvim-treesitter-locals.rename.smart_rename()*
-`require('nvim-treesitter-locals.rename').smart_rename({bufnr})`
-  Rename the symbol under the cursor.
-  Uses LSP `textDocument/rename` if a capable server is attached,
-  otherwise falls back to treesitter.
+navigation.goto_definition_ts({bufnr})
+    Go to definition (treesitter only).
 
-                        *nvim-treesitter-locals.rename.smart_rename_ts()*
-`require('nvim-treesitter-locals.rename').smart_rename_ts({bufnr})`
-  Rename using treesitter only (bypasses LSP).
+navigation.goto_declaration({bufnr})
+    Go to declaration.
 
-Example keybind: >lua
-  local rename = require('nvim-treesitter-locals.rename')
-  vim.keymap.set('n', '<leader>rn', rename.smart_rename, { desc = 'Smart rename' })
-<
+navigation.goto_next_usage({bufnr})
+navigation.goto_previous_usage({bufnr})
+    Next / previous usage in the buffer, wrapping around.
+
+navigation.goto_implementation({bufnr})
+    List all usages, definitions excluded.
+
+xref.find_references({bufnr})
+    List all occurrences, definitions included.
+
+rename.smart_rename({bufnr})               *nvim-treesitter-locals.smart_rename()*
+    Rename: a language server when one is attached, treesitter otherwise.
+
+rename.smart_rename_ts({bufnr})
+    Rename (treesitter only).
+
+refactor.extract_variable({bufnr}, {range}, {name})
+    Extract an expression into a new local variable. {range} is
+    `{start_row, start_col, end_row, end_col}` (0-based, end-exclusive) and
+    defaults to the visual selection. Asks for the name when omitted.
+
+refactor.inline_variable({bufnr}, {pos})
+    Replace every use of the local variable at {pos} (default: the cursor) by
+    its value and delete its declaration.
+
+signature.signature_help()
+    Show the signature of the call around the cursor.
+
+highlight.enable({bufnr})
+highlight.disable({bufnr})
+highlight.toggle({bufnr})
+    Automatic highlighting of the symbol under the cursor for a buffer.
+
+highlight.highlight_definitions({bufnr})
+highlight.clear_highlights({bufnr})
+    Highlight once / clear.
+
+The engine is `require('nvim-treesitter-locals.symbols')`. Asynchronous
+functions take a callback as last argument; {pos} is `{row, col}`, 0-based:
+
+    definition(bufnr, pos, cb)       declaration(bufnr, pos, cb)
+    references(bufnr, pos, cb)       rename(bufnr, pos, new_name, cb)
+    hover(bufnr, pos, cb)            workspace(bufnr, query, cb)
+    incoming_calls(bufnr, pos, cb)   outgoing_calls(bufnr, pos, cb)
+    highlights(bufnr, pos)           document(bufnr)
+    prepare_rename(bufnr, pos)
+
+`signature.signature(bufnr, pos, cb)` and `completion.complete(bufnr, pos, cb)`
+work the same way.
 
 ==============================================================================
 9. Commands                                   *nvim-treesitter-locals-commands*
 
-These commands are available when `cross_file` is enabled in setup.
+Available when `cross_file` is enabled:
 
-                                                      *:TSLocalsIndexRebuild*
-`:TSLocalsIndexRebuild`
-  Rebuild the cross-file symbol index for the current buffer's project.
-  Forces a full re-parse of all project files.
+:TSLocalsIndexRebuild                                    *:TSLocalsIndexRebuild*
+    Rebuild the index of the current project.
 
-                                                        *:TSLocalsIndexClear*
-`:TSLocalsIndexClear`
-  Clear all cached cross-file symbol indexes (in-memory and on disk).
-
-The symbol index is built lazily on first use, cached in memory, and
-persisted to disk at `stdpath('cache')/nvim-treesitter-locals/`. It updates
-incrementally by checking file modification times — only modified or new
-files are re-parsed on subsequent uses.
+:TSLocalsIndexClear                                        *:TSLocalsIndexClear*
+    Forget every index, in memory and on disk.
 
 ==============================================================================
-10. Highlight Groups                          *nvim-treesitter-locals-hl-groups*
+10. Highlight groups                         *nvim-treesitter-locals-hl-groups*
 
-The following highlight groups are defined with default links. Override them
-in your colorscheme or config to customize appearance.
+TSDefinition                                                     *TSDefinition*
+    The definition. Links to |hl-Search| by default.
 
-  *TSDefinition*          Highlight for the definition node.
-                        Default: links to `Search`
-
-  *TSDefinitionUsage*     Highlight for usage nodes.
-                        Default: links to `CurSearch`
-
-Example override: >lua
-  vim.api.nvim_set_hl(0, 'TSDefinition', { underline = true })
-  vim.api.nvim_set_hl(0, 'TSDefinitionUsage', { bold = true })
-<
+TSDefinitionUsage                                           *TSDefinitionUsage*
+    Usages. Links to |hl-CurSearch| by default.
 
 ==============================================================================
+11. Adding a language                        *nvim-treesitter-locals-languages*
+
+A language works as soon as it has a parser and a `locals` query. To make it
+precise, add `lua/nvim-treesitter-locals/lang/<language>.lua` returning a table
+of rules. The fields are documented in `lang.lua`, and the existing packs are
+examples.
+
 vim:tw=78:ts=8:ft=help:norl:
