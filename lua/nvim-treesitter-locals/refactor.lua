@@ -59,8 +59,8 @@ end
 --- nil for a buffer without a parser or a locals query, or one the language pack fails on.
 ---@return TSNode? root, string? lang, tsl.Analysis? analysis
 local function tree(bufnr)
-  local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
-  local t = ok and parser and parser:parse()[1]
+  local parser = locals.parser(bufnr)
+  local t = parser and parser:parse()[1]
   local found, analysis = pcall(locals.get, bufnr)
   if t and found and analysis then
     return t:root(), parser:lang(), analysis

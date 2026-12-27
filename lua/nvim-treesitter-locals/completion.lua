@@ -5,7 +5,6 @@
 local api = vim.api
 local locals = require('nvim-treesitter-locals.locals')
 local index = require('nvim-treesitter-locals.index')
-local symbols = require('nvim-treesitter-locals.symbols')
 local langs = require('nvim-treesitter-locals.lang')
 
 local M = {}
@@ -30,7 +29,7 @@ local ITEMS = { java = true, ecma = true }
 --- The parser of a buffer whose names can be completed.
 ---@return vim.treesitter.LanguageTree?
 local function parser_of(bufnr)
-  return locals.supported(bufnr) and vim.treesitter.get_parser(bufnr) or nil
+  return locals.supported(bufnr) and locals.parser(bufnr) or nil
 end
 
 --- What is being typed at `pos`.
@@ -78,19 +77,6 @@ local function analyze(bufnr, pos, parser, prefix, sep)
   local text = table.concat(lines, '\n') .. '\n'
   local root = vim.treesitter.get_string_parser(text, parser:lang()):parse()[1]:root()
   return root, locals.analyze(root, text, parser:lang()), text
-end
-
---- `Self` for a Zig file with `const Self = @This();`: the struct that the file is as a module.
---- ponytail: reads the text; goes when the Zig pack has an `@export` pattern for it.
----@param path string
----@return string?
-local function file_struct(path)
-  for _, line in ipairs(symbols.read_lines(path, nil, 0, 1e5)) do
-    local name = line:match('^const%s+([%w_]+)%s*=%s*@This%(%)')
-    if name then
-      return name
-    end
-  end
 end
 
 --- Whether the text before `pos` is prose: a comment or a string.
@@ -336,7 +322,6 @@ function M.complete(bufnr, pos, cb)
         known = true
         local exports = entry.exports or {}
         local owners = vim.list_extend({ 'exports' }, vim.tbl_keys(exports))
-        owners[#owners + 1] = entry.lang == 'zig' and not entry.exports and file_struct(path) or nil
         local unknown = entry.lang == 'lua' and #owners == 1
         offer(entry.syms, function(sym)
           if sym.vis == 'member' then

@@ -1,4 +1,5 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 local c = require('nvim-treesitter-locals.lang.c')
 
 local CLASS = { struct_specifier = true, class_specifier = true, union_specifier = true }
@@ -25,7 +26,7 @@ end
 
 --- Whether `name` is a keyword the parser took for a name.
 local function reserved(name)
-  return (' ' .. KEYWORDS .. ' '):find(' ' .. name .. ' ', 1, true) ~= nil
+  return langs.is_keyword({ keywords = KEYWORDS }, name)
 end
 
 --- Whether `node` stands right of a `::` (`a::name`, `a::name<T>`, the `b` of `a::b::c`), and
@@ -179,7 +180,8 @@ return vim.tbl_extend('force', c, {
     (qualified_identifier name: (type_identifier) @local.definition.type)
     (union_specifier) @local.scope
     (function_definition declarator: (identifier) @local.definition.type)
-    (function_definition (ERROR . (identifier) @local.definition.type))
+    ; in a function_definition, but Neovim 0.11 rejects a pattern that says so
+    (ERROR . (identifier) @local.definition.type)
     (friend_declaration (type_identifier) @local.definition.type)
     (nested_namespace_specifier (namespace_identifier) @local.definition.namespace)
     (namespace_alias_definition name: (namespace_identifier) @local.definition.namespace)
@@ -306,7 +308,6 @@ return vim.tbl_extend('force', c, {
     if rule == false then
       return false
     end
-    rule = rule or {}
     rule.decl = friend or rule.decl
     if kind == 'macro' or rule.ns == 'label' then
       return rule

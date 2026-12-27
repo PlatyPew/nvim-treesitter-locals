@@ -13,6 +13,8 @@ local FILES = {
   ['sig.lua'] = "local function add(x, y)\n  return x + y\nend\nprint(add(1, add(2, 3)))\n",
   ['k.py'] = "class K:\n    def scale(self, factor, unit='m') -> int:\n        pass\n",
   ['u.py'] = "from k import K\nK().scale(unit='cm', factor=2)\n",
+  ['base.py'] = 'class Base:\n    def __init__(self, power):\n        pass\n',
+  ['sub.py'] = 'from base import Base\nclass Sub(Base):\n    pass\nSub(1)\n',
   ['n.lua'] = "local mod = require('x')\nlocal M = {}\nlocal function outer(item)\n  local inner = item\n  local later = M.helper\n  return inner, later\nend\nfunction M.helper() end\nlocal inner = 0\nreturn M\n",
   ['refactor.lua'] = "local function f(a)\n  print(a + 1)\n  local n = 0\n  n = n + 1\nend\n",
   ['refactor.py'] = "def f(a):\n    x = g(a)\n    return x * 2\n",
@@ -151,6 +153,129 @@ local IMPORTS = {
     },
     "lib.zig", 0, 7, "references",
     "lib.zig:0:7 lib.zig:4:11 main.zig:2:31 main.zig:2:6 main.zig:4:15 main.zig:4:35",
+  },
+  {
+    'typescript: a component is found through a barrel file next to its module',
+    {
+      ['components/Button.ts'] = 'export const Button = () => null;\n',
+      ['components/index.ts'] = "export { Button } from './Button';\n",
+      ['a.ts'] = "import { Button } from './components';\nexport const x = Button;\n",
+    },
+    'a.ts', 1, 17, 'definition',
+    'Button.ts:0:13',
+  },
+  {
+    'cpp: a bare member in the body of an out-of-line constructor is one of its class, not of another in the namespace',
+    {
+      ['a.hpp'] = 'namespace app {\nclass Alpha { Alpha(); int size_; };\nclass Beta { Beta(); int size_; };\n}\n',
+      ['b.cpp'] = '#include "a.hpp"\nnamespace app {\nBeta::Beta() { size_ = 2; }\n}\n',
+    },
+    'b.cpp', 2, 15, 'definition',
+    'a.hpp:2:25',
+  },
+  {
+    "javascript: an export reaches the files that import it, not a global of the same name",
+    {
+      ["a.js"] = "export function fetch() {}\n",
+      ["b.js"] = "fetch('x');\n",
+      ["c.js"] = "import { fetch } from './a';\nfetch();\n",
+    },
+    "a.js", 0, 16, "references",
+    "a.js:0:16 c.js:0:9 c.js:1:0",
+  },
+  {
+    "python: a name nothing in the file binds is the builtin, not another file's definition",
+    {
+      ["s.py"] = "def len(x):\n    pass\n",
+      ["t.py"] = "print(len([]))\n",
+    },
+    "s.py", 0, 4, "references",
+    "s.py:0:4",
+  },
+  {
+    "rust: `use crate::name` brings in a function and a module, told apart by the `::` behind a use",
+    {
+      ["lib.rs"] = "mod fuzzy;\nmod user;\npub fn fuzzy() {}\n",
+      ["fuzzy.rs"] = "pub fn score() {}\n",
+      ["user.rs"] = "use crate::fuzzy;\nfn go() { fuzzy(); fuzzy::score(); }\n",
+    },
+    "lib.rs", 2, 7, "references",
+    "lib.rs:2:7 user.rs:0:11 user.rs:1:10",
+  },
+  {
+    "java: a private method is not what calls of a library method of its name in other files mean",
+    {
+      ["Registry.java"] = "import java.util.List;\npublic class Registry {\n  private List<String> names;\n  public void register(String n) { add(n); }\n  private void add(String n) { names.add(n); }\n}\n",
+      ["Main.java"] = "import java.util.List;\nclass Main {\n  void f(List<String> names) { names.add(\"x\"); }\n}\n",
+    },
+    "Registry.java", 4, 15, "references",
+    "Registry.java:3:35 Registry.java:4:15 Registry.java:4:37",
+  },
+  {
+    "lua: importers reach the table the file returns, not a private one with a member of that name",
+    {
+      ["list.lua"] = "local Node = {}\nNode.__index = Node\nfunction Node.new(v)\n  return setmetatable({ v = v }, Node)\nend\nlocal M = {}\nfunction M.new()\n  return { head = Node.new(1) }\nend\nreturn M\n",
+      ["uselist.lua"] = "local list = require('list')\nprint(list.new())\n",
+    },
+    "uselist.lua", 1, 11, "references",
+    "list.lua:6:11 uselist.lua:1:11",
+  },
+  {
+    "rust: a function re-exported from the module of its name is not the module in the path of a `use`",
+    {
+      ["lib.rs"] = "mod lexer;\nmod eval;\npub use lexer::lexer;\n",
+      ["lexer.rs"] = "pub fn lexer() {}\npub fn digit() {}\n",
+      ["eval.rs"] = "use crate::lexer::digit;\n",
+    },
+    "lib.rs", 2, 15, "references",
+    "lexer.rs:0:7 lib.rs:2:15",
+  },
+  {
+    "rust: the glob in `use path::{self, *}` brings in the variants",
+    {
+      ["lib.rs"] = "mod token;\nmod lexer;\n",
+      ["token.rs"] = "pub enum Token { Num }\n",
+      ["lexer.rs"] = "use crate::token::Token::{self, *};\npub fn f() -> Token { Num }\n",
+    },
+    "token.rs", 0, 17, "references",
+    "lexer.rs:1:22 token.rs:0:17",
+  },
+  {
+    "typescript: a default export is followed through barrel files, whatever name it gets there",
+    {
+      ["Button.ts"] = "export default function Button() {}\n",
+      ["index.ts"] = "import Button from './Button';\nexport { Button };\nexport { default as Btn } from './Button';\n",
+      ["a.ts"] = "import { Button, Btn } from '.';\nButton(Btn);\n",
+    },
+    "Button.ts", 0, 24, "references",
+    "Button.ts:0:24 a.ts:0:17 a.ts:0:9 a.ts:1:0 a.ts:1:7 index.ts:0:7 index.ts:1:9 index.ts:2:20",
+  },
+  {
+    "javascript: `export * as name` is the module, not its default export of that name",
+    {
+      ["date.js"] = "const date = {};\nexport default date;\n",
+      ["index.js"] = "export * as date from './date.js';\n",
+    },
+    "date.js", 0, 6, "references",
+    "date.js:0:6 date.js:1:15",
+  },
+  {
+    "cpp: a method called on an object is no function of a namespace",
+    {
+      ["a.hpp"] = "namespace detail {\nint compare(int a);\n}\n",
+      ["b.cpp"] = "#include \"a.hpp\"\nbool f(std::string l) { return l.compare(l) + detail::compare(1); }\n",
+    },
+    "a.hpp", 1, 4, "references",
+    "a.hpp:1:4 b.cpp:1:54",
+  },
+  {
+    "cpp: a header of a C++ project is C++, though Neovim takes it for C after a long comment",
+    {
+      ["box.h"] = ("// license\n"):rep(110) .. "namespace lib {\nclass Box {};\n}\n",
+      ["box.cpp"] = "#include \"box.h\"\nlib::Box b;\n",
+    },
+    "box.h", 111, 6, "references",
+    "box.cpp:1:5 box.h:111:6",
   },
 }
 
@@ -295,6 +420,15 @@ describe('workspace', function()
     assert.is_string((await(symbols.rename, buf, { 4, 15 }, 'Shout')))
   end)
 
+  it('renames at the positions files have on disk now', function()
+    local buf = open('b.lua')
+    await(symbols.references, buf, { 3, 0 })
+    local lines = vim.fn.readfile(root .. '/a.lua')
+    vim.fn.writefile(vim.list_extend({ '-- new', '-- lines' }, lines), root .. '/a.lua')
+    local _, locs = await(symbols.rename, buf, { 3, 0 }, 'Yell')
+    assert.equals('a.lua:6:9 b.lua:3:0', fmt(locs))
+  end)
+
   it('shows the signature of the innermost call and its active parameter', function()
     local signature = require('nvim-treesitter-locals.signature').signature
     local buf = open('sig.lua')
@@ -311,6 +445,9 @@ describe('workspace', function()
     assert.same({ { 16, 22 }, { 24, 32 } }, sig.parameters)
     assert.equals(1, sig.active)
     assert.equals('k.py:1:8', fmt({ sig.loc }))
+
+    -- a constructor the class inherits
+    assert.equals('def __init__(self, power)', await(signature, open('sub.py'), { 3, 5 }).label)
 
     -- over LSP, while the call is still being typed
     vim.api.nvim_set_current_buf(buf)

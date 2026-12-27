@@ -59,15 +59,15 @@ local imports = [[
   (import_statement
     (import_clause [
       (identifier) @import.alias
-      (namespace_import (identifier) @import.alias)
       (named_imports (import_specifier name: (_) @import.name !alias))
       (named_imports (import_specifier name: (_) @import.item alias: (identifier) @import.name))
     ])
     source: (string) @import.path)
+  (import_statement (import_clause (namespace_import (identifier) @import.alias)) source: (string) @import.path (#set! import.star))
   (export_statement
-    (export_clause (export_specifier name: (_) @import.name alias: (_)? @import.as))
+    (export_clause (export_specifier . [(_) "default"] @import.name alias: (_)? @import.as))
     source: (string) @import.path)
-  (export_statement (namespace_export (identifier) @import.alias) source: (string) @import.path)
+  (export_statement (namespace_export (identifier) @import.alias) source: (string) @import.path (#set! import.star))
   (assignment_expression left: (_) @_l right: [(identifier) (object)] @export (#eq? @_l "module.exports"))
   (export_statement value: [(identifier) (object)] @export)
   (export_statement "default" declaration: (_ name: (_) @export))
@@ -588,15 +588,8 @@ return {
     if left and not left:equal(node) and text(left, source) == 'module.exports' then
       return { export = true }
     end
-    -- `const api = { get }` also defines the member `get` of `api`. A literal of a known type only
-    -- uses the member of that type, and one without a name has nobody to reach it through.
-    local key = ntype == 'shorthand_property_identifier' and owner(parent, source) or '@'
-    local holder = not key:find('^@') and parent or nil
-    while holder and holder:type() ~= 'variable_declarator' do
-      holder = holder:parent()
-    end
-    if holder and key:match('^[^.]+') == text(holder:field('name')[1], source) then
-      return { key = key }
+    if ntype == 'shorthand_property_identifier' then
+      return { key = owner(parent, source) } -- `const api = { get }` also defines the member `get` of `api`
     end
   end,
 }

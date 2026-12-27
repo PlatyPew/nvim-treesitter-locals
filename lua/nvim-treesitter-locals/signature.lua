@@ -17,6 +17,7 @@ local M = {}
 ---@field loc tsl.Location the definition the signature was read from
 
 local MAX_LINES = 30 -- of a declaration, read to find the end of its parameter list
+local INHERITS = { python = true, ecma = true } -- where a class without a constructor has that of its base
 local CALLABLE = { ['function'] = true, method = true, macro = true }
 -- Fields leading from a call to the name of what is called (`function` of a call, `field` of
 -- `a.b`, `name` of `a::b`, `operand` of `f[T]`), tried in this order at every level.
@@ -66,8 +67,8 @@ end
 ---@return { name: integer[], active: integer, count: integer, recv?: string, keyword: string? }?
 ---  `count`: arguments written so far; `recv`: last name of the object a method is called on, or its text
 local function find_call(bufnr, pos)
-  local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
-  if not ok or not parser then
+  local parser = locals.parser(bufnr)
+  if not parser then
     return nil
   end
   -- the last token before the cursor decides: it is inside the argument list even when the
@@ -337,12 +338,31 @@ function M.signature(bufnr, pos, cb)
     for _, loc in ipairs(locs) do
       consider(loc)
     end
-    for _, loc in ipairs(best and {} or locs) do
-      for _, constructor in ipairs(constructors(loc, analysis.lang)) do
+    -- the constructor of a class or, where that is inherited, of the first base that has one
+    local seen = {}
+    local function construct(classes, done)
+      local class = table.remove(classes, 1)
+      if best or not class then
+        return done()
+      end
+      local key = class.file .. ':' .. class.row .. ':' .. class.col
+      if seen[key] then
+        return construct(classes, done)
+      end
+      seen[key] = true
+      for _, constructor in ipairs(constructors(class, analysis.lang)) do
         consider(constructor, true)
       end
+      if best or not INHERITS[langs.group(analysis.lang)] then
+        return construct(classes, done)
+      end
+      symbols.bases(bufnr, class, function(bases)
+        construct(vim.list_extend(bases, classes), done)
+      end)
     end
-    cb(best)
+    construct(best and {} or locs, function()
+      cb(best)
+    end)
   end)
 end
 

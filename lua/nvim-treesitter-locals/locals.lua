@@ -29,6 +29,7 @@ local M = {}
 ---  (`self`, a name bound in the class body), a type or top-level name of this file, a value of
 ---  unknown type, bound by an import (`via`), bound by nothing in this file, a literal
 ---@field via? integer[] members: imports that bind the first name of the receiver
+---@field dot? true reached with a `.` in a language that has `::` for namespaces
 ---@field deep? true `recv` is not the first name of its chain (`b` in `a.b.name`)
 ---@field imp? integer the import whose statement this occurrence stands in
 ---@field self? string bare names nothing in the file binds: owners whose members may be meant here,
@@ -38,6 +39,8 @@ local M = {}
 ---@field private? true a member no other file can reach
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 ---@field embed? string see tsl.RefRule
+---@field ns? string the namespace asked for, of a name found without it: `mod` for the `a` of `a::b`,
+---  which is no function though `use x::a` may bring in one as well
 
 ---@class tsl.Symbol
 ---@field name string
@@ -56,6 +59,7 @@ local M = {}
 ---@field name? string name the module, or something from it, is bound to in this file
 ---@field item? string what `name` is called in the module, when it was renamed on import
 ---@field alias? true `name` was chosen in this file, the module does not define it
+---@field star? true `name` stands for the module as a whole, never for its default export
 ---@field tail? true `path` ends in the imported name (`a.b.C`), so the file it leads to may be that thing
 ---@field as? string name it is exported under again
 ---@field pos? integer[] {row, col, end_col} of `name`
@@ -159,14 +163,13 @@ local MODULE = { crate = true, super = true, self = true }
 local NAME = '^[%a_$#\128-\255][%w_$\128-\255]*$'
 local TYPES = { class = true, type = true, interface = true, enum = true, namespace = true }
 
-local shorthands = {} ---@type table<string, boolean>
+local grammars = {} ---@type table<string, string>
 
---- Whether the grammar of a language has shorthands at all: `parent()` is not free.
-local function has_shorthands(lang)
-  if shorthands[lang] == nil then
-    shorthands[lang] = vim.inspect(ts.language.inspect(lang).symbols):find('shorthand_', 1, true) ~= nil
-  end
-  return shorthands[lang]
+--- Whether the grammar of a language has a symbol like `word`: `shorthand_` (asked first, because
+--- `parent()` is not free), `"::"`.
+local function grammar_has(lang, word)
+  grammars[lang] = grammars[lang] or vim.inspect(ts.language.inspect(lang).symbols)
+  return grammars[lang]:find(word, 1, true) ~= nil
 end
 
 --- Whether a node is variable and key at once: `{ x }` in JavaScript, `S { x }` in Rust.
@@ -246,7 +249,7 @@ function M.analyze(root, source, lang)
   if not stock then
     return nil
   end
-  local pack, shorthand = langs.get(lang), has_shorthands(lang)
+  local pack, shorthand, colons = langs.get(lang), grammar_has(lang, 'shorthand_'), grammar_has(lang, '"::"')
 
   -- 1. Collect captures. Keyed by node id: one node is often captured by several patterns.
   local scope_nodes, defs, refs, phrases = {}, {}, {}, {}
@@ -427,12 +430,12 @@ function M.analyze(root, source, lang)
   end
 
   --- Innermost visible symbol for a name used at byte `pos` inside `scope`, and the scope it is in.
-  --- `types`: only a type; `path`: something that can stand before `::`, never a variable.
+  --- `types`: only a type; `path`: something that can stand before `::`, never a variable or function.
   local function lookup(scope, key, pos, types, path)
     local s = scope
     while s do
       local sym = visible(s.syms[key], pos)
-      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter')) then
+      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter' or sym.kind == 'function')) then
         sym = nil
       end
       -- members of a 'member' scope (a Python class body) are not visible in nested scopes
@@ -505,7 +508,7 @@ function M.analyze(root, source, lang)
   ---@param given string? the owner the pack knows
   local function reached(item, given)
     local left, first, last, sep = receiver(item.node, source)
-    local r = { recv = given or last }
+    local r = { recv = given or last, dot = colons and left and sep ~= '::' or nil }
     if given == '' then
       r.at = 'val' -- the pack knows it to be a value
     elseif left and sep == '::' and MODULE[first] and (not given or given == last) then
@@ -729,7 +732,8 @@ function M.analyze(root, source, lang)
     end
     local key = key_of(item, rule)
     local sym, scope = lookup(start, key, item.s, rule.types)
-    if not sym and rule.ns and rule.fallback then
+    local bare = not sym and rule.ns and rule.fallback
+    if bare then
       key = name
       sym, scope = lookup(start, key, item.s, nil, rule.ns == 'mod') -- (`config: config::Config`)
     end
@@ -759,6 +763,7 @@ function M.analyze(root, source, lang)
         sym.vis, sym.module = 'export', true -- `export { name }` after the declaration
       end
     end
+    reach.ns = bare and rule.ns == 'mod' and 'mod' or nil
     reach.embed = rule.embed
     reach.range = rule.range and decl_range(rule.range, true)
     add_occ(sym, item, nil, reach, rule.key)
@@ -898,6 +903,7 @@ function M.analyze(root, source, lang)
           as = as,
           tail = want and seen.s <= want.pos.s and want.pos.e <= seen.e or nil,
           alias = name and (name.alias or item ~= nil) or nil,
+          star = metadata['import.star'] and true or nil,
           pos = name and name.pos,
           path_pos = seen,
           item_pos = item and item.pos,
@@ -1003,12 +1009,35 @@ function M.analyze(root, source, lang)
   return analysis
 end
 
+local headers = {} ---@type table<integer, {tick: integer, parser: vim.treesitter.LanguageTree}>
+
+--- The parser of a buffer. For a `.h` file that is not in the language Neovim takes it for, one of
+--- our own: the buffer's belongs to the highlighter.
+-- ponytail: that one parses the whole text again after every change; an incremental one has to
+-- follow the edits of the buffer (`nvim_buf_attach`).
+---@param bufnr integer
+---@return vim.treesitter.LanguageTree?
+function M.parser(bufnr)
+  local lang = require('nvim-treesitter-locals.index').header_lang(bufnr)
+  if lang and lang ~= ts.language.get_lang(vim.bo[bufnr].filetype) then
+    local tick, own = vim.api.nvim_buf_get_changedtick(bufnr), headers[bufnr]
+    if not own or own.tick ~= tick or own.parser:lang() ~= lang then
+      local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
+      own = { tick = tick, parser = ts.get_string_parser(text, lang) }
+      headers[bufnr] = own
+    end
+    return own.parser
+  end
+  local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
+  return ok and parser or nil
+end
+
 --- Whether the buffer's language has a parser and a locals query.
 ---@param bufnr integer
 ---@return boolean
 function M.supported(bufnr)
-  local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
-  return ok and parser ~= nil and langs.locals(parser:lang()) ~= nil
+  local parser = M.parser(bufnr)
+  return parser ~= nil and langs.locals(parser:lang()) ~= nil
 end
 
 local cache = {} ---@type table<integer, {tick: integer, [string]: tsl.Analysis|false}>
@@ -1023,8 +1052,8 @@ function M.get(bufnr, pos)
   if bufnr == 0 then
     bufnr = vim.api.nvim_get_current_buf()
   end
-  local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
-  if not ok or not parser then
+  local parser = M.parser(bufnr)
+  if not parser then
     return nil
   end
   local ltree, tree = parser, nil
@@ -1050,7 +1079,7 @@ function M.get(bufnr, pos)
   if not entry or entry.tick ~= tick then
     for b in pairs(cache) do
       if not vim.api.nvim_buf_is_valid(b) then
-        cache[b] = nil
+        cache[b], headers[b] = nil, nil
       end
     end
     entry = { tick = tick }

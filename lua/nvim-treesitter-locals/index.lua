@@ -6,7 +6,6 @@
 local api = vim.api
 local uv = vim.uv
 local ts = vim.treesitter
-local langs = require('nvim-treesitter-locals.lang')
 local locals = require('nvim-treesitter-locals.locals')
 local langs = require('nvim-treesitter-locals.lang')
 
@@ -29,8 +28,9 @@ local M = {}
 ---@field files table<string, tsl.FileEntry> by absolute path
 ---@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
+---@field cpp? boolean its `.h` files are taken for C++; nil: not known yet
 
-local VERSION = 8 -- bump when the stored shape or the analysis changes
+local VERSION = 10 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -78,6 +78,14 @@ end
 
 local ext_lang = {} ---@type table<string, string|false>
 
+--- Whether a language has a parser and a locals query.
+local function usable(lang)
+  local ok, res = pcall(function()
+    return ts.language.add(lang) and langs.locals(lang) ~= nil
+  end)
+  return ok and res
+end
+
 --- Treesitter language of a file, when it has a parser and a locals query.
 ---@param path string
 ---@param cpp? boolean the project has C++ files, so its `.h` files are taken for C++ too
@@ -93,15 +101,34 @@ local function lang_of(path, cpp)
   if lang == nil then
     local ft = vim.filetype.match({ filename = path })
     lang = ft and ts.language.get_lang(ft) or false
-    if lang then
-      local ok, usable = pcall(function()
-        return ts.language.add(lang) and langs.locals(lang) ~= nil
-      end)
-      lang = ok and usable and lang or false
+    if not (lang and usable(lang)) then
+      -- Neovim 0.11 takes every `.h` file for C++, and brings a parser for C only
+      lang = ext == 'h' and usable('c') and 'c'
     end
     ext_lang[ext] = lang
   end
   return lang or nil
+end
+
+--- The language of a buffer with a `.h` file: C++ in a C++ project, although Neovim, which reads the
+--- first lines only, may take it for C. nil for every other buffer.
+---@param bufnr integer
+---@return string?
+function M.header_lang(bufnr)
+  local ft = vim.bo[bufnr].filetype
+  if (ft ~= 'c' and ft ~= 'cpp') or not api.nvim_buf_get_name(bufnr):find('%.h$') then
+    return nil
+  end
+  local root = ft == 'c' and M.root(bufnr)
+  local cpp = ft == 'cpp' or root and indexes[root] and indexes[root].cpp
+  return cpp and usable('cpp') and 'cpp' or usable('c') and 'c' or nil
+end
+
+--- Whether the project has to be looked at before `header_lang` can tell.
+---@param bufnr integer
+function M.undecided(bufnr)
+  local root = M.header_lang(bufnr) == 'c' and vim.bo[bufnr].filetype == 'c' and M.root(bufnr)
+  return root and not (indexes[root] and indexes[root].cpp ~= nil) and usable('cpp') or false
 end
 
 --- Every function definition of an analysis, constructors (see tsl.RefRule.range) and file-private
@@ -138,7 +165,7 @@ function M.shared(sym, path, lang)
 end
 
 local KEPT = {
-  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed',
+  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot',
 }
 
 --- The index entry for an analysis: its workspace-relevant part, detached from it.
@@ -260,7 +287,7 @@ local function save(index)
   vim.fn.mkdir(vim.fs.dirname(file), 'p')
   local f = io.open(file, 'wb')
   if f then
-    f:write(strbuf.encode({ version = VERSION, root = index.root, files = files }))
+    f:write(strbuf.encode({ version = VERSION, root = index.root, files = files, cpp = index.cpp }))
     f:close()
   end
 end
@@ -279,6 +306,7 @@ local function get(root)
     local ok, data = pcall(strbuf.decode, f:read('*a'))
     f:close()
     if ok and type(data) == 'table' and data.version == VERSION and data.root == root then
+      index.cpp = data.cpp
       for path, entry in pairs(data.files) do
         entry.tick = nil -- of a buffer of that session
         set_file(index, path, entry)
@@ -346,7 +374,7 @@ local function overlay_buffers(index)
     if vim.startswith(path, index.root .. '/') then
       local tick = api.nvim_buf_get_changedtick(buf)
       local entry = index.files[path]
-      if not entry or entry.tick ~= tick then
+      if not entry or entry.tick ~= tick or entry.lang ~= (M.header_lang(buf) or entry.lang) then
         local ok, analysis = pcall(locals.get, buf) -- a buffer that cannot be analyzed is left out
         if ok and analysis then
           entry = M.entry(analysis, path)
@@ -436,9 +464,19 @@ function M.update(root, cb, fresh)
 
     local buffers = loaded_buffers()
     local seen, count, queue = {}, 0, {}
-    local cpp = vim.iter(paths):any(function(rel)
-      return rel:find('%.[ch][cpxh+][px+]?$') ~= nil
-    end)
+    local cpp, c = false, false
+    for _, rel in ipairs(paths) do
+      cpp = cpp or rel:find('%.[ch][cpxh+][px+]?$') ~= nil
+      c = c or rel:find('%.c$') ~= nil
+    end
+    if not cpp and not c then -- a library of headers only: C++ once Neovim took one of them for it
+      cpp = index.cpp or false
+      for path, buf in pairs(buffers) do
+        cpp = cpp or vim.bo[buf].filetype == 'cpp' and path:find('%.h$') ~= nil and vim.startswith(path, root .. '/')
+      end
+    end
+    index.dirty = index.dirty or index.cpp ~= cpp
+    index.cpp = cpp
     for _, rel in ipairs(paths) do
       local lang = wanted(rel) and lang_of(rel, cpp)
       local path = root .. '/' .. rel
@@ -677,7 +715,7 @@ local function resolve(index, from, import_path)
       if lib and main and first == 'crate' and from ~= lib and from ~= main then
         return { [lib] = true, [main] = true }
       end
-      local file = first == 'crate' and from == main and main or lib or main
+      local file = (first == 'crate' or first == 'self') and from == main and main or lib or main
       return file and { [file] = true }
     end
     for _, start in ipairs(starts) do

@@ -40,6 +40,7 @@
 ---@class tsl.Pack
 ---@field query? string extra query using the `@local.*` capture names, run after the stock one;
 ---  `@local.references` makes one of every word in a node (a type written as a string)
+---@field query_newer? string patterns added to `query` when the parser is new enough for them
 ---@field imports? string query for imports: `@import.path` captures the module (`a.b`, `./a/b.js`,
 ---  `a::b`), optional `@import.name` captures in the same match are the names it is bound to in
 ---  this file (an alias, or the imported names), optional `@import.item` the original name of a
@@ -48,6 +49,8 @@
 ---  name everything in the module is imported. `@import.as` is the name others know it under
 ---  (`b` in `export { a as b } from './m'`). `@export` captures the table a file returns or
 ---  exports as a whole (`M` in `return M`): importers reach the members of that one.
+---  `(#set! import.star)`: the name stands for the module, not for its default export
+---  (`import * as m`).
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes
 ---@field declare? string format for a new local variable, with `%s` for name and value
@@ -124,6 +127,10 @@ function M.query(lang, field)
   field = field or 'query'
   local key, text = lang .. ':' .. field, M.get(lang)[field]
   if text and queries[key] == nil then
+    local newer = field == 'query' and M.get(lang).query_newer
+    if newer and pcall(vim.treesitter.query.parse, lang, newer) then
+      text = text .. newer
+    end
     local ok, q = pcall(vim.treesitter.query.parse, lang, text)
     queries[key] = ok and q or false
     if not ok then

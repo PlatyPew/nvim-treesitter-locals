@@ -351,12 +351,6 @@ return {
     (field name: (identifier) @local.definition.field)
     (label_statement (identifier) @local.definition.var)
 
-    ; a variable named `global` is not an (identifier): the word is a keyword of Lua 5.5
-    "global" @local.reference
-    (field name: "global" @local.definition.field)
-    (assignment_statement (variable_list
-      name: (dot_index_expression table: "global" field: (identifier) @local.definition.var)))
-
     ; `M['name'] = v`, `{ ['name'] = v }`, `M['name']`
     (assignment_statement (variable_list
       name: (bracket_index_expression field: (string content: (string_content) @local.definition.field))))
@@ -367,6 +361,14 @@ return {
     (if_statement consequence: (block) @local.scope)
     (elseif_statement) @local.scope
     (else_statement) @local.scope
+  ]],
+  -- a variable named `global` is not an (identifier): the word is a keyword of Lua 5.5, which the
+  -- parser of Neovim 0.11 does not know
+  query_newer = [[
+    "global" @local.reference
+    (field name: "global" @local.definition.field)
+    (assignment_statement (variable_list
+      name: (dot_index_expression table: "global" field: (identifier) @local.definition.var)))
   ]],
   imports = REQUIRE .. [[
     (variable_declaration (assignment_statement

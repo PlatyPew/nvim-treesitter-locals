@@ -195,8 +195,9 @@ return {
     (type_pattern (identifier) @local.definition.var)
     (record_pattern_component (identifier) @local.definition.var)
     ; `case Shape.Circle(double r)`: the parser takes it for a call and stumbles over the types
-    ((argument_list (ERROR) . (identifier) @local.definition.var)
-      (#has-ancestor? @local.definition.var switch_label))
+    ; (in an argument_list, but Neovim 0.11 rejects a pattern that says so)
+    (((ERROR) . (identifier) @local.definition.var)
+      (#has-parent? @local.definition.var argument_list) (#has-ancestor? @local.definition.var switch_label))
     (labeled_statement . (identifier) @local.definition.label)
   ]],
   -- `import a.b.C;` and `import static a.b.C.m;` bind the last name; `import a.b.*;` and the

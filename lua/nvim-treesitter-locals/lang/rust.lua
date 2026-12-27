@@ -1,14 +1,11 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 local text = vim.treesitter.get_node_text
 
 local KEYWORDS = 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield'
-local KEYWORD = {}
-for word in KEYWORDS:gmatch('%S+') do
-  KEYWORD[word] = true
-end
 
 -- what a name is climbed out of to find the attribute or `use` list it sits in
-local UP = { token_tree = true, scoped_identifier = true, use_as_clause = true, scoped_use_list = true }
+local UP = { token_tree = true, scoped_identifier = true, use_as_clause = true, use_wildcard = true, scoped_use_list = true }
 -- ponytail: `None` / `MAX` in these parse like a binding; where a pattern may fail to match, upper
 -- case is taken as a constant or unit variant, lower case as a binding
 local CONST_PATTERN = { tuple_pattern = true, tuple_struct_pattern = true, slice_pattern = true, reference_pattern = true, field_pattern = true, match_pattern = true, or_pattern = true }
@@ -95,7 +92,8 @@ end
 local function in_path(node, source, rule)
   local parent = node:parent()
   local ptype = parent:type()
-  local last = ptype == 'scoped_identifier' and is_field(parent, 'path') and parent or node
+  local last = ptype == 'scoped_identifier'
+    and (is_field(parent, 'path') or parent:parent():type() == 'use_wildcard') and parent or node
   if last == parent or is_field(node, 'path') or ptype == 'use_declaration' or ptype == 'use_wildcard' then
     rule = rule or {}
     local item = last:parent():type() == 'use_as_clause' -- `a::b as c`: `b` may be anything
@@ -119,9 +117,10 @@ vim.treesitter.query.add_directive('use-path!', function(match, _, source, pred,
     end
     up = up:parent()
   end
+  path = path:gsub('::%*$', '')
   -- `use Enum::A`: a type, not a crate or a file
   metadata[pred[2]] = { text = path:find('^%u') and 'self::' .. path or path }
-end, { force = true })
+end, { force = true, all = true }) -- (`all` is the default from Neovim 0.12 on)
 
 ---@type tsl.Pack
 return {
@@ -184,6 +183,7 @@ return {
     (use_declaration argument: (identifier) @import.path @import.name)
     (use_declaration argument: (use_as_clause path: (identifier) @import.path alias: (identifier) @import.alias))
     ((use_wildcard (_) @import.path) (#use-path! @import.path))
+    ((use_list (use_wildcard . "*") @import.path) (#use-path! @import.path)) ; `use a::{self, *}`
     (mod_item name: (identifier) @import.path @import.name !body)
     (extern_crate_declaration name: (identifier) @import.path @import.name !alias)
     (extern_crate_declaration name: (identifier) @import.path alias: (identifier) @import.alias)
@@ -267,7 +267,7 @@ return {
   end,
 
   ref = function(node, name, source)
-    if KEYWORD[name] or name == '_' then
+    if langs.is_keyword({ keywords = KEYWORDS }, name) or name == '_' then
       return false -- `Self`, `'static`, keywords inside macro arguments
     end
     local parent = node:parent()
@@ -319,7 +319,8 @@ return {
         end
         local rule = relative(node, path, source)
           or { member = true, recv = recv and text(recv, source) == 'Self' and self_type(node, source) or nil }
-        if after == '::' then
+        local beyond = after == '::' and next:next_sibling()
+        if beyond and beyond:type() ~= '<' then -- (`L::go::<u8>()`)
           rule.ns, rule.fallback = 'mod', not rule.member or not name:find('^%l')
         end
         return rule

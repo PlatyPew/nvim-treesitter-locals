@@ -107,6 +107,9 @@ return {
     (field_expression
       object: (builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path))) @import.alias
       (#eq? @_f "@import"))
+    ; `const Self = @This();`: the file is that struct
+    (source_file (variable_declaration (identifier) @export . (builtin_function (builtin_identifier) @_f)
+      (#eq? @_f "@This")))
   ]],
   declare = 'const %s = %s;',
   ordered = { variable_declaration = true },

@@ -119,14 +119,14 @@ The index holds the symbols files share (top-level definitions, members, and nam
 
 ## How accurate is it?
 
-Names are resolved through real scopes: shadowing, declaration order, closures, and fields kept apart from variables of the same name. Across files, a top-level definition is linked to the files that use the name without defining it themselves.
+Names are resolved through real scopes: shadowing, declaration order, closures, and fields kept apart from variables of the same name. Across files, a top-level definition is linked to the files that import it. In Go the files of a package see each other's names without an import, and so do files in C, C++, Java, Lua, Zig and JavaScript or TypeScript scripts where a name is global. In Python, Rust and for `export`ed names of JavaScript and TypeScript only an import counts: a name nothing in the file brings in is a builtin or comes from a library.
 
-Treesitter has no type information, so members (`obj.name`) are matched by name and then narrowed by how they are reached: `self.name`, `Class.name` and `module.name` find their definition; `some_variable.name` matches every definition of `name`. When a rename meets occurrences that could belong to another definition it leaves them alone and tells you how many.
+Treesitter has no type information, so members (`obj.name`) are matched by name and then narrowed by how they are reached: `self.name`, `Class.name` and `module.name` find their definition; `some_variable.name` matches every definition of `name`. When a rename meets occurrences that could belong to another definition, or other definitions that may have to change with it (an overridden method), it leaves them alone and tells you how many.
 
 What the other features can and cannot do follows from that:
 
 - **Declaration** is a prototype or forward declaration where the language has them, otherwise the import that brings the name into the file.
-- **Imports** are followed to the file they name (`require('a.b')`, `from a import b`, `import { b } from './a'`, `use a::b`), so an alias or imported name finds the right file even when several files define the name. `tsconfig.json` is not read: `@/lib/x` and `~/lib/x` match files whose path ends in `lib/x`.
+- **Imports** are followed to the file they name (`require('a.b')`, `from a import b`, `import { b } from './a'`, `use a::b`), so an alias or imported name finds the right file even when several files define the name. References include the uses of an alias (`say` in `import { notify as say }`), a rename leaves the alias as it is. `tsconfig.json` is not read: `@/lib/x` and `~/lib/x` match files whose path ends in `lib/x`.
 - **Call hierarchy** groups references by the function they sit in. Every use counts, not only calls.
 - **Signature help** shows the text of the declaration. Among overloads it picks the one that takes as many arguments as are written; types are not compared. A call that creates an object shows the constructor. Calls through values (function pointers, lambdas) give nothing.
 - **Completion** offers names visible at the cursor, exports of other files and keywords. After `a.` it offers the members of the module or class `a` names when that can be told, otherwise every member with the typed prefix.
