@@ -1,445 +1,475 @@
--- Functions to handle locals
--- Locals are a generalization of definition and scopes
--- it's the way nvim-treesitter uses to "understand" the code
+-- Symbol table for one syntax tree, built from the `locals` query plus the language pack.
+--
+-- Every identifier the query knows becomes an occurrence of exactly one symbol. A symbol is
+--   local   bound inside a function/block
+--   file    top-level, invisible to other files
+--   export  top-level, visible to other files
+--   extern  not defined in this file (free name or import)
+--   member  field/method/property, matched by name
+-- The result holds plain positions, never nodes, so it stays valid and can be cached and stored.
 
-local api = vim.api
 local ts = vim.treesitter
+local langs = require('nvim-treesitter-locals.lang')
 
 local M = {}
 
-local function get_named_children(node)
-  local nodes = {} ---@type TSNode[]
-  for i = 0, node:named_child_count() - 1, 1 do
-    nodes[i + 1] = node:named_child(i)
-  end
-  return nodes
-end
+---@class tsl.Occ
+---@field row integer 0-based
+---@field col integer 0-based byte column
+---@field end_col integer
+---@field sym tsl.Symbol
+---@field def? true
+---@field decl? true declaration only (prototype, extern)
+---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 
--- Creates unique id for a node based on text and range
----@param scope TSNode: the scope node of the definition
----@param node_text string: the node text to use
----@return string: a string id
-function M.get_definition_id(scope, node_text)
-  -- Add a valid starting character in case node text doesn't start with a valid one.
-  return table.concat({ 'k', node_text or '', scope:range() }, '_')
-end
-
--- Gets a table with all the scopes containing a node
--- The order is from most specific to least (bottom up)
----@param node TSNode
----@param bufnr integer
----@return TSNode[]
-function M.get_scope_tree(node, bufnr)
-  local scopes = {} ---@type TSNode[]
-
-  for scope in M.iter_scope_tree(node, bufnr) do
-    table.insert(scopes, scope)
-  end
-
-  return scopes
-end
-
--- Iterates over a nodes scopes moving from the bottom up
----@param node TSNode
----@param bufnr integer
----@return fun(): TSNode?
-function M.iter_scope_tree(node, bufnr)
-  local last_node = node ---@type TSNode?
-  return function()
-    if not last_node then
-      return
-    end
-
-    local scope = M.containing_scope(last_node, bufnr, false) or node:tree():root()
-
-    last_node = scope:parent()
-
-    return scope
-  end
-end
-
--- Gets a table of all nodes and their 'kinds' from a locals list
----@param local_def TSLocal[] the local list result
----@return TSLocal[] a list of node entries
-function M.get_local_nodes(local_def)
-  local result = {}
-
-  M.recurse_local_nodes(local_def, function(def, _, kind)
-    table.insert(result, vim.tbl_extend('keep', { kind = kind }, def))
-  end)
-
-  return result
-end
-
--- Recurse locals results until a node is found.
--- The accumulator function is given
--- * The table of the node
--- * The node
--- * The full definition match `@local.definition.var.something` -> 'var.something'
--- * The last definition match `@local.definition.var.something` -> 'something'
----@param local_def TSLocal The locals result
----@param accumulator function The accumulator function
----@param full_match? string The full match path to append to
----@param last_match? string The last match
-function M.recurse_local_nodes(local_def, accumulator, full_match, last_match)
-  if type(local_def) ~= 'table' then
-    return
-  end
-
-  if local_def.node then
-    accumulator(local_def, local_def.node, full_match, last_match)
-  else
-    for match_key, def in
-      pairs(local_def --[[@as {[string]: TSLocal}]])
-    do
-      M.recurse_local_nodes(
-        def,
-        accumulator,
-        full_match and (full_match .. '.' .. match_key) or match_key,
-        match_key
-      )
-    end
-  end
-end
-
----Memoize a function using hash_fn to hash the arguments.
----@generic F: function
----@param fn F
----@param hash_fn fun(...): any
----@return F
-local function memoize(fn, hash_fn)
-  local cache = setmetatable({}, { __mode = 'kv' }) ---@type table<any,any[]>
-
-  return function(...)
-    local key = hash_fn(...)
-    if cache[key] == nil then
-      cache[key] = { fn(...) }
-    end
-    return unpack(cache[key])
-  end
-end
-
----@param bufnr integer: the buffer
----@return TSNode|nil root: root node of the buffer
-local function get_root(bufnr)
-  local parser = ts.get_parser(bufnr)
-  if not parser then
-    return
-  end
-  parser:parse()
-  return parser:trees()[1]:root()
-end
-
----@param bufnr integer: the buffer
----@return vim.treesitter.Query|nil query: `locals` query
----@return TSNode|nil root: root node of the buffer
-local function get_query(bufnr)
-  local root = get_root(bufnr)
-
-  local ft = vim.bo[bufnr].filetype
-  local lang = ts.language.get_lang(ft) or ft
-
-  local query = (ts.query.get(lang, 'locals'))
-
-  return query, root
-end
-
----@alias TSScope "parent"|"local"|"global"
-
----@class TSLocal
+---@class tsl.Symbol
+---@field name string
 ---@field kind string
----@field node TSNode
----@field scope TSScope
+---@field vis 'local'|'file'|'export'|'extern'|'member'
+---@field defs tsl.Occ[]
+---@field refs tsl.Occ[]
 
--- Return all locals for the buffer
---
--- memoized by buffer tick
---
----@param bufnr integer buffer
----@return TSLocal[] definitions
----@return TSLocal[] references
----@return TSNode[] scopes
-M.get = memoize(function(bufnr)
-  local query, root = get_query(bufnr)
-  if not query or not root then
-    return {}, {}, {}
+---@class tsl.Analysis
+---@field lang string
+---@field symbols tsl.Symbol[]
+---@field occs tsl.Occ[] sorted by position
+local Analysis = {}
+Analysis.__index = Analysis
+
+--- The occurrence covering a position.
+---@param row integer
+---@param col integer
+---@return tsl.Occ?
+function Analysis:at(row, col)
+  local occs, lo, hi = self.occs, 1, #self.occs
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local o = occs[mid]
+    if o.row < row or (o.row == row and o.col <= col) then
+      lo = mid + 1
+    else
+      hi = mid - 1
+    end
   end
+  local o = occs[hi]
+  if o and o.row == row and col < o.end_col then
+    return o
+  end
+end
 
-  local definitions = {}
-  local scopes = {}
-  local references = {}
-  for id, node, metadata in query:iter_captures(root, bufnr) do
-    local kind = query.captures[id]
+-- When several patterns capture one node, the more specific kind wins.
+local RANK = { var = 1, parameter = 2, method = 4, field = 4 }
+-- Kinds whose name sits inside the scope it names (`function f() ... end`) and must be lifted out.
+local STAYS = { var = true, parameter = true, field = true, import = true }
+local MEMBER_NODES = { field_identifier = true, property_identifier = true }
+-- Node types a declaration never grows beyond when looking for its full extent.
+local CONTAINER = '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$'
+local containers = vim.split(CONTAINER, '|', { plain = true })
 
-    local scope = 'local' ---@type string
-    for k, v in
-      pairs(metadata --[[@as {[integer|string]: string}]])
-    do
-      if type(k) == 'string' and vim.endswith(k, 'local.scope') then
-        scope = v
+local function is_container(node_type)
+  for _, pat in ipairs(containers) do
+    if node_type:find(pat) then
+      return true
+    end
+  end
+  return false
+end
+
+--- Rows of the whole declaration around a definition, pulling in comments directly above.
+---@param node TSNode
+---@return integer[]
+local function decl_range(node)
+  local parent = node:parent()
+  while parent and parent:parent() and not is_container(parent:type()) do
+    node, parent = parent, parent:parent()
+  end
+  local sr, _, er = node:range()
+  local prev = node:prev_sibling()
+  while prev and prev:type():find('comment') and select(3, prev:range()) >= sr - 1 do
+    sr = prev:range()
+    prev = prev:prev_sibling()
+  end
+  return { sr, er }
+end
+
+--- Whether `node` is (inside) the `name`/`declarator` child of the scope node it sits in.
+---@param scope_node TSNode
+---@param node TSNode
+local function names_scope(scope_node, node)
+  local child = scope_node:child_with_descendant(node)
+  if not child then
+    return false
+  end
+  for c, field in scope_node:iter_children() do
+    if c:equal(child) then
+      return field == 'name' or field == 'declarator'
+    end
+  end
+  return false
+end
+
+--- Build the symbol table of a tree.
+---@param root TSNode
+---@param source integer|string buffer or text the tree was parsed from
+---@param lang string
+---@return tsl.Analysis? nil when the language has no locals query
+function M.analyze(root, source, lang)
+  local stock = ts.query.get(lang, 'locals')
+  if not stock then
+    return nil
+  end
+  local pack = langs.get(lang)
+
+  -- 1. Collect captures. Keyed by node id: one node is often captured by several patterns.
+  local scope_nodes, defs, refs = {}, {}, {}
+  local function collect(query, boost)
+    for _, match, metadata in query:iter_matches(root, source) do
+      local where
+      for k, v in pairs(metadata) do
+        if type(k) == 'string' and k:find('^definition%..*%.scope$') then
+          where = v
+        end
       end
-    end
-
-    if node and vim.startswith(kind, 'local.definition') then
-      table.insert(definitions, { kind = kind, node = node, scope = scope })
-    end
-
-    if node and kind == 'local.scope' then
-      table.insert(scopes, node)
-    end
-
-    if node and kind == 'local.reference' then
-      table.insert(references, { kind = kind, node = node, scope = scope })
-    end
-  end
-
-  return definitions, references, scopes
-end, function(bufnr)
-  local root = get_root(bufnr)
-  if not root then
-    return tostring(bufnr)
-  end
-  return tostring(root:id())
-end)
-
--- Get a single dimension table to look definition nodes.
--- Keys are generated by using the range of the containing scope and the text of the definition node.
--- This makes looking up a definition for a given scope a simple key lookup.
---
--- This is memoized by buffer tick. If the function is called in succession
--- without the buffer tick changing, then the previous result will be used
--- since the syntax tree hasn't changed.
---
--- Usage lookups require finding the definition of the node, so `find_definition`
--- is called very frequently, which is why this lookup must be fast as possible.
---
----@param bufnr integer: the buffer
----@return TSLocal[] result: a table for looking up definitions
-M.get_definitions_lookup_table = memoize(function(bufnr)
-  local definitions, _, _ = M.get(bufnr)
-  if not definitions then
-    return {}
-  end
-
-  local result = {} ---@type TSLocal[]
-  for _, definition in ipairs(definitions) do
-    for _, node_entry in ipairs(M.get_local_nodes(definition)) do
-      local node_text = ts.get_node_text(node_entry.node, bufnr)
-      -- Register definition at every ancestor scope so it's findable from
-      -- any enclosing scope. find_definition searches inner-to-outer, so
-      -- shadowing still works: inner definitions claim inner scopes first
-      -- (tree-order processing), and lookup stops at the first match.
-      for scope in M.iter_scope_tree(node_entry.node, bufnr) do
-        local id = M.get_definition_id(scope, node_text)
-        if not result[id] then
-          result[id] = node_entry
+      for id, nodes in pairs(match) do
+        local cap = query.captures[id]
+        for _, node in ipairs(nodes) do
+          local nid = node:id()
+          if cap == 'local.scope' then
+            scope_nodes[nid] = node
+          elseif cap == 'local.reference' then
+            refs[nid] = node
+          elseif vim.startswith(cap, 'local.definition') and cap ~= 'local.definition.associated' then
+            local kind = cap:match('^local%.definition%.([^.]+)') or 'var'
+            local rank = (RANK[kind] or 3) + boost
+            local d = defs[nid]
+            if not d then
+              defs[nid] = { node = node, kind = kind, rank = rank, where = where }
+            else
+              d.where = d.where or where
+              if rank > d.rank then
+                d.kind, d.rank = kind, rank
+              end
+            end
+          end
         end
       end
     end
   end
-
-  return result
-end, function(bufnr)
-  local root = get_root(bufnr)
-  if not root then
-    return tostring(bufnr)
+  collect(stock, 0)
+  local extra = langs.query(lang)
+  if extra then
+    collect(extra, 10)
   end
-  return tostring(root:id())
-end)
 
--- Gets all the scopes of a definition based on the scope type
--- Scope types can be
---
--- "parent": Uses the parent of the containing scope, basically, skipping a scope
--- "global": Uses the top most scope
--- "local": Uses the containing scope of the definition. This is the default
---
----@param node TSNode: the definition node
----@param bufnr integer: the buffer
----@param scope_type TSScope: the scope type
----@return TSNode[]
-function M.get_definition_scopes(node, bufnr, scope_type)
+  -- 2. Scope tree. The root scope always exists and spans everything.
+  local root_scope = { node = root, s = -1, e = math.huge, syms = {} }
   local scopes = {}
-  local scope_count = 1 ---@type integer?
-
-  -- Definition is valid for the containing scope
-  -- and the containing scope of that scope
-  if scope_type == 'parent' then
-    scope_count = 2
-    -- Definition is valid in all parent scopes
-  elseif scope_type == 'global' then
-    scope_count = nil
+  for nid, node in pairs(scope_nodes) do
+    if nid ~= root:id() then
+      local _, _, s, _, _, e = node:range(true)
+      scopes[#scopes + 1] = { node = node, s = s, e = e, syms = {}, member = (pack.member_scopes or {})[node:type()] }
+    end
   end
+  table.sort(scopes, function(a, b)
+    if a.s ~= b.s then
+      return a.s < b.s
+    end
+    return a.e > b.e
+  end)
 
-  local i = 0
-  for scope_node in M.iter_scope_tree(node, bufnr) do
-    table.insert(scopes, scope_node)
-    i = i + 1
-
-    if scope_count and i >= scope_count then
-      break
+  -- 3. Give every definition/reference its innermost scope with one sweep in source order.
+  local items = {}
+  local function add_item(node, d)
+    local row, col, s, erow, ecol, e = node:range(true)
+    if row == erow and e > s then
+      items[#items + 1] = { node = node, d = d, row = row, col = col, end_col = ecol, s = s, e = e }
+    end
+  end
+  for _, d in pairs(defs) do
+    add_item(d.node, d)
+  end
+  for nid, node in pairs(refs) do
+    if not defs[nid] then
+      add_item(node)
+    end
+  end
+  table.sort(items, function(a, b)
+    return a.s < b.s
+  end)
+  do
+    local top, next_scope = root_scope, 1
+    for _, item in ipairs(items) do
+      while scopes[next_scope] and scopes[next_scope].s <= item.s do
+        local sc = scopes[next_scope]
+        while top.e < sc.e do
+          top = top.parent
+        end
+        sc.parent, top, next_scope = top, sc, next_scope + 1
+      end
+      while top.e < item.e do
+        top = top.parent
+      end
+      item.scope = top
     end
   end
 
-  return scopes
+  local symbols, occs, members, externs = {}, {}, {}, {}
+
+  local function new_symbol(name, kind, vis)
+    local sym = { name = name, kind = kind, vis = vis, defs = {}, refs = {} }
+    symbols[#symbols + 1] = sym
+    return sym
+  end
+
+  local function add_occ(sym, item, def)
+    local occ = { row = item.row, col = item.col, end_col = item.end_col, sym = sym }
+    if def then
+      occ.def, occ.decl, occ.range = true, def.decl or nil, def.range
+      sym.defs[#sym.defs + 1] = occ
+    else
+      sym.refs[#sym.refs + 1] = occ
+    end
+    occs[#occs + 1] = occ
+  end
+
+  local function member_symbol(name, kind)
+    local sym = members[name]
+    if not sym then
+      sym = new_symbol(name, kind or 'field', 'member')
+      members[name] = sym
+    end
+    return sym
+  end
+
+  --- Innermost visible symbol for a name used at byte `pos` inside `scope`.
+  local function lookup(scope, key, pos)
+    local s = scope
+    while s do
+      local list = s.syms[key]
+      -- names of a 'member' scope (a Python class body) are not visible in nested scopes
+      if list and not (s.member == 'member' and s ~= scope) then
+        local best
+        for _, sym in ipairs(list) do
+          if not sym.from then
+            best = best or sym
+          elseif sym.from <= pos and (not best or not best.from or sym.from > best.from) then
+            best = sym
+          end
+        end
+        if best then
+          return best
+        end
+      end
+      s = s.parent
+    end
+  end
+
+  --- Byte from which an ordered variable is visible: the end of its declaration.
+  local function visible_from(item)
+    local node = item.node:parent()
+    for _ = 1, 6 do
+      if not node then
+        break
+      end
+      if pack.ordered[node:type()] then
+        return select(6, node:range(true))
+      end
+      node = node:parent()
+    end
+    return item.e
+  end
+
+  local function text(item)
+    return ts.get_node_text(item.node, source)
+  end
+
+  local function define(item, rule)
+    local d = item.d
+    local name, kind = text(item), rule.kind or d.kind
+    local key = rule.ns and (rule.ns .. ':' .. name) or name
+
+    local where = rule.scope or d.where
+    if not where and not STAYS[kind] and item.scope ~= root_scope and names_scope(item.scope.node, item.node) then
+      where = 'parent'
+    end
+    local bind = item.scope
+    if rule.weak or where == 'global' then
+      bind = root_scope
+    elseif where == 'parent' then
+      bind = bind.parent or bind
+    end
+
+    -- a lifted name (`function f`) is declared by the whole scope node it names
+    local lifted = where == 'parent' and not rule.weak and item.scope ~= root_scope and item.scope.node
+    local def = { decl = rule.decl, range = decl_range(rule.range or lifted or item.node) }
+
+    local is_member = rule.member
+    if is_member == nil then
+      is_member = MEMBER_NODES[item.node:type()] or false
+    end
+    if is_member or bind.member then
+      local sym = member_symbol(name, kind)
+      if not is_member and not bind.syms[key] then
+        bind.syms[key] = { sym }
+      end
+      return add_occ(sym, item, def)
+    end
+
+    local list = bind.syms[key]
+    if not list then
+      list = {}
+      bind.syms[key] = list
+    end
+    local ordered = rule.ordered
+    if ordered == nil then
+      ordered = pack.ordered ~= nil and kind == 'var' and (bind ~= root_scope or pack.ordered_root == true)
+    end
+    local sym
+    if not ordered then
+      for _, s in ipairs(list) do
+        if not s.from then
+          sym = s
+          break
+        end
+      end
+    end
+    if not sym then
+      local vis = kind == 'import' and 'extern' or bind ~= root_scope and 'local' or rule.private and 'file' or 'export'
+      sym = new_symbol(name, kind, vis)
+      sym.from = ordered and visible_from(item) or nil
+      list[#list + 1] = sym
+    end
+    add_occ(sym, item, def)
+  end
+
+  local function refer(item, rule, key)
+    local name = text(item)
+    key = key or (rule.ns and (rule.ns .. ':' .. name) or name)
+    local is_member = rule.member
+    if is_member == nil then
+      is_member = MEMBER_NODES[item.node:type()] or false
+    end
+    if is_member then
+      return add_occ(member_symbol(name), item)
+    end
+    local sym = lookup(item.scope, key, item.s)
+    if not sym then
+      sym = externs[key]
+      if not sym then
+        sym = new_symbol(name, 'var', 'extern')
+        externs[key] = sym
+      end
+    end
+    add_occ(sym, item)
+  end
+
+  -- 4. Definitions first (names may be used before they are defined), then weak definitions and
+  --    references in source order.
+  local later = {}
+  for _, item in ipairs(items) do
+    if item.d then
+      local rule = pack.def and pack.def(item.node, item.d.kind)
+      if rule == nil then
+        rule = {}
+      end
+      item.rule = rule
+      if rule and not rule.weak then
+        define(item, rule)
+      else
+        later[#later + 1] = item
+      end
+    else
+      later[#later + 1] = item
+    end
+  end
+  for _, item in ipairs(later) do
+    local rule = item.rule
+    if rule then -- weak definition
+      local name = text(item)
+      local key = rule.ns and (rule.ns .. ':' .. name) or name
+      if lookup(item.scope, key, item.s) then
+        refer(item, {}, key)
+      else
+        define(item, rule)
+      end
+    else
+      local r = item.d == nil and pack.ref and pack.ref(item.node)
+      if r == nil or item.d then
+        r = {}
+      end
+      if r then
+        refer(item, r)
+      end
+    end
+  end
+
+  table.sort(occs, function(a, b)
+    if a.row ~= b.row then
+      return a.row < b.row
+    end
+    return a.col < b.col
+  end)
+  for _, sym in ipairs(symbols) do
+    sym.from = nil
+  end
+  return setmetatable({ lang = lang, symbols = symbols, occs = occs }, Analysis)
 end
 
----@param node TSNode
+--- Whether the buffer's language has a parser and a locals query.
 ---@param bufnr integer
----@return TSNode node
----@return TSNode scope
----@return string|nil kind
-function M.find_definition(node, bufnr)
-  local def_lookup = M.get_definitions_lookup_table(bufnr)
-  local node_text = ts.get_node_text(node, bufnr)
-
-  for scope in M.iter_scope_tree(node, bufnr) do
-    local id = M.get_definition_id(scope, node_text)
-
-    if def_lookup[id] then
-      local entry = def_lookup[id]
-
-      return entry.node, scope, entry.kind
-    end
-  end
-
-  return node, node:tree():root(), nil
+---@return boolean
+function M.supported(bufnr)
+  local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
+  return ok and parser ~= nil and ts.query.get(parser:lang(), 'locals') ~= nil
 end
 
--- Finds usages of a node in a given scope.
----@param node TSNode the node to find usages for
----@param scope_node TSNode|nil the node to look within
----@param bufnr integer|nil the bufnr to look into
----@return TSNode[]: a list of nodes
-function M.find_usages(node, scope_node, bufnr)
-  bufnr = bufnr or api.nvim_get_current_buf()
-  local node_text = ts.get_node_text(node, bufnr)
+local cache = {} ---@type table<integer, {tick: integer, [string]: tsl.Analysis|false}>
 
-  if not node_text or #node_text < 1 then
-    return {}
+--- Symbol table of a buffer, cached until the buffer changes.
+--- With `pos` ({row, col}, 0-based) the tree under that position is used, so injected languages
+--- (a `<script>` block, a fenced code block) work; without it the buffer's main tree.
+---@param bufnr integer
+---@param pos? integer[]
+---@return tsl.Analysis?
+function M.get(bufnr, pos)
+  if bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
   end
-
-  scope_node = scope_node or node:tree():root()
-  local usages = {}
-
-  local query, _ = get_query(bufnr)
-  if not query then
-    return {}
+  local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
+  if not ok or not parser then
+    return nil
   end
+  local ltree, tree = parser, nil
+  if pos then
+    parser:parse({ pos[1], 0, pos[1] + 1, 0 })
+    local range = { pos[1], pos[2], pos[1], pos[2] }
+    ltree = parser:language_for_range(range)
+    tree = ltree:tree_for_range(range)
+  else
+    parser:parse()
+  end
+  tree = tree or ltree:trees()[1]
+  if not tree then
+    return nil
+  end
+  local root = tree:root()
 
-  for id, node_capture in query:iter_captures(scope_node, bufnr) do
-    local kind = query.captures[id]
-    if
-      node_capture
-      and kind == 'local.reference'
-      and ts.get_node_text(node_capture, bufnr) == node_text
-    then
-      table.insert(usages, node_capture)
+  local tick = vim.api.nvim_buf_get_changedtick(bufnr)
+  local entry = cache[bufnr]
+  if not entry or entry.tick ~= tick then
+    for b in pairs(cache) do
+      if not vim.api.nvim_buf_is_valid(b) then
+        cache[b] = nil
+      end
     end
+    entry = { tick = tick }
+    cache[bufnr] = entry
   end
-
-  return usages
-end
-
----@param node TSNode
----@param bufnr? integer
----@param allow_scope? boolean
----@return TSNode?
-function M.containing_scope(node, bufnr, allow_scope)
-  bufnr = bufnr or api.nvim_get_current_buf()
-  allow_scope = allow_scope == nil or allow_scope == true
-
-  local _, _, scopes = M.get(bufnr)
-  if not node or not scopes then
-    return
+  local key = ltree:lang() .. select(3, root:range(true))
+  if entry[key] == nil then
+    entry[key] = M.analyze(root, bufnr, ltree:lang()) or false
   end
-
-  local iter_node = node ---@type TSNode?
-
-  while iter_node ~= nil and not vim.tbl_contains(scopes, iter_node) do
-    iter_node = iter_node:parent() ---@type TSNode?
-  end
-
-  return iter_node or (allow_scope and node or nil)
-end
-
-function M.nested_scope(node, cursor_pos)
-  local bufnr = api.nvim_get_current_buf()
-
-  local _, _, scopes = M.get(bufnr)
-  if not node or not scopes then
-    return
-  end
-
-  local row = cursor_pos.row ---@type integer
-  local col = cursor_pos.col ---@type integer
-  local scope = M.containing_scope(node)
-
-  for _, child in ipairs(get_named_children(scope)) do
-    local row_, col_ = child:start()
-    if vim.tbl_contains(scopes, child) and ((row_ + 1 == row and col_ > col) or row_ + 1 > row) then
-      return child
-    end
-  end
-end
-
-function M.next_scope(node)
-  local bufnr = api.nvim_get_current_buf()
-
-  local _, _, scopes = M.get(bufnr)
-  if not node or not scopes then
-    return
-  end
-
-  local scope = M.containing_scope(node)
-  if not scope then
-    return
-  end
-
-  local parent = scope:parent()
-  if not parent then
-    return
-  end
-
-  local is_prev = true
-  for _, child in ipairs(get_named_children(parent)) do
-    if child == scope then
-      is_prev = false
-    elseif not is_prev and vim.tbl_contains(scopes, child) then
-      return child
-    end
-  end
-end
-
----@param node TSNode
----@return TSNode|nil
-function M.previous_scope(node)
-  local bufnr = api.nvim_get_current_buf()
-
-  local _, _, scopes = M.get(bufnr)
-  if not node or not scopes then
-    return
-  end
-
-  local scope = M.containing_scope(node)
-  if not scope then
-    return
-  end
-
-  local parent = scope:parent()
-  if not parent then
-    return
-  end
-
-  local is_prev = true
-  local children = get_named_children(parent)
-  for i = #children, 1, -1 do
-    if children[i] == scope then
-      is_prev = false
-    elseif not is_prev and vim.tbl_contains(scopes, children[i]) then
-      return children[i]
-    end
-  end
+  return entry[key] or nil
 end
 
 return M
