@@ -329,8 +329,25 @@ end
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.definition(bufnr, pos, cb)
-  linked(bufnr, pos, function(_, _, locs)
+  linked(bufnr, pos, function(occ, analysis, locs, idx)
     local defs, decls, imports = split_defs(locs)
+    if #defs == 0 and #decls == 0 and idx and occ and analysis then
+      -- only an import was found: follow it to the file it names, where the symbol may go by
+      -- another name (`import { orig as alias }`) or be the module itself (a default import)
+      local file = index.path(bufnr)
+      for _, import in ipairs(analysis.imports) do
+        for path in pairs(import.name == occ.sym.name and index.resolve(idx, file, import.path) or {}) do
+          local before = #defs
+          local by_path = idx.names[import.item or import.name]
+          collect(defs, path, nil, vim.tbl_filter(function(s)
+            return s.vis ~= 'extern'
+          end, by_path and by_path[path] or {}), is_def)
+          if #defs == before then
+            defs[#defs + 1] = { file = path, row = 0, col = 0, end_col = 0, name = index.module_name(path), kind = 'file', vis = 'export', def = true }
+          end
+        end
+      end
+    end
     cb(#defs > 0 and defs or #decls > 0 and decls or imports)
   end)
 end

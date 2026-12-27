@@ -36,6 +36,7 @@ local M = {}
 ---@class tsl.Import
 ---@field path string module as written, without quotes (`a.b`, `./a/b.js`)
 ---@field name? string name the module, or something from it, is bound to in this file
+---@field item? string what `name` is called in the module, when it was renamed on import
 
 ---@class tsl.Analysis
 ---@field lang string
@@ -88,10 +89,11 @@ end
 
 --- Rows of the whole declaration around a definition, pulling in comments directly above.
 ---@param node TSNode
+---@param exact? boolean `node` is the declaration already
 ---@return integer[]
-local function decl_range(node)
+local function decl_range(node, exact)
   local parent = node:parent()
-  while parent and parent:parent() and not is_container(parent:type()) do
+  while not exact and parent and parent:parent() and not is_container(parent:type()) do
     node, parent = parent, parent:parent()
   end
   local sr, _, er = node:range()
@@ -195,11 +197,17 @@ function M.analyze(root, source, lang)
 
   -- 2. Scope tree. The root scope always exists and spans everything.
   local root_scope = { node = root, s = -1, e = math.huge, syms = {} }
-  local scopes = {}
+  local scopes, scope_by_id = {}, { [root:id()] = root_scope }
   for nid, node in pairs(scope_nodes) do
-    if nid ~= root:id() then
+    local member = (pack.member_scopes or {})[node:type()]
+    local verdict = pack.scope and pack.scope(node, source)
+    if verdict then
+      member = verdict
+    end
+    if nid ~= root:id() and verdict ~= false then
       local _, _, s, _, _, e = node:range(true)
-      scopes[#scopes + 1] = { node = node, s = s, e = e, syms = {}, member = (pack.member_scopes or {})[node:type()] }
+      local scope = { node = node, s = s, e = e, syms = {}, member = member }
+      scopes[#scopes + 1], scope_by_id[nid] = scope, scope
     end
   end
   table.sort(scopes, function(a, b)
@@ -214,10 +222,11 @@ function M.analyze(root, source, lang)
   local function add_item(node, d)
     local row, col, s, erow, ecol, e = node:range(true)
     if row == erow and e > s then
-      items[#items + 1] = { node = node, d = d, row = row, col = col, end_col = ecol, s = s, e = e }
+      items[#items + 1] = { node = node, d = d, row = row, col = col, end_col = ecol, s = s, e = e, name = ts.get_node_text(node, source) }
     end
   end
-  for _, d in pairs(defs) do
+  for nid, d in pairs(defs) do
+    d.also_ref = refs[nid] ~= nil
     add_item(d.node, d)
   end
   for nid, node in pairs(refs) do
@@ -275,24 +284,27 @@ function M.analyze(root, source, lang)
     return sym
   end
 
+  --- The symbol of `list` (same name, same scope) visible at byte `pos`.
+  local function visible(list, pos)
+    local best
+    for _, sym in ipairs(list or {}) do
+      if not sym.from then
+        best = best or sym
+      elseif sym.from <= pos and (not best or not best.from or sym.from > best.from) then
+        best = sym
+      end
+    end
+    return best
+  end
+
   --- Innermost visible symbol for a name used at byte `pos` inside `scope`.
   local function lookup(scope, key, pos)
     local s = scope
     while s do
-      local list = s.syms[key]
       -- names of a 'member' scope (a Python class body) are not visible in nested scopes
-      if list and not (s.member == 'member' and s ~= scope) then
-        local best
-        for _, sym in ipairs(list) do
-          if not sym.from then
-            best = best or sym
-          elseif sym.from <= pos and (not best or not best.from or sym.from > best.from) then
-            best = sym
-          end
-        end
-        if best then
-          return best
-        end
+      local sym = not (s.member == 'member' and s ~= scope) and visible(s.syms[key], pos)
+      if sym then
+        return sym
       end
       s = s.parent
     end
@@ -302,7 +314,7 @@ function M.analyze(root, source, lang)
   local function visible_from(item)
     local node = item.node:parent()
     for _ = 1, 6 do
-      if not node then
+      if not node or node:equal(item.scope.node) then
         break
       end
       if pack.ordered[node:type()] then
@@ -313,44 +325,64 @@ function M.analyze(root, source, lang)
     return item.e
   end
 
-  local function text(item)
-    return ts.get_node_text(item.node, source)
+  local function key_of(item, rule)
+    return rule.ns and (rule.ns .. ':' .. item.name) or item.name
+  end
+
+  --- Scope a definition is bound in, and whether it was lifted out of the scope it names.
+  local function binding(item, rule)
+    local where = rule.scope or item.d.where
+    if not where and not STAYS[rule.kind or item.d.kind] and item.scope ~= root_scope and names_scope(item.scope.node, item.node) then
+      where = 'parent'
+    end
+    if type(where) == 'userdata' then -- a node: its scope, or the nearest one around it
+      local node = where
+      while node and not scope_by_id[node:id()] do
+        node = node:parent()
+      end
+      return node and scope_by_id[node:id()] or root_scope, false
+    elseif rule.weak and not rule.scope then
+      return rule.weak == 'scope' and item.scope or root_scope, false
+    elseif where == 'global' then
+      return root_scope, false
+    elseif where == 'parent' then
+      return item.scope.parent or item.scope, item.scope ~= root_scope
+    end
+    return item.scope, false
   end
 
   local function define(item, rule)
-    local d = item.d
-    local name, kind = text(item), rule.kind or d.kind
-    local key = rule.ns and (rule.ns .. ':' .. name) or name
-
-    local where = rule.scope or d.where
-    if not where and not STAYS[kind] and item.scope ~= root_scope and names_scope(item.scope.node, item.node) then
-      where = 'parent'
-    end
-    local bind = item.scope
-    if rule.weak or where == 'global' then
-      bind = root_scope
-    elseif where == 'parent' then
-      bind = bind.parent or bind
-    end
+    local name, kind = item.name, rule.kind or item.d.kind
+    local key = key_of(item, rule)
+    local bind, lifted = binding(item, rule)
 
     -- a lifted name (`function f`) is declared by the whole scope node it names
-    local lifted = where == 'parent' and not rule.weak and item.scope ~= root_scope and item.scope.node
-    local def = { decl = rule.decl, kind = kind, range = decl_range(rule.range or lifted or item.node) }
+    local def = { decl = rule.decl, kind = kind }
+    if rule.range then
+      def.range = decl_range(rule.range, true)
+    else
+      def.range = decl_range(lifted and item.scope.node or item.node)
+    end
 
     local is_member = rule.member
     if is_member == nil then
       is_member = MEMBER_NODES[item.node:type()] or false
     end
-    if is_member or bind.member then
+    if is_member or (bind.member and rule.member ~= false) then
       local sym = member_symbol(name, kind)
-      if not is_member and not bind.syms[key] then
+      if (not is_member or rule.lexical) and not bind.syms[key] then
         bind.syms[key] = { sym }
       end
       local recv = rule.recv or receiver(item.node, source)
-      -- a member declared in a class-like body belongs to the name of that body
-      local owned = not recv and bind ~= root_scope and (bind.member or OWNERS[bind.node:type():match('^%a+')])
-      local owner = owned and bind.node:field('name')[1]
-      return add_occ(sym, item, def, recv or (owner and ts.get_node_text(owner, source)) or nil)
+      if not recv and bind ~= root_scope and (bind.member or OWNERS[bind.node:type():match('^%a+')]) then
+        -- a member declared in a class-like body belongs to the name of that body
+        if bind.owner == nil then
+          local owner = bind.node:field('name')[1]
+          bind.owner = owner and ts.get_node_text(owner, source) or false
+        end
+        recv = bind.owner or nil
+      end
+      return add_occ(sym, item, def, recv)
     end
 
     local list = bind.syms[key]
@@ -362,13 +394,13 @@ function M.analyze(root, source, lang)
     if ordered == nil then
       ordered = pack.ordered ~= nil and kind == 'var' and (bind ~= root_scope or pack.ordered_root == true)
     end
+    local from = ordered and (rule.from or visible_from(item)) or nil
     local sym
-    if not ordered then
-      for _, s in ipairs(list) do
-        if not s.from then
-          sym = s
-          break
-        end
+    for _, s in ipairs(list) do
+      -- unordered definitions of a name are one symbol; so are alternatives of one pattern
+      if s.from == from then
+        sym = s
+        break
       end
     end
     if not sym then
@@ -377,15 +409,14 @@ function M.analyze(root, source, lang)
       if bind ~= root_scope then
         sym.scope = { bind.node:range() }
       end
-      sym.from = ordered and visible_from(item) or nil
+      sym.from = from
       list[#list + 1] = sym
     end
     add_occ(sym, item, def)
   end
 
-  local function refer(item, rule, key)
-    local name = text(item)
-    key = key or (rule.ns and (rule.ns .. ':' .. name) or name)
+  local function refer(item, rule)
+    local name = item.name
     local is_member = rule.member
     if is_member == nil then
       is_member = MEMBER_NODES[item.node:type()] or false
@@ -393,13 +424,26 @@ function M.analyze(root, source, lang)
     if is_member then
       return add_occ(member_symbol(name), item, nil, rule.recv or receiver(item.node, source))
     end
-    local sym = lookup(item.scope, key, item.s)
+    local start = item.scope
+    if rule.scope == 'parent' then
+      start = start.parent or start
+    elseif rule.scope == 'global' then
+      start = root_scope
+    end
+    local key = key_of(item, rule)
+    local sym = lookup(start, key, item.s)
+    if not sym and rule.ns and rule.fallback then
+      key = name
+      sym = lookup(start, key, item.s)
+    end
     if not sym then
       sym = externs[key]
       if not sym then
         sym = new_symbol(name, 'var', 'extern')
         externs[key] = sym
       end
+    elseif rule.export and sym.vis == 'file' then
+      sym.vis = 'export' -- `export { name }` after the declaration
     end
     add_occ(sym, item)
   end
@@ -409,37 +453,40 @@ function M.analyze(root, source, lang)
   local later = {}
   for _, item in ipairs(items) do
     if item.d then
-      local rule = pack.def and pack.def(item.node, item.d.kind)
-      if rule == nil then
-        rule = {}
-      end
-      item.rule = rule
-      if rule and not rule.weak then
-        define(item, rule)
+      local rule = pack.def and pack.def(item.node, item.d.kind, item.name, source)
+      if rule == false then
+        -- not a definition after all: a reference if the query also said so, else nothing
+        item.skip = not item.d.also_ref
+        item.d = nil
       else
-        later[#later + 1] = item
+        item.rule = rule or {}
       end
-    else
+    end
+    if item.d and not item.rule.weak then
+      define(item, item.rule)
+    elseif not item.skip then
       later[#later + 1] = item
     end
   end
   for _, item in ipairs(later) do
     local rule = item.rule
-    if rule then -- weak definition
-      local name = text(item)
-      local key = rule.ns and (rule.ns .. ':' .. name) or name
-      if lookup(item.scope, key, item.s) then
-        refer(item, {}, key)
+    if rule then -- weak definition: a use of the name when it is already visible
+      local key = key_of(item, rule)
+      local sym
+      if rule.weak == 'scope' then
+        sym = visible(binding(item, rule).syms[key], item.s)
+      else
+        sym = lookup(item.scope, key, item.s)
+      end
+      if sym then
+        add_occ(sym, item)
       else
         define(item, rule)
       end
     else
-      local r = item.d == nil and pack.ref and pack.ref(item.node)
-      if r == nil or item.d then
-        r = {}
-      end
-      if r then
-        refer(item, r)
+      local r = pack.ref and pack.ref(item.node, item.name, source)
+      if r ~= false then
+        refer(item, r or {})
       end
     end
   end
@@ -458,7 +505,7 @@ function M.analyze(root, source, lang)
   local import_query = langs.query(lang, 'imports')
   if import_query then
     for _, match in import_query:iter_matches(root, source) do
-      local path, names = nil, {}
+      local path, item, names = nil, nil, {}
       for id, nodes in pairs(match) do
         for _, node in ipairs(nodes) do
           local cap = import_query.captures[id]
@@ -466,12 +513,14 @@ function M.analyze(root, source, lang)
             path = ts.get_node_text(node, source):gsub('^["\'<`]', ''):gsub('["\'>`]$', '')
           elseif cap == 'import.name' then
             names[#names + 1] = ts.get_node_text(node, source)
+          elseif cap == 'import.item' then
+            item = ts.get_node_text(node, source)
           end
         end
       end
       if path then
         for i = 1, math.max(#names, 1) do
-          imports[#imports + 1] = { path = path, name = names[i] }
+          imports[#imports + 1] = { path = path, name = names[i], item = item }
         end
       end
     end
