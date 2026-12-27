@@ -29,6 +29,7 @@ concurrency:
 
 jobs:
   test:
+    name: test ${{ matrix.platform }}
     if: github.event.repository.private == false
     strategy:
       matrix:
@@ -41,13 +42,9 @@ jobs:
             platform: linux-arm64
             nvim_0_11: 99bb3c53604e83ce18fc0b459e34cf1a5e212f4e5fbe2eb136b3c18092ae9905
             nvim_0_13: 2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
-          - os: macos-15
-            platform: macos-arm64
-            nvim_0_11: 9c84686ce84bbab725ff3d88ca3ac1d6da5a72128b68d9dd8094e34d4049a126
-            nvim_0_13: e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    steps:
+    steps: &test
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -70,6 +67,22 @@ jobs:
             "$dir/bin/nvim" --version | head -n 1
             "$dir/bin/nvim" --clean -l scripts/build-parsers.test.lua "$RUNNER_TEMP/dist" "$PLATFORM"
           done
+
+  # Not needed by the release: GitHub often has no free arm64 Mac for a public repository and gives up
+  # after 15 minutes. The hashes prove that the files are the ones parsers.json was made with, so load
+  # them once on a Mac (scripts/build-parsers.test.lua) before committing new hashes.
+  test-macos:
+    name: test macos-arm64
+    if: github.event.repository.private == false
+    strategy:
+      matrix:
+        include:
+          - platform: macos-arm64
+            nvim_0_11: 9c84686ce84bbab725ff3d88ca3ac1d6da5a72128b68d9dd8094e34d4049a126
+            nvim_0_13: e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps: *test
 
   release:
     needs: test
