@@ -1,14 +1,16 @@
+local api = vim.api
+
 local M = {}
 
 ---@class NvimTreesitterLocalsCrossFileOpts
----@field root_markers? string[] Project root markers (default: {".git", "Makefile", "compile_commands.json"})
----@field file_patterns? string[] File patterns to scan (default: auto-detect from language)
----@field lang? string Treesitter language override (default: auto-detect from filetype)
+---@field root_markers? string[] Project root markers, in priority order (default: {".git", "Makefile", "compile_commands.json"})
+---@field file_patterns? string[] Only index files matching one of these globs (default: every file whose language has a locals query)
 
 ---@class NvimTreesitterLocalsOpts
----@field highlight_definitions? boolean Enable auto-highlight on CursorHold for all treesitter buffers (default: false)
----@field keymaps? NvimTreesitterLocalsKeymaps Keybindings (set to false to disable a default, or string to override)
----@field cross_file? NvimTreesitterLocalsCrossFileOpts|boolean Enable cross-file features (default: false). Set true for auto-detect.
+---@field highlight_definitions? boolean Highlight the symbol under the cursor on CursorHold (default: false)
+---@field keymaps? NvimTreesitterLocalsKeymaps Buffer-local keybindings
+---@field cross_file? NvimTreesitterLocalsCrossFileOpts|boolean Work across the whole project (default: false)
+---@field lsp? boolean Attach an in-process LSP server answering from treesitter (default: false)
 
 ---@class NvimTreesitterLocalsKeymaps
 ---@field goto_definition? string|false Go to definition (LSP -> treesitter fallback)
@@ -17,142 +19,99 @@ local M = {}
 ---@field goto_previous_usage? string|false Previous usage (wraps around)
 ---@field smart_rename? string|false Rename symbol (LSP -> treesitter fallback)
 ---@field smart_rename_ts? string|false Rename symbol (treesitter only)
----@field goto_implementation? string|false Go to implementation (all usages across project)
----@field find_references_xref? string|false Find cross-file references
+---@field goto_implementation? string|false List all usages
+---@field find_references_xref? string|false List all occurrences, definitions included
 
 ---@type NvimTreesitterLocalsOpts
 local defaults = {
   highlight_definitions = false,
   keymaps = {},
   cross_file = false,
+  lsp = false,
 }
 
-local resolved_config = nil ---@type NvimTreesitterLocalsOpts?
+local config = defaults
 
+-- action -> { module, function, description }
 local keymap_actions = {
-  goto_definition = {
-    module = 'nvim-treesitter-locals.navigation',
-    fn = 'goto_definition',
-    desc = 'Go to definition',
-    mode = 'n',
-  },
-  goto_definition_ts = {
-    module = 'nvim-treesitter-locals.navigation',
-    fn = 'goto_definition_ts',
-    desc = 'Go to definition (treesitter)',
-    mode = 'n',
-  },
-  goto_next_usage = {
-    module = 'nvim-treesitter-locals.navigation',
-    fn = 'goto_next_usage',
-    desc = 'Next usage',
-    mode = 'n',
-  },
-  goto_previous_usage = {
-    module = 'nvim-treesitter-locals.navigation',
-    fn = 'goto_previous_usage',
-    desc = 'Previous usage',
-    mode = 'n',
-  },
-  smart_rename = {
-    module = 'nvim-treesitter-locals.rename',
-    fn = 'smart_rename',
-    desc = 'Smart rename',
-    mode = 'n',
-  },
-  smart_rename_ts = {
-    module = 'nvim-treesitter-locals.rename',
-    fn = 'smart_rename_ts',
-    desc = 'Smart rename (treesitter)',
-    mode = 'n',
-  },
-  goto_implementation = {
-    module = 'nvim-treesitter-locals.navigation',
-    fn = 'goto_implementation',
-    desc = 'Go to implementation',
-    mode = 'n',
-  },
-  find_references_xref = {
-    module = 'nvim-treesitter-locals.xref',
-    fn = 'find_references',
-    desc = 'Find references (cross-file)',
-    mode = 'n',
-  },
+  goto_definition = { 'navigation', 'goto_definition', 'Go to definition' },
+  goto_definition_ts = { 'navigation', 'goto_definition_ts', 'Go to definition (treesitter)' },
+  goto_next_usage = { 'navigation', 'goto_next_usage', 'Next usage' },
+  goto_previous_usage = { 'navigation', 'goto_previous_usage', 'Previous usage' },
+  smart_rename = { 'rename', 'smart_rename', 'Smart rename' },
+  smart_rename_ts = { 'rename', 'smart_rename_ts', 'Smart rename (treesitter)' },
+  goto_implementation = { 'navigation', 'goto_implementation', 'Go to implementation' },
+  find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },
 }
 
 --- Get resolved config. Returns defaults if setup() hasn't been called.
 ---@return NvimTreesitterLocalsOpts
 function M.get_config()
-  return resolved_config or defaults
+  return config
 end
 
---- Bind keymaps for a buffer, deferred to run after ftplugin autocmds.
+--- Enable the configured features in a buffer whose language has a locals query.
 ---@param buf integer
----@param keymaps NvimTreesitterLocalsKeymaps
-local function bind_keymaps(buf, keymaps)
+local function attach(buf)
+  if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= '' then
+    return
+  end
+  if not require('nvim-treesitter-locals.locals').supported(buf) then
+    return
+  end
+  if config.highlight_definitions then
+    require('nvim-treesitter-locals.highlight').enable(buf)
+  end
+  if config.lsp then
+    require('nvim-treesitter-locals.lsp').start(buf)
+  end
+  -- deferred so the maps win over the ones filetype plugins set (`[[`, `]]`)
   vim.schedule(function()
-    if not vim.api.nvim_buf_is_valid(buf) then
+    if not api.nvim_buf_is_valid(buf) then
       return
     end
-    for action, lhs in pairs(keymaps) do
+    for action, lhs in pairs(config.keymaps or {}) do
       local spec = keymap_actions[action]
       if lhs and spec then
-        vim.keymap.set(spec.mode, lhs, function()
-          require(spec.module)[spec.fn](buf)
-        end, { buffer = buf, desc = spec.desc })
+        vim.keymap.set('n', lhs, function()
+          require('nvim-treesitter-locals.' .. spec[1])[spec[2]]()
+        end, { buffer = buf, desc = spec[3] })
       end
     end
   end)
 end
 
---- Register user commands for cross-file index management.
-local function register_cross_file_commands()
-  vim.api.nvim_create_user_command('TSLocalsIndexRebuild', function()
-    local buf = vim.api.nvim_get_current_buf()
-    local index = require('nvim-treesitter-locals.index')
-    local root, lang, file_patterns = index.resolve_xref_config(buf)
-    if not root then
-      vim.notify('nvim-treesitter-locals: no file patterns for current buffer', vim.log.levels.WARN)
-      return
-    end
-    index.rebuild(root, lang, file_patterns)
-    vim.notify('nvim-treesitter-locals: index rebuilt for ' .. root, vim.log.levels.INFO)
-  end, { desc = 'Rebuild cross-file symbol index' })
-
-  vim.api.nvim_create_user_command('TSLocalsIndexClear', function()
-    require('nvim-treesitter-locals.index').clear()
-    vim.notify('nvim-treesitter-locals: index cache cleared', vim.log.levels.INFO)
-  end, { desc = 'Clear cross-file symbol index cache' })
-end
-
 ---@param opts? NvimTreesitterLocalsOpts
 function M.setup(opts)
-  opts = vim.tbl_deep_extend('force', defaults, opts or {})
-  resolved_config = opts
+  config = vim.tbl_deep_extend('force', defaults, opts or {})
 
-  local keymaps = opts.keymaps or {}
-  local has_keymaps = next(keymaps) ~= nil
-
-  if opts.highlight_definitions or has_keymaps then
-    vim.api.nvim_create_autocmd('FileType', {
-      group = vim.api.nvim_create_augroup('NvimTreesitterLocalsSetup', { clear = true }),
-      callback = function(args)
-        local buf = args.buf
-        if not pcall(vim.treesitter.get_parser, buf) then
-          return
-        end
-        if opts.highlight_definitions then
-          require('nvim-treesitter-locals.highlight').enable(buf)
-        end
-        if has_keymaps then
-          bind_keymaps(buf, keymaps)
-        end
-      end,
-    })
+  api.nvim_create_autocmd('FileType', {
+    group = api.nvim_create_augroup('NvimTreesitterLocalsSetup', { clear = true }),
+    callback = function(args)
+      attach(args.buf)
+    end,
+  })
+  -- buffers opened before setup(), e.g. the one that triggered lazy-loading
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    attach(buf)
   end
 
-  if opts.cross_file then
-    register_cross_file_commands()
+  if config.cross_file then
+    local index = require('nvim-treesitter-locals.index')
+    api.nvim_create_user_command('TSLocalsIndexRebuild', function()
+      local root = index.root(api.nvim_get_current_buf())
+      if not root then
+        return vim.notify('nvim-treesitter-locals: no project for this buffer', vim.log.levels.WARN)
+      end
+      index.rebuild(root, function(idx)
+        vim.notify(('nvim-treesitter-locals: indexed %d files in %s'):format(vim.tbl_count(idx.files), root))
+      end)
+    end, { desc = 'Rebuild cross-file symbol index' })
+
+    api.nvim_create_user_command('TSLocalsIndexClear', function()
+      index.clear()
+      vim.notify('nvim-treesitter-locals: index cache cleared')
+    end, { desc = 'Clear cross-file symbol index cache' })
   end
 end
 

@@ -1,0 +1,107 @@
+local symbols = require('nvim-treesitter-locals.symbols')
+
+local FILES = {
+  ['a.lua'] = 'local M = {}\nfunction M.greet(name)\n  return name\nend\nfunction Shout(s)\n  return s\nend\nreturn M\n',
+  ['b.lua'] = "local a = require('a')\nlocal greet = 1\nprint(a.greet('x'), greet)\nShout('y')\n",
+  -- a local that merely shares the name must never be linked
+  ['c.lua'] = 'local function f()\n  local Shout = 1\n  return Shout\nend\n',
+}
+
+local root
+
+local function open(name)
+  vim.cmd.edit(root .. '/' .. name)
+  vim.bo.filetype = 'lua'
+  return vim.api.nvim_get_current_buf()
+end
+
+--- Call an async `symbols` function and return what it passes to its callback.
+local function await(fn, ...)
+  local res
+  local args = { ... }
+  args[#args + 1] = function(...)
+    res = { ... }
+  end
+  fn(unpack(args))
+  assert(vim.wait(5000, function()
+    return res ~= nil
+  end), 'timed out')
+  return unpack(res)
+end
+
+local function fmt(locs)
+  local out = {}
+  for _, l in ipairs(locs) do
+    out[#out + 1] = vim.fs.basename(l.file) .. ':' .. l.row .. ':' .. l.col
+  end
+  table.sort(out)
+  return table.concat(out, ' ')
+end
+
+describe('workspace', function()
+  before_each(function()
+    root = vim.fn.tempname()
+    vim.fn.mkdir(root .. '/.git', 'p')
+    root = vim.uv.fs_realpath(root)
+    for name, text in pairs(FILES) do
+      local f = assert(io.open(root .. '/' .. name, 'w'))
+      f:write(text)
+      f:close()
+    end
+    require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
+  end)
+
+  after_each(function()
+    vim.cmd('silent! %bwipeout!')
+    vim.fn.delete(root, 'rf')
+  end)
+
+  it('jumps to definitions in other files', function()
+    local buf = open('b.lua')
+    assert.equals('a.lua:1:11', fmt(await(symbols.definition, buf, { 2, 8 })))
+    assert.equals('a.lua:4:9', fmt(await(symbols.definition, buf, { 3, 0 })))
+  end)
+
+  it('finds references across files without same-named locals', function()
+    local buf = open('a.lua')
+    assert.equals('a.lua:4:9 b.lua:3:0', fmt(await(symbols.references, buf, { 4, 9 })))
+  end)
+
+  it('uses unsaved buffer contents', function()
+    local b = open('b.lua')
+    vim.api.nvim_buf_set_lines(b, -1, -1, false, { "Shout('z')" })
+    local a = open('a.lua')
+    assert.equals('a.lua:4:9 b.lua:3:0 b.lua:4:0', fmt(await(symbols.references, a, { 4, 9 })))
+  end)
+
+  it('renames across files and rejects unusable names', function()
+    local buf = open('a.lua')
+    local err, locs = await(symbols.rename, buf, { 4, 9 }, 'Yell')
+    assert.is_nil(err)
+    assert.equals('a.lua:4:9 b.lua:3:0', fmt(locs))
+    assert.is_string((await(symbols.rename, buf, { 4, 9 }, 'end')))
+    assert.is_string((await(symbols.rename, buf, { 4, 9 }, '1x')))
+    -- `s` would be captured by the parameter of the same name
+    assert.is_string((await(symbols.rename, buf, { 4, 15 }, 'Shout')))
+  end)
+
+  it('answers LSP requests through the in-process server', function()
+    local buf = open('b.lua')
+    assert(vim.wait(2000, function()
+      return #vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' }) > 0
+    end), 'server did not attach')
+    local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 3, character = 0 } }
+    local res = vim.lsp.buf_request_sync(buf, 'textDocument/definition', params, 5000)
+    local _, reply = next(res)
+    assert.equals(vim.uri_from_fname(root .. '/a.lua'), reply.result[1].uri)
+    assert.same({ line = 4, character = 9 }, reply.result[1].range.start)
+
+    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+    vim.lsp.buf.rename('Yell')
+    assert(vim.wait(5000, function()
+      return vim.api.nvim_buf_get_lines(buf, 3, 4, false)[1] == "Yell('y')"
+    end), 'rename was not applied')
+    local a = vim.fn.bufnr(root .. '/a.lua')
+    assert.equals('function Yell(s)', vim.api.nvim_buf_get_lines(a, 4, 5, false)[1])
+  end)
+end)

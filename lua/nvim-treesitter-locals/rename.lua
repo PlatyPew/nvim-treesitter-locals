@@ -1,95 +1,63 @@
 local api = vim.api
-local ts = vim.treesitter
-local locals = require('nvim-treesitter-locals.locals')
+local symbols = require('nvim-treesitter-locals.symbols')
 
 local M = {}
 
---- Check if any attached LSP client supports a given method.
----@param bufnr integer
----@param method string
----@return boolean
-local function lsp_supports(bufnr, method)
-  for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
-    if client:supports_method(method, bufnr) then
-      return true
-    end
-  end
-  return false
+local function warn(msg)
+  vim.notify('nvim-treesitter-locals: ' .. msg, vim.log.levels.WARN)
 end
 
---- Rename the symbol under the cursor using treesitter locals (no LSP).
+--- Rename the symbol under the cursor with treesitter, in every file that uses it when
+--- `cross_file` is enabled. Changed buffers are left unsaved.
 ---@param bufnr? integer
 function M.smart_rename_ts(bufnr)
-  bufnr = bufnr or api.nvim_get_current_buf()
-
-  local node = ts.get_node()
-  if not node then
-    return
+  bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
+  local pos = symbols.cursor(bufnr)
+  local target = symbols.prepare_rename(bufnr, pos)
+  if not target then
+    return warn('nothing to rename here')
   end
+  local tick = api.nvim_buf_get_changedtick(bufnr)
 
-  local def_node, scope, kind = locals.find_definition(node, bufnr)
-  if not kind then
-    vim.notify('nvim-treesitter-locals: no definition found', vim.log.levels.WARN)
-    return
-  end
-
-  local current_name = ts.get_node_text(def_node, bufnr)
-
-  vim.ui.input({ prompt = 'New name: ', default = current_name }, function(new_name)
-    if not new_name or #new_name == 0 or new_name == current_name then
+  vim.ui.input({ prompt = 'New name: ', default = target.name }, function(new_name)
+    if not new_name or new_name == '' or new_name == target.name then
       return
     end
-
-    -- Collect all nodes to rename: definition + usages
-    local usages = locals.find_usages(def_node, scope, bufnr)
-    local nodes = { def_node }
-    local seen = { [def_node:id()] = true }
-
-    for _, usage in ipairs(usages) do
-      if not seen[usage:id()] then
-        table.insert(nodes, usage)
-        seen[usage:id()] = true
-      end
+    if not api.nvim_buf_is_valid(bufnr) or api.nvim_buf_get_changedtick(bufnr) ~= tick then
+      return warn('the buffer changed, rename cancelled')
     end
-
-    -- Build LSP text edits (sorted bottom-up to preserve positions)
-    table.sort(nodes, function(a, b)
-      local ar, ac = a:range()
-      local br, bc = b:range()
-      if ar ~= br then
-        return ar > br
+    symbols.rename(bufnr, pos, new_name, function(err, locs)
+      if err or not locs then
+        return warn(err or 'rename failed')
       end
-      return ac > bc
+      local files = {}
+      for _, loc in ipairs(locs) do
+        local buf = loc.bufnr or vim.fn.bufnr(loc.file)
+        if buf ~= -1 and api.nvim_buf_is_loaded(buf) and not vim.bo[buf].modifiable then
+          return warn(vim.fn.fnamemodify(loc.file, ':~:.') .. ' is not modifiable, rename cancelled')
+        end
+        files[loc.file] = true
+      end
+      local edit = require('nvim-treesitter-locals.lsp').workspace_edit(locs, new_name)
+      vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
+      local count = vim.tbl_count(files)
+      if count > 1 then
+        vim.notify(('Renamed %d occurrences in %d files (not saved: use :wall)'):format(#locs, count))
+      end
     end)
-
-    local edits = {} ---@type lsp.TextEdit[]
-    for _, n in ipairs(nodes) do
-      local sr, sc, er, ec = n:range()
-      table.insert(edits, {
-        range = {
-          start = { line = sr, character = sc },
-          ['end'] = { line = er, character = ec },
-        },
-        newText = new_name,
-      })
-    end
-
-    vim.lsp.util.apply_text_edits(edits, bufnr, 'utf-8')
   end)
 end
 
---- Rename the symbol under the cursor.
---- Uses LSP if available, falls back to treesitter.
+--- Rename the symbol under the cursor: a language server when one is attached, treesitter
+--- otherwise.
 ---@param bufnr? integer
 function M.smart_rename(bufnr)
-  bufnr = bufnr or api.nvim_get_current_buf()
-
-  if lsp_supports(bufnr, 'textDocument/rename') then
+  bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
+  if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/rename') then
     vim.lsp.buf.rename()
-    return
+  else
+    M.smart_rename_ts(bufnr)
   end
-
-  M.smart_rename_ts(bufnr)
 end
 
 return M

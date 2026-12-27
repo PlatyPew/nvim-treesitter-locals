@@ -1,448 +1,396 @@
--- Cross-file symbol index with persistent caching.
--- Builds an inverted index (symbol → locations) on first use.
--- Incrementally updates via mtime checks — only re-parses changed files.
--- Persists to disk so cache survives neovim restart.
+-- Workspace index: for every source file under a project root, the symbols other files can see
+-- (exports, members) or that point outside the file (externs), with all their positions.
+-- Built in the background, refreshed by mtime, overlaid with the contents of loaded buffers,
+-- and persisted so a new session starts warm.
 
+local api = vim.api
+local uv = vim.uv
 local ts = vim.treesitter
-local project = require('nvim-treesitter-locals.project')
+local locals = require('nvim-treesitter-locals.locals')
 
 local M = {}
 
----@class ExternalDefinition
----@field name string Symbol text
----@field kind string Capture kind (e.g. "local.definition.function")
----@field file string Absolute file path
----@field row integer 0-based row
----@field col integer 0-based column
----@field end_row integer 0-based end row
----@field end_col integer 0-based end column
+---@class tsl.FileEntry
+---@field lang string
+---@field syms tsl.Symbol[] occurrences carry no `sym` back-reference
+---@field sec? integer mtime the entry was built from (absent: built from a modified buffer)
+---@field nsec? integer
+---@field size? integer
+---@field tick? integer changedtick, when built from a loaded buffer
 
----@class FileEntry
----@field mtime number File modification time
----@field defs ExternalDefinition[]
+---@class tsl.Index
+---@field root string
+---@field files table<string, tsl.FileEntry> by absolute path
+---@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
 
----@class ProjectIndex
----@field root string Project root path
----@field lang string Treesitter language
----@field file_patterns string[] Glob patterns used
----@field files table<string, FileEntry> Per-file tracking
----@field symbols table<string, ExternalDefinition[]> Inverted index
+local VERSION = 1 -- bump when the stored shape or the analysis changes
+local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
+local MAX_FILES = 20000
+local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
+local BUDGET_NS = 10e6 -- parsing time per event-loop turn
 
-local CACHE_VERSION = 1
+local indexes = {} ---@type table<string, tsl.Index>
 
---- Known file extensions per treesitter language.
-M.lang_patterns = {
-  c = { '*.c', '*.h' },
-  cpp = { '*.cpp', '*.hpp', '*.cc', '*.hh', '*.cxx', '*.hxx', '*.h' },
-  python = { '*.py' },
-  javascript = { '*.js', '*.jsx', '*.mjs' },
-  typescript = { '*.ts', '*.tsx' },
-  lua = { '*.lua' },
-  rust = { '*.rs' },
-  go = { '*.go' },
-  java = { '*.java' },
-  zig = { '*.zig' },
-}
+local function config()
+  local cfg = require('nvim-treesitter-locals').get_config().cross_file
+  return cfg and (type(cfg) == 'table' and cfg or {}) or nil
+end
 
---- Resolve cross-file config into root, lang, and file_patterns.
+--- Project root of a buffer, or nil when workspace features do not apply to it.
 ---@param bufnr integer
----@return string? root
----@return string? lang
----@return string[]? file_patterns
-function M.resolve_xref_config(bufnr)
-  local config = require('nvim-treesitter-locals').get_config()
-  if not config.cross_file then
-    return nil, nil, nil
+---@return string?
+function M.root(bufnr)
+  local cfg = config()
+  local name = api.nvim_buf_get_name(bufnr)
+  if not cfg or name == '' or vim.bo[bufnr].buftype ~= '' then
+    return nil
   end
-
-  local opts = type(config.cross_file) == 'table' and config.cross_file or {}
-  local ft = vim.bo[bufnr].filetype
-  local lang = opts.lang or ts.language.get_lang(ft) or ft
-  local file_patterns = opts.file_patterns or M.lang_patterns[lang]
-  if not file_patterns then
-    return nil, nil, nil
+  local root
+  for _, marker in ipairs(cfg.root_markers or { '.git', 'Makefile', 'compile_commands.json' }) do
+    root = vim.fs.root(name, marker)
+    if root then
+      break
+    end
   end
-
-  local root = project.find_root(bufnr, opts.root_markers)
-  return root, lang, file_patterns
+  root = uv.fs_realpath(root or vim.fs.dirname(name))
+  -- never index a whole home directory or filesystem because a stray file was opened there
+  if not root or root == '/' or root == uv.fs_realpath(uv.os_homedir()) then
+    return nil
+  end
+  return root
 end
 
---- In-memory index cache, keyed by project root.
----@type table<string, ProjectIndex>
-local indexes = {}
-
---- Get deterministic cache file path for a project root.
----@param root string
+--- Absolute, symlink-free path of a buffer's file ('' for unnamed buffers).
+---@param bufnr integer
 ---@return string
-local function cache_path(root)
-  local cache_dir = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals'
-  -- Sanitize root path for filename: replace / with %%
-  local safe = root:gsub('/', '%%')
-  return cache_dir .. '/' .. safe .. '.json'
+function M.path(bufnr)
+  local name = api.nvim_buf_get_name(bufnr)
+  return name == '' and '' or uv.fs_realpath(name) or vim.fs.normalize(name)
 end
 
---- Parse a file from disk and extract all definition captures.
----@param filepath string absolute path
----@param lang string treesitter language
----@return ExternalDefinition[]
-function M.parse_file_definitions(filepath, lang)
-  local lines = vim.fn.readfile(filepath)
-  if not lines or #lines == 0 then
-    return {}
-  end
-  local content = table.concat(lines, '\n')
+local ext_lang = {} ---@type table<string, string|false>
 
-  local ok, parser = pcall(ts.get_string_parser, content, lang)
-  if not ok or not parser then
-    return {}
+--- Treesitter language of a file, when it has a parser and a locals query.
+---@param path string
+---@return string?
+local function lang_of(path)
+  local ext = path:match('%.([%w_+-]+)$')
+  if not ext then
+    return nil
   end
-
-  parser:parse()
-  local tree = parser:trees()[1]
-  if not tree then
-    return {}
+  local lang = ext_lang[ext]
+  if lang == nil then
+    local ft = vim.filetype.match({ filename = path })
+    lang = ft and ts.language.get_lang(ft) or false
+    if lang then
+      local ok, usable = pcall(function()
+        return ts.language.add(lang) and ts.query.get(lang, 'locals') ~= nil
+      end)
+      lang = ok and usable and lang or false
+    end
+    ext_lang[ext] = lang
   end
-  local root = tree:root()
+  return lang or nil
+end
 
-  local query = ts.query.get(lang, 'locals')
-  if not query then
-    return {}
+--- The workspace-relevant part of an analysis, detached from it.
+---@param analysis tsl.Analysis
+---@return tsl.Symbol[]
+local function summarize(analysis)
+  local function strip(list)
+    local out = {}
+    for i, o in ipairs(list) do
+      out[i] = { row = o.row, col = o.col, end_col = o.end_col, def = o.def, decl = o.decl, range = o.range }
+    end
+    return out
   end
+  local syms = {}
+  for _, s in ipairs(analysis.symbols) do
+    if s.vis ~= 'local' and s.vis ~= 'file' then
+      syms[#syms + 1] = { name = s.name, kind = s.kind, vis = s.vis, defs = strip(s.defs), refs = strip(s.refs) }
+    end
+  end
+  return syms
+end
 
-  local definitions = {} ---@type ExternalDefinition[]
-  for id, node in query:iter_captures(root, content) do
-    local kind = query.captures[id]
-    if vim.startswith(kind, 'local.definition') then
-      local sr, sc, er, ec = node:range()
-      local name = ts.get_node_text(node, content)
-      if name and #name > 0 then
-        definitions[#definitions + 1] = {
-          name = name,
-          kind = kind,
-          file = filepath,
-          row = sr,
-          col = sc,
-          end_row = er,
-          end_col = ec,
-        }
+---@param index tsl.Index
+---@param path string
+---@param entry tsl.FileEntry?
+local function set_file(index, path, entry)
+  local old = index.files[path]
+  if old then
+    for _, s in ipairs(old.syms) do
+      local by_path = index.names[s.name]
+      if by_path then
+        by_path[path] = nil
+        if next(by_path) == nil then
+          index.names[s.name] = nil
+        end
       end
     end
   end
-
-  return definitions
-end
-
---- Build inverted symbol table from file entries.
----@param index ProjectIndex
-local function build_symbol_table(index)
-  local symbols = {} ---@type table<string, ExternalDefinition[]>
-  for _, entry in pairs(index.files) do
-    for _, def in ipairs(entry.defs) do
-      if not symbols[def.name] then
-        symbols[def.name] = {}
-      end
-      symbols[def.name][#symbols[def.name] + 1] = def
+  index.files[path] = entry
+  for _, s in ipairs(entry and entry.syms or {}) do
+    local by_path = index.names[s.name]
+    if not by_path then
+      by_path = {}
+      index.names[s.name] = by_path
     end
+    by_path[path] = by_path[path] or {}
+    table.insert(by_path[path], s)
   end
-  index.symbols = symbols
 end
 
---- Load index from disk cache.
----@param root string
----@return ProjectIndex?
-local function load_disk_cache(root)
-  local path = cache_path(root)
-  local ok_stat, stat = pcall(vim.uv.fs_stat, path)
-  if not ok_stat or not stat then
-    return nil
-  end
-
-  local ok_read, content = pcall(vim.fn.readfile, path)
-  if not ok_read or not content or #content == 0 then
-    return nil
-  end
-
-  local raw = table.concat(content, '\n')
-  local ok_decode, data = pcall(vim.json.decode, raw)
-  if not ok_decode or not data then
-    return nil
-  end
-
-  if data.version ~= CACHE_VERSION then
-    return nil
-  end
-
-  -- Reconstruct index
-  ---@type ProjectIndex
-  local index = {
-    root = data.root,
-    lang = data.lang,
-    file_patterns = data.file_patterns,
-    files = {},
-    symbols = {},
-  }
-
-  -- Rebuild file entries with proper ExternalDefinition objects
-  for filepath, file_data in pairs(data.files or {}) do
-    local defs = {} ---@type ExternalDefinition[]
-    for _, d in ipairs(file_data.defs or {}) do
-      defs[#defs + 1] = {
-        name = d.name,
-        kind = d.kind,
-        file = filepath,
-        row = d.row,
-        col = d.col,
-        end_row = d.end_row,
-        end_col = d.end_col,
-      }
-    end
-    index.files[filepath] = {
-      mtime = file_data.mtime,
-      defs = defs,
-    }
-  end
-
-  build_symbol_table(index)
-  return index
+local function cache_file(root)
+  return vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
 end
 
---- Save index to disk cache.
----@param index ProjectIndex
-local function save_disk_cache(index)
-  local path = cache_path(index.root)
-  local dir = vim.fn.fnamemodify(path, ':h')
+-- ponytail: the disk cache needs LuaJIT's string.buffer; without it every session re-indexes.
+local has_buffer, strbuf = pcall(require, 'string.buffer')
 
-  -- Ensure cache directory exists
-  if vim.fn.isdirectory(dir) == 0 then
-    vim.fn.mkdir(dir, 'p')
+---@param index tsl.Index
+local function save(index)
+  if not has_buffer then
+    return
   end
-
-  -- Build serializable structure (strip file field from defs to save space)
   local files = {}
-  for filepath, entry in pairs(index.files) do
-    local defs = {}
-    for _, d in ipairs(entry.defs) do
-      defs[#defs + 1] = {
-        name = d.name,
-        kind = d.kind,
-        row = d.row,
-        col = d.col,
-        end_row = d.end_row,
-        end_col = d.end_col,
-      }
+  for path, entry in pairs(index.files) do
+    if entry.sec then
+      files[path] = { lang = entry.lang, syms = entry.syms, sec = entry.sec, nsec = entry.nsec, size = entry.size }
     end
-    files[filepath] = {
-      mtime = entry.mtime,
-      defs = defs,
-    }
   end
-
-  local data = {
-    version = CACHE_VERSION,
-    root = index.root,
-    lang = index.lang,
-    file_patterns = index.file_patterns,
-    files = files,
-  }
-
-  local ok, json = pcall(vim.json.encode, data)
-  if ok and json then
-    vim.fn.writefile({ json }, path)
+  local file = cache_file(index.root)
+  vim.fn.mkdir(vim.fs.dirname(file), 'p')
+  local f = io.open(file, 'wb')
+  if f then
+    f:write(strbuf.encode({ version = VERSION, root = index.root, files = files }))
+    f:close()
   end
 end
 
---- Get mtime for a file, or nil if it doesn't exist.
----@param filepath string
----@return number?
-local function get_mtime(filepath)
-  local ok, stat = pcall(vim.uv.fs_stat, filepath)
-  if ok and stat then
-    return stat.mtime.sec + stat.mtime.nsec / 1e9
+---@param root string
+---@return tsl.Index
+local function get(root)
+  local index = indexes[root]
+  if index then
+    return index
   end
-  return nil
-end
-
---- Incrementally update an existing index.
---- Stats known files (detect modified/deleted), globs for new files.
---- Only re-parses files that actually changed.
----@param index ProjectIndex
-local function update_index(index)
-  local dirty = false
-
-  -- 1. Check known files for modifications and deletions
-  local to_remove = {} ---@type string[]
-  local to_reparse = {} ---@type string[]
-
-  for filepath, entry in pairs(index.files) do
-    local mtime = get_mtime(filepath)
-    if not mtime then
-      -- File deleted
-      to_remove[#to_remove + 1] = filepath
-    elseif mtime ~= entry.mtime then
-      -- File modified
-      to_reparse[#to_reparse + 1] = filepath
-    end
-  end
-
-  -- Remove deleted files
-  for _, filepath in ipairs(to_remove) do
-    index.files[filepath] = nil
-    dirty = true
-  end
-
-  -- Re-parse modified files
-  for _, filepath in ipairs(to_reparse) do
-    local mtime = get_mtime(filepath)
-    local defs = M.parse_file_definitions(filepath, index.lang)
-    index.files[filepath] = { mtime = mtime, defs = defs }
-    dirty = true
-  end
-
-  -- 2. Glob for new files
-  local all_files = project.list_files(index.root, index.file_patterns)
-  for _, filepath in ipairs(all_files) do
-    local resolved = vim.fn.resolve(filepath)
-    if not index.files[resolved] then
-      local mtime = get_mtime(resolved)
-      if mtime then
-        local defs = M.parse_file_definitions(resolved, index.lang)
-        index.files[resolved] = { mtime = mtime, defs = defs }
-        dirty = true
+  index = { root = root, files = {}, names = {}, waiters = {} }
+  indexes[root] = index
+  local f = has_buffer and io.open(cache_file(root), 'rb')
+  if f then
+    local ok, data = pcall(strbuf.decode, f:read('*a'))
+    f:close()
+    if ok and type(data) == 'table' and data.version == VERSION and data.root == root then
+      for path, entry in pairs(data.files) do
+        set_file(index, path, entry)
       end
     end
   end
-
-  -- Rebuild symbol table if anything changed
-  if dirty then
-    build_symbol_table(index)
-    save_disk_cache(index)
-  end
+  return index
 end
 
---- Cold build: parse all project files from scratch.
+--- Source files of a project as paths relative to `root`: what git tracks or would track, else
+--- what ripgrep would search, else a plain walk that skips hidden and dependency directories.
 ---@param root string
----@param lang string
----@param file_patterns string[]
----@return ProjectIndex
-local function cold_build(root, lang, file_patterns)
-  ---@type ProjectIndex
-  local index = {
-    root = root,
-    lang = lang,
-    file_patterns = file_patterns,
-    files = {},
-    symbols = {},
+---@param cb fun(paths: string[])
+local function list_files(root, cb)
+  local cmds = {
+    { 'git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard' },
+    { 'rg', '--files', '--null', '--no-config' },
   }
-
-  local all_files = project.list_files(root, file_patterns)
-  for _, filepath in ipairs(all_files) do
-    local resolved = vim.fn.resolve(filepath)
-    local mtime = get_mtime(resolved)
-    if mtime then
-      local defs = M.parse_file_definitions(resolved, lang)
-      index.files[resolved] = { mtime = mtime, defs = defs }
+  local function try(i)
+    local cmd = cmds[i]
+    if not cmd then
+      local paths = {}
+      local skip = function(name)
+        return name:sub(1, 1) ~= '.' and name ~= 'node_modules'
+      end
+      for name, kind in vim.fs.dir(root, { depth = math.huge, skip = skip }) do
+        if kind == 'file' then
+          paths[#paths + 1] = name
+        end
+      end
+      return cb(paths)
     end
+    if vim.fn.executable(cmd[1]) ~= 1 then
+      return try(i + 1)
+    end
+    vim.system(cmd, { cwd = root }, vim.schedule_wrap(function(res)
+      if res.code ~= 0 or res.stdout == '' then
+        return try(i + 1)
+      end
+      cb(vim.split(res.stdout, '\0', { plain = true, trimempty = true }))
+    end))
   end
-
-  build_symbol_table(index)
-  save_disk_cache(index)
-  return index
+  try(1)
 end
 
---- Ensure index is built and up-to-date for a project root.
---- Lazy: does nothing until first call. Incremental after.
----@param root string
+--- Loaded file buffers by absolute path.
+---@return table<string, integer>
+local function loaded_buffers()
+  local bufs = {}
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    if api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == '' then
+      local path = M.path(buf)
+      if path ~= '' then
+        bufs[path] = buf
+      end
+    end
+  end
+  return bufs
+end
+
+--- Loaded buffers win over the disk: they may hold unsaved changes.
+---@param index tsl.Index
+local function overlay_buffers(index)
+  for path, buf in pairs(loaded_buffers()) do
+    if vim.startswith(path, index.root .. '/') then
+      local tick = api.nvim_buf_get_changedtick(buf)
+      local entry = index.files[path]
+      if not entry or entry.tick ~= tick then
+        local analysis = locals.get(buf)
+        if analysis then
+          entry = { lang = analysis.lang, syms = summarize(analysis), tick = tick }
+          local st = not vim.bo[buf].modified and uv.fs_stat(path)
+          if st then
+            entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
+            index.dirty = true
+          end
+          set_file(index, path, entry)
+        end
+      end
+    end
+  end
+end
+
+---@param path string
 ---@param lang string
----@param file_patterns string[]
----@return ProjectIndex
-function M.ensure_index(root, lang, file_patterns)
-  -- 1. In-memory cache hit
-  if indexes[root] then
-    update_index(indexes[root])
-    return indexes[root]
-  end
-
-  -- 2. Disk cache hit
-  local cached = load_disk_cache(root)
-  if cached then
-    -- Verify lang/patterns match — if config changed, rebuild
-    if cached.lang == lang then
-      indexes[root] = cached
-      update_index(cached)
-      return cached
-    end
-  end
-
-  -- 3. Cold build
-  local index = cold_build(root, lang, file_patterns)
-  indexes[root] = index
-  return index
+---@return tsl.Symbol[]
+local function summarize_file(path, lang)
+  local f = assert(io.open(path, 'rb'))
+  local text = f:read('*a')
+  f:close()
+  local parser = ts.get_string_parser(text, lang)
+  local analysis = locals.analyze(parser:parse()[1]:root(), text, lang)
+  return analysis and summarize(analysis) or {}
 end
 
---- Look up a symbol in the cached index.
---- Returns definitions from all files except current_file.
+--- Bring the index of `root` up to date, then call `cb` with it.
 ---@param root string
----@param symbol_name string
----@param current_file string resolved absolute path of current buffer
----@return ExternalDefinition[]
-function M.lookup(root, symbol_name, current_file)
-  local index = indexes[root]
-  if not index or not index.symbols[symbol_name] then
-    return {}
+---@param cb fun(index: tsl.Index)
+function M.update(root, cb)
+  local index = get(root)
+  index.waiters[#index.waiters + 1] = cb
+  if index.updating then
+    return
   end
+  index.updating = true
 
-  local results = {} ---@type ExternalDefinition[]
-  for _, def in ipairs(index.symbols[symbol_name]) do
-    if def.file ~= current_file then
-      results[#results + 1] = def
+  local function finish()
+    overlay_buffers(index)
+    index.updating = false
+    if index.dirty then
+      index.dirty = false
+      save(index)
+    end
+    local waiters = index.waiters
+    index.waiters = {}
+    for _, waiter in ipairs(waiters) do
+      waiter(index)
     end
   end
 
-  -- Prioritize function definitions
-  table.sort(results, function(a, b)
-    local a_fn = a.kind == 'local.definition.function' and 0 or 1
-    local b_fn = b.kind == 'local.definition.function' and 0 or 1
-    if a_fn ~= b_fn then
-      return a_fn < b_fn
+  if index.checked and uv.now() - index.checked < RECHECK_MS then
+    return finish()
+  end
+
+  list_files(root, function(paths)
+    local cfg = config() or {}
+    local globs = {}
+    for i, pattern in ipairs(cfg.file_patterns or {}) do
+      globs[i] = vim.glob.to_lpeg(pattern)
     end
-    return a.file < b.file
+    local function wanted(rel)
+      if #globs == 0 then
+        return true
+      end
+      for _, glob in ipairs(globs) do
+        if glob:match(rel) or glob:match(vim.fs.basename(rel)) then
+          return true
+        end
+      end
+      return false
+    end
+
+    local buffers = loaded_buffers()
+    local seen, count, queue = {}, 0, {}
+    for _, rel in ipairs(paths) do
+      local lang = wanted(rel) and lang_of(rel)
+      local path = root .. '/' .. rel
+      local st = lang and uv.fs_stat(path)
+      if st and st.type == 'file' and st.size <= MAX_SIZE then
+        if count == MAX_FILES then
+          vim.notify_once(('nvim-treesitter-locals: only the first %d files of %s are indexed'):format(MAX_FILES, root), vim.log.levels.WARN)
+          break
+        end
+        count = count + 1
+        seen[path] = true
+        local e = index.files[path]
+        local fresh = e and e.lang == lang and e.sec == st.mtime.sec and e.nsec == st.mtime.nsec and e.size == st.size
+        if not fresh and not buffers[path] then
+          queue[#queue + 1] = { path, lang, st }
+        end
+      end
+    end
+    for path in pairs(index.files) do
+      if not seen[path] and not buffers[path] then
+        set_file(index, path, nil)
+        index.dirty = true
+      end
+    end
+
+    -- ponytail: parsing runs on the main loop in short slices; move cold builds to child nvim
+    -- processes if first-use latency on very large trees matters.
+    local i = 1
+    local function step()
+      local started = uv.hrtime()
+      while i <= #queue and uv.hrtime() - started < BUDGET_NS do
+        local path, lang, st = unpack(queue[i])
+        i = i + 1
+        local ok, syms = pcall(summarize_file, path, lang)
+        set_file(index, path, { lang = lang, syms = ok and syms or {}, sec = st.mtime.sec, nsec = st.mtime.nsec, size = st.size })
+        index.dirty = true
+      end
+      if i <= #queue then
+        vim.schedule(step)
+      else
+        index.checked = uv.now()
+        finish()
+      end
+    end
+    step()
   end)
-
-  return results
 end
 
---- Clear index cache (in-memory and disk).
----@param root? string specific root to clear, or nil for all
+--- Forget the index of `root`, or every index, in memory and on disk.
+---@param root? string
 function M.clear(root)
   if root then
     indexes[root] = nil
-    local path = cache_path(root)
-    if vim.fn.filereadable(path) == 1 then
-      vim.fn.delete(path)
-    end
+    vim.fn.delete(cache_file(root))
   else
-    for r, _ in pairs(indexes) do
-      local path = cache_path(r)
-      if vim.fn.filereadable(path) == 1 then
-        vim.fn.delete(path)
-      end
-    end
     indexes = {}
+    vim.fn.delete(vim.fn.stdpath('cache') .. '/nvim-treesitter-locals', 'rf')
   end
 end
 
---- Force rebuild index for a project root.
+--- Rebuild the index of `root` from scratch.
 ---@param root string
----@param lang string
----@param file_patterns string[]
----@return ProjectIndex
-function M.rebuild(root, lang, file_patterns)
-  indexes[root] = nil
-  local path = cache_path(root)
-  if vim.fn.filereadable(path) == 1 then
-    vim.fn.delete(path)
-  end
-  return M.ensure_index(root, lang, file_patterns)
+---@param cb? fun(index: tsl.Index)
+function M.rebuild(root, cb)
+  M.clear(root)
+  M.update(root, cb or function() end)
 end
 
 return M
