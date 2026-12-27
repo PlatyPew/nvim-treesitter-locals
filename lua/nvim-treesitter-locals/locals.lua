@@ -25,7 +25,7 @@ local M = {}
 ---  definition in a class-like scope, the name of that scope
 ---@field own? string members: the owner told apart from others called `recv`: `t@120` for a local
 ---  bound at byte 120, `.b` for the last name of a chain `a.b`
----@field at? 'own'|'name'|'val'|'imp'|'free'|'lit' member references: what `recv` is. The owner itself
+---@field at? 'own'|'name'|'val'|'imp'|'free'|'lit' members reached through something: what `recv` is. The owner itself
 ---  (`self`, a name bound in the class body), a type or top-level name of this file, a value of
 ---  unknown type, bound by an import (`via`), bound by nothing in this file, a literal
 ---@field via? integer[] members: imports that bind the first name of the receiver
@@ -56,6 +56,8 @@ local M = {}
 ---@field name? string name the module, or something from it, is bound to in this file
 ---@field item? string what `name` is called in the module, when it was renamed on import
 ---@field alias? true `name` was chosen in this file, the module does not define it
+---@field tail? true `path` ends in the imported name (`a.b.C`), so the file it leads to may be that thing
+---@field as? string name it is exported under again
 ---@field pos? integer[] {row, col, end_col} of `name`
 ---@field path_pos? integer[] {row, col, end_col} of `path`
 
@@ -92,7 +94,8 @@ end
 
 -- When several patterns capture one node, the more specific kind wins.
 local RANK = { var = 1, parameter = 2, method = 4, field = 4 }
--- Kinds whose name sits inside the scope it names (`function f() ... end`) and must be lifted out.
+-- Kinds bound in the scope they are written in. The name of any other kind may sit inside the scope it
+-- names (`function f() ... end`) and is then lifted out of it.
 local STAYS = { var = true, parameter = true, field = true, import = true }
 local MEMBER_NODES = { field_identifier = true, property_identifier = true }
 -- First word of scope node types that own their members (`struct_specifier`, `class_declaration`).
@@ -101,13 +104,15 @@ local OWNERS = { class = true, struct = true, union = true, enum = true, interfa
 local CONTAINER = '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$|^preproc_if|^preproc_el'
 local containers = vim.split(CONTAINER, '|', { plain = true })
 
+local known = {} ---@type table<string, boolean>
+
 local function is_container(node_type)
-  for _, pat in ipairs(containers) do
-    if node_type:find(pat) then
-      return true
-    end
+  if known[node_type] == nil then
+    known[node_type] = vim.iter(containers):any(function(pat)
+      return node_type:find(pat) ~= nil
+    end)
   end
-  return false
+  return known[node_type]
 end
 
 --- Rows of the whole declaration around a definition, pulling in comments directly above.
@@ -154,6 +159,16 @@ local MODULE = { crate = true, super = true, self = true }
 local NAME = '^[%a_$#\128-\255][%w_$\128-\255]*$'
 local TYPES = { class = true, type = true, interface = true, enum = true, namespace = true }
 
+local shorthands = {} ---@type table<string, boolean>
+
+--- Whether the grammar of a language has shorthands at all: `parent()` is not free.
+local function has_shorthands(lang)
+  if shorthands[lang] == nil then
+    shorthands[lang] = vim.inspect(ts.language.inspect(lang).symbols):find('shorthand_', 1, true) ~= nil
+  end
+  return shorthands[lang]
+end
+
 --- Whether a node is variable and key at once: `{ x }` in JavaScript, `S { x }` in Rust.
 local function is_shorthand(node)
   local parent = node:parent()
@@ -182,6 +197,16 @@ local function receiver(node, source)
   if not left then
     return nil, nil, nil, stype
   end
+  if left:type() == 'field_access' and left:child(left:child_count() - 1):type() == 'this' then
+    left = left:child(0) --[[@as TSNode]] -- Java `Outer.this.name`
+  end
+  while left:type():find('_type$') do -- Zig reads `*const a.T` as `(*const a).T`
+    local inner = left:child(left:child_count() - 1)
+    if not inner or not inner:named() or not inner:prev_sibling() or inner:prev_sibling():named() then
+      break
+    end
+    left = inner
+  end
   local function name(n)
     local text = n:named() and ts.get_node_text(n, source)
     return text and text:find(NAME) and text or nil
@@ -190,16 +215,25 @@ local function receiver(node, source)
     local first = name(left)
     return left, first or left:type():find('string') and 'literal' or left:type():find('number') and 'literal' or nil, first, stype
   end
-  local leaf, last = left, left ---@type TSNode?, TSNode?
+  local text = left
+  while text and text:type():find('^parenthesized') do -- Lua: `('%d'):format(x)`
+    text = text:named_child(0)
+  end
+  while text and text:child_count() > 0 and not text:type():find('string') do
+    text = text:child(0)
+  end
+  if text and text:type():find('string') then
+    return left, 'literal', nil, stype
+  end
+  local leaf, last = left, left ---@type TSNode, TSNode?
   while leaf:child_count() > 0 do
-    leaf = leaf:child(0)
+    leaf = leaf:child(0) --[[@as TSNode]]
   end
   while last and last:child_count() > 0 do
     local path = is_path(last:type()) or last:type() == node:parent():type() and not last:type():find('^bracket')
     last = path and last:named_child(last:named_child_count() - 1) or nil
   end
-  local first = name(leaf) or leaf:type():find('^["\'`]') and 'literal' or nil
-  return left, first, last and name(last), stype
+  return left, name(leaf), last and name(last), stype
 end
 
 --- Build the symbol table of a tree.
@@ -212,7 +246,7 @@ function M.analyze(root, source, lang)
   if not stock then
     return nil
   end
-  local pack = langs.get(lang)
+  local pack, shorthand = langs.get(lang), has_shorthands(lang)
 
   -- 1. Collect captures. Keyed by node id: one node is often captured by several patterns.
   local scope_nodes, defs, refs, phrases = {}, {}, {}, {}
@@ -303,7 +337,7 @@ function M.analyze(root, source, lang)
       return (' '):rep(#str)
     end)
     for at, name in text:gmatch('%f[%w_.\128-\255]()([%a_\128-\255][%w_\128-\255]*)') do
-      if row == erow and not (' ' .. (pack.keywords or '') .. ' '):find(' ' .. name .. ' ', 1, true) then
+      if row == erow and not langs.is_keyword(pack, name) then
         local from, to = at - 1, at - 1 + #name
         items[#items + 1] = { node = node, row = row, col = col + from, end_col = col + to, s = s + from, e = s + to, name = name }
       end
@@ -332,6 +366,16 @@ function M.analyze(root, source, lang)
   -- languages where members are reached by bare name (Java, C++): a free name may be an inherited one
   local implicit = vim.tbl_contains(vim.tbl_values(pack.member_scopes or {}), 'both')
   local symbols, occs, members, externs, shorts = {}, {}, {}, {}, {}
+  local bound = {} ---@type table<integer, tsl.Symbol> what the names seen so far mean, by position
+
+  local owner_id ---@type fun(name: string, scope: table, pos: integer): string?
+
+  --- `{ x }` in JavaScript defines the member `x` like `{ x: x }`: what is known about it.
+  local function key_of_literal(item, owner)
+    local row, col = item.node:parent():start()
+    local recv = owner or '@' .. row .. ':' .. col -- a literal without a name
+    return { def = true, range = decl_range(item.node), recv = recv, own = owner_id(recv, item.scope, item.s) }
+  end
 
   local function new_symbol(name, kind, vis, ns)
     local sym = { name = name, kind = kind, vis = vis, ns = ns, defs = {}, refs = {} }
@@ -339,7 +383,8 @@ function M.analyze(root, source, lang)
     return sym
   end
 
-  local function add_occ(sym, item, def, reach)
+  --- `owner`: see tsl.RefRule.key
+  local function add_occ(sym, item, def, reach, owner)
     local occ = reach or {}
     occ.row, occ.col, occ.end_col, occ.sym = item.row, item.col, item.end_col, sym
     if def then
@@ -351,8 +396,9 @@ function M.analyze(root, source, lang)
       sym.refs[#sym.refs + 1] = occ
     end
     occs[#occs + 1] = occ
-    if not item.exported and sym.vis ~= 'member' and is_shorthand(item.node) then
-      shorts[#shorts + 1] = occ
+    bound[item.s] = sym
+    if shorthand and not item.exported and sym.vis ~= 'member' and is_shorthand(item.node) then
+      shorts[#shorts + 1] = { occ, item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, owner) or nil }
     end
     return occ
   end
@@ -381,11 +427,12 @@ function M.analyze(root, source, lang)
   end
 
   --- Innermost visible symbol for a name used at byte `pos` inside `scope`, and the scope it is in.
-  local function lookup(scope, key, pos, types)
+  --- `types`: only a type; `path`: something that can stand before `::`, never a variable.
+  local function lookup(scope, key, pos, types, path)
     local s = scope
     while s do
       local sym = visible(s.syms[key], pos)
-      if types and sym and not TYPES[sym.kind] then
+      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter')) then
         sym = nil
       end
       -- members of a 'member' scope (a Python class body) are not visible in nested scopes
@@ -398,7 +445,7 @@ function M.analyze(root, source, lang)
 
   --- `name` as an owner of members used at `pos`: with its position when it is a local, because
   --- another function may have a table or class of that name.
-  local function owner_id(name, scope, pos)
+  function owner_id(name, scope, pos)
     local s = scope
     while s do
       local sym
@@ -442,6 +489,10 @@ function M.analyze(root, source, lang)
   local function implicit_owners(scope)
     if scope.implicit == nil then
       local outer = scope.parent and implicit_owners(scope.parent)
+      if scope.member == 'both' and not scope.recv then -- a namespace body with out-of-line definitions only
+        local name = scope.node:field('name')[1] or scope.node:parent():field('name')[1]
+        scope.recv = name and ts.get_node_text(name, source):match('[%w_$]+$')
+      end
       local own = (scope.member == 'both' or scope.outside or scope == root_scope) and scope.recv
       scope.implicit = own and (outer and own .. ' ' .. outer or own) or outer
     end
@@ -471,7 +522,17 @@ function M.analyze(root, source, lang)
         r.left = { select(3, left:start()), select(3, left:end_()) }
       end
       local name = left and first or not left and given
-      local head = name and lookup(item.scope, name, item.s)
+      -- (`order::name` in Java stands behind a value)
+      local path = left and sep == '::' and item.node:parent():type() ~= 'method_reference'
+      -- the first name was judged already, and may be looked up from further out than `item`:
+      -- `def f(cfg: cfg.Cfg)`
+      local head = left and not path and bound[r.left[1]] or nil
+      local seen = head and head.name == name
+      if not seen then
+        head = name and (path and lookup(item.scope, 'mod:' .. name, item.s) or lookup(item.scope, name, item.s, nil, path))
+      elseif head == externs[name] then
+        head = nil
+      end
       r.head = head or name and externs[name] or nil
       if SELF[first] and (given and given ~= last or first == last) then
         local whole = given and given ~= last -- the pack knows better
@@ -487,7 +548,13 @@ function M.analyze(root, source, lang)
         local deep = left ~= nil and left:child_count() > 0
         local is_local = SELF[first] or head and head.vis == 'local'
         r.deep = deep or nil
-        r.own = deep and ('.' .. r.recv) or owner_id(name, item.scope, item.s)
+        if deep then
+          r.own = '.' .. r.recv
+        elseif seen then
+          r.own = head and head.vis == 'local' and name .. '@' .. head.s0 or nil
+        elseif not path or head and head.vis == 'local' then
+          r.own = owner_id(name, item.scope, item.s)
+        end
         r.at = not head and not SELF[first] and 'free'
           or not is_local and (deep or TYPES[head.kind] or not left) and 'name'
           or is_local and TYPES[head and head.kind] and 'name'
@@ -573,15 +640,17 @@ function M.analyze(root, source, lang)
           bind.recv = reach.recv
         end
       end
-      if lifted and reach.recv then -- the body of a method
-        item.scope.recv, item.scope.outside = reach.recv, not is_owner(bind)
+      if lifted and reach.recv and not is_owner(item.scope) then -- the body of a method
+        -- (`void A::f() {}` can stand in a namespace)
+        item.scope.recv, item.scope.outside = reach.recv, not is_owner(bind) or reach.recv ~= owner_name(bind)
       end
       if (not is_member or rule.lexical) and not bind.syms[key] then
         bind.syms[key] = { sym }
         bind.owned = bind.owned or {}
         bind.owned[key] = reach
       end
-      reach.at, reach.self = nil, nil
+      -- only `x.name = v` reaches the name through something
+      reach.at, reach.self, reach.head = reach.left and reach.at == 'val' and 'val' or nil, nil, reach.left and reach.head
       return add_occ(sym, item, def, reach)
     end
 
@@ -632,13 +701,17 @@ function M.analyze(root, source, lang)
 
   local function refer(item, rule)
     local name = item.name
+    if implicit and rule.range and item.scope ~= root_scope and enclosing_owner(item.scope) ~= name then
+      -- the body of a constructor outside of its class; the `A` of `A::A` may have asked already
+      item.scope.recv, item.scope.outside, item.scope.implicit = name, true, nil
+    end
     local is_member = rule.member
     if is_member == nil then
       is_member = MEMBER_NODES[item.node:type()] or false
     end
     if is_member then
-      -- with a namespace: only when a member of it is known, like a bare name with `fallback`
-      local ns = rule.ns and members[rule.ns .. ':' .. name] and rule.ns
+      -- with `fallback`: only when a member of the namespace is known, like a bare name
+      local ns = rule.ns and (not rule.fallback or members[rule.ns .. ':' .. name]) and rule.ns or nil
       local reach = reached(item, rule.recv)
       -- `Self.init()` where the file is the struct `Self` (Zig) is a top-level name of the file
       local own = reach.recv and reach.recv == root_scope.recv and not reach.deep and not reach.own and root_scope.syms[name]
@@ -658,7 +731,7 @@ function M.analyze(root, source, lang)
     local sym, scope = lookup(start, key, item.s, rule.types)
     if not sym and rule.ns and rule.fallback then
       key = name
-      sym, scope = lookup(start, key, item.s)
+      sym, scope = lookup(start, key, item.s, nil, rule.ns == 'mod') -- (`config: config::Config`)
     end
     if implicit and (not sym or scope == root_scope) and members[key] then
       -- a method defined outside of its class (C++) sees the members before the names of the file
@@ -688,7 +761,7 @@ function M.analyze(root, source, lang)
     end
     reach.embed = rule.embed
     reach.range = rule.range and decl_range(rule.range, true)
-    add_occ(sym, item, nil, reach)
+    add_occ(sym, item, nil, reach, rule.key)
   end
 
   -- 4. Definitions first (names may be used before they are defined), then weak definitions and
@@ -764,9 +837,12 @@ function M.analyze(root, source, lang)
         head = decl:type():find('record') and head:gsub('%b()', ' ') or head
         local names, own = bases[scope.recv] or {}, scope.recv:match('[^.]*$')
         for word in head:gmatch('[%a_\128-\255][%w_.$\128-\255]*') do
-          if word ~= own and not (' ' .. (pack.keywords or '') .. ' '):find(' ' .. word .. ' ', 1, true) then
+          if word ~= own and not langs.is_keyword(pack, word) then
             names[#names + 1] = word
           end
+        end
+        if decl:type() == 'enum_constant' then -- Java: a constant with a body extends its enum
+          names[#names + 1] = enclosing_owner(scope.parent)
         end
         bases[scope.recv] = names
       end
@@ -780,7 +856,7 @@ function M.analyze(root, source, lang)
   if import_query then
     local named = {} -- by position of the path: some statement binds a name to it
     for _, match, metadata in import_query:iter_matches(root, source) do
-      local path, item, names, seen = nil, nil, {}, nil
+      local path, item, names, seen, as = nil, nil, {}, nil, nil
       for id, nodes in pairs(match) do
         local cap = import_query.captures[id]
         for _, node in ipairs(nodes) do
@@ -794,6 +870,8 @@ function M.analyze(root, source, lang)
             names[#names + 1] = { text = text, pos = at, alias = cap == 'import.alias' or nil }
           elseif cap == 'import.item' then
             item = { text = text, pos = at }
+          elseif cap == 'import.as' then
+            as = text
           elseif cap == 'export' then
             exports = exports or {}
             local occ -- the first member in a table without a name tells its owner
@@ -810,12 +888,15 @@ function M.analyze(root, source, lang)
       end
       for i = 1, path and math.max(#names, 1) or 0 do
         local name = names[i]
+        local want = item or name
         -- (`a.B` in Java's `import static a.B.*` binds no name)
         named[seen.s] = named[seen.s] or name ~= nil and not name.text:find('.', 1, true)
         imports[#imports + 1] = {
           path = path,
           name = name and name.text,
           item = item and item.text,
+          as = as,
+          tail = want and seen.s <= want.pos.s and want.pos.e <= seen.e or nil,
           alias = name and (name.alias or item ~= nil) or nil,
           pos = name and name.pos,
           path_pos = seen,
@@ -895,7 +976,10 @@ function M.analyze(root, source, lang)
       elseif not occ.via and occ.left and occ.left[2] - occ.left[1] > 4 and #paths > 0 then
         local i, rest = in_place(occ.left)
         if i then -- the path stands at the end of the call, or the call is the start of a chain
-          occ.via, occ.at, occ.deep = { i }, 'imp', rest > 3 or nil
+          occ.via = { i }
+          if occ.recv or rest <= 3 then -- (else a value the module made: `require('m').new():name()`)
+            occ.at, occ.deep = 'imp', rest > 3 or nil
+          end
         end
       end
     end
@@ -905,13 +989,15 @@ function M.analyze(root, source, lang)
     import.item_pos = nil
   end
 
-  for _, occ in ipairs(shorts) do
-    if not occ.sym.imports then
+  for _, short in ipairs(shorts) do
+    local occ, def = short[1], short[2]
+    if not occ.imp then
       occ.short = 'var'
-      local key = member_symbol(occ.sym.name)
+      local sym, key = member_symbol(occ.sym.name), def or { at = 'val' }
+      key.row, key.col, key.end_col, key.sym, key.short = occ.row, occ.col, occ.end_col, sym, 'key'
       -- not in `occs`: the position belongs to the variable
-      key.keys = key.keys or {}
-      table.insert(key.keys, { row = occ.row, col = occ.col, end_col = occ.end_col, sym = key, at = 'val', short = 'key' })
+      sym.keys = sym.keys or {}
+      table.insert(def and sym.defs or sym.keys, key)
     end
   end
   return analysis

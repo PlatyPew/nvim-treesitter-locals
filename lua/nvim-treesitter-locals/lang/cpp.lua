@@ -135,6 +135,19 @@ local function initializes_class(init, name, source)
   return false
 end
 
+--- The declaration of the constructor or destructor whose name `node` is (`A`, `~A`, `n::A::A`).
+local function constructor(node)
+  local parent = node:parent()
+  while parent:type() == 'destructor_name' or parent:type() == 'qualified_identifier' and is_field(node, 'name') do
+    node, parent = parent, parent:parent()
+  end
+  -- (in `MACRO A::A(int a) : b(a) {}` the real declarator is an error before `b(a)`)
+  if parent:type() == 'function_declarator' and is_field(node, 'declarator') and not wraps(parent:prev_sibling()) then
+    local decl = c.declaration(node)
+    return decl:type() == 'ERROR' and decl:parent() or decl
+  end
+end
+
 -- declarations a type can be defined in: `struct S { ... } s;`
 local HOLDER = { declaration = true, field_declaration = true, type_definition = true }
 
@@ -142,6 +155,17 @@ local HOLDER = { declaration = true, field_declaration = true, type_definition =
 local function place(node)
   local outer = c.around(node)
   return HOLDER[outer:type()] and c.around(outer) or outer
+end
+
+--- Whether the class body `list` has a class called `name`.
+local function declares(list, name, source)
+  for child in list:iter_children() do
+    local spec = child:field('type')[1]
+    if spec and CLASS[spec:type()] and word(spec:field('name')[1], source) == name then
+      return true
+    end
+  end
+  return false
 end
 
 return vim.tbl_extend('force', c, {
@@ -156,6 +180,7 @@ return vim.tbl_extend('force', c, {
     (union_specifier) @local.scope
     (function_definition declarator: (identifier) @local.definition.type)
     (function_definition (ERROR . (identifier) @local.definition.type))
+    (friend_declaration (type_identifier) @local.definition.type)
     (nested_namespace_specifier (namespace_identifier) @local.definition.namespace)
     (namespace_alias_definition name: (namespace_identifier) @local.definition.namespace)
     (for_range_loop) @local.scope
@@ -166,10 +191,16 @@ return vim.tbl_extend('force', c, {
     (optional_type_parameter_declaration name: (type_identifier) @local.definition.type)
   ]],
   imports = c.imports .. [[
-    (using_declaration (qualified_identifier
-      scope: (namespace_identifier) @import.path name: (identifier) @import.name))
-    (namespace_alias_definition name: (namespace_identifier) @import.alias . (_) @import.path)
+    ((using_declaration [
+      (qualified_identifier scope: (namespace_identifier) @import.path name: (identifier) @import.name)
+      (qualified_identifier (qualified_identifier
+        scope: (namespace_identifier) @import.path name: (identifier) @import.name))]) @_using
+      (#not-lua-match? @_using "^using%s+namespace")
+      (#not-has-parent? @_using field_declaration_list)) ; there it names a base class
+    (using_declaration "namespace" [(identifier) (qualified_identifier)] @import.path)
+    (namespace_alias_definition name: (namespace_identifier) @import.alias . (_) @import.path @import.item)
   ]],
+  packages = true, -- the path of a `using` is a namespace, never the directory called like it
   declare = 'auto %s = %s;',
   -- names in a class or namespace are reached with `x.name` / `X::name` and by bare name inside
   member_scopes = { struct_specifier = 'both', class_specifier = 'both', union_specifier = 'both', declaration_list = 'both' },
@@ -250,12 +281,21 @@ return vim.tbl_extend('force', c, {
       scope = outer
     end
     local head = owner:named_child(0) -- in a misparsed class `friend` is the type
-    if outer:type() == 'friend_declaration' or head and head:type() == 'type_identifier' and vim.treesitter.get_node_text(head, source) == 'friend' then
-      -- a friend function belongs to the namespace around the class
-      repeat
+    local friend = otype == 'friend_declaration' -- `friend class A;`
+    if friend and not has(owner, 'class', 'struct') then
+      return false -- `friend A;`
+    elseif friend or outer:type() == 'friend_declaration' or head and head:type() == 'type_identifier' and vim.treesitter.get_node_text(head, source) == 'friend' then
+      -- a friend belongs to the namespace around the class
+      while outer:parent() and home(outer, source) ~= 'namespace' do
+        if friend and declares(outer, name, source) then
+          return false
+        end
         outer = outer:parent()
-      until not outer:parent() or home(outer, source) == 'namespace'
+      end
       scope = outer
+      if friend and not outer:parent() then
+        return false -- a use of the global name
+      end
     end
     local inside, called = home(outer, source)
     if (kind == 'function' or kind == 'method') and inside == 'class' and word(called, source) == name then
@@ -267,6 +307,7 @@ return vim.tbl_extend('force', c, {
       return false
     end
     rule = rule or {}
+    rule.decl = friend or rule.decl
     if kind == 'macro' or rule.ns == 'label' then
       return rule
     elseif rule.ns == 'tag' then
@@ -309,14 +350,18 @@ return vim.tbl_extend('force', c, {
       right, left = qualified(left) -- `A::A`, `n::A::~A` name the class again
     end
     if right then -- looked up in what stands left of the `::` (nothing: the top level), not lexically
-      return left and { member = true, recv = word(left, source) } or { scope = 'global' }
+      return left and { member = true, recv = word(left, source), range = constructor(node) } or { scope = 'global' }
+    end
+    local range = constructor(node)
+    if range then
+      return { member = false, range = range } -- a constructor names its class
     end
     local parent = node:parent()
     if TEMPLATE[parent:type()] then
       parent = parent:parent()
     end
-    if parent:type() == 'function_declarator' or parent:type() == 'field_initializer' and initializes_class(parent, name, source) then
-      return { member = false } -- a constructor names its class
+    if parent:type() == 'field_initializer' and initializes_class(parent, name, source) then
+      return { member = false } -- so does the call of one
     end
     local rule = c.ref(node, name, source)
     if rule and rule.ns == 'tag' then

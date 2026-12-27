@@ -19,14 +19,18 @@ local M = {}
 local MAX_WORKSPACE = 200 -- names taken from other files per request
 local IDENT = '[%w_\128-\255]*$'
 -- Receivers that mean "the object this code belongs to".
-local SELF = { self = true, this = true, Self = true, cls = true }
+local SELF = locals.SELF
 -- Languages where a single `:` reaches a member; elsewhere it is a label, a type or a slice.
 local COLON = { lua = true }
--- Languages where an import without `item` is a whole module; elsewhere it can be an item too.
+-- Languages where an import without `item` is a whole module, and those where a name it does not make
+-- up (`alias`) never is; elsewhere (`import store`, `use crate::store`) the path tells.
 local MODULES = { lua = true, go = true, zig = true }
+local ITEMS = { java = true, ecma = true }
 
-local function group_of(lang)
-  return langs.get(lang).group or lang
+--- The parser of a buffer whose names can be completed.
+---@return vim.treesitter.LanguageTree?
+local function parser_of(bufnr)
+  return locals.supported(bufnr) and vim.treesitter.get_parser(bufnr) or nil
 end
 
 --- What is being typed at `pos`.
@@ -63,32 +67,26 @@ end
 
 --- Syntax tree and symbol table for completing at `pos`. With no name typed yet (`a.`) the parser
 --- takes the next name in the file for the member, so one is put in for it.
----@return TSNode? root, tsl.Analysis? analysis, integer|string source
-local function analyze(bufnr, pos, analysis, prefix, sep)
+---@return TSNode root, tsl.Analysis? analysis, integer|string source
+local function analyze(bufnr, pos, parser, prefix, sep)
   if not sep or prefix ~= '' then
-    return vim.treesitter.get_parser(bufnr):parse()[1]:root(), analysis, bufnr
+    return parser:trees()[1]:root(), locals.get(bufnr), bufnr
   end
   local lines = api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local line = lines[pos[1] + 1]
   lines[pos[1] + 1] = line:sub(1, pos[2]) .. 'x' .. line:sub(pos[2] + 1)
   local text = table.concat(lines, '\n') .. '\n'
-  local root = vim.treesitter.get_string_parser(text, analysis.lang):parse()[1]:root()
-  return root, locals.analyze(root, text, analysis.lang), text
+  local root = vim.treesitter.get_string_parser(text, parser:lang()):parse()[1]:root()
+  return root, locals.analyze(root, text, parser:lang()), text
 end
 
---- Name of the table or struct that a file is as a module: `M` for a Lua file ending in `return M`,
---- `Self` for a Zig file with `const Self = @This();`.
+--- `Self` for a Zig file with `const Self = @This();`: the struct that the file is as a module.
+--- ponytail: reads the text; goes when the Zig pack has an `@export` pattern for it.
 ---@param path string
----@param lang string
 ---@return string?
-local function module_table(path, lang)
-  if lang ~= 'lua' and lang ~= 'zig' then
-    return 'exports' -- JavaScript
-  end
-  local lines = symbols.read_lines(path, nil, 0, 1e5)
-  for i = #lines, 1, -1 do
-    local name = lines[i]:match('^return%s+([%w_]+)%s*;?%s*$') or lines[i]:match('^return%s+setmetatable%(([%w_]+)')
-      or lines[i]:match('^const%s+([%w_]+)%s*=%s*@This%(%)')
+local function file_struct(path)
+  for _, line in ipairs(symbols.read_lines(path, nil, 0, 1e5)) do
+    local name = line:match('^const%s+([%w_]+)%s*=%s*@This%(%)')
     if name then
       return name
     end
@@ -109,18 +107,21 @@ end
 ---  can bring up names that are not in `items`
 function M.complete(bufnr, pos, cb)
   bufnr = bufnr == 0 and api.nvim_get_current_buf() or bufnr
-  local analysis = locals.get(bufnr)
-  if not analysis or in_text(bufnr, pos) then
+  local parser = parser_of(bufnr)
+  if not parser then
     return cb({}, false)
   end
-  local prefix, sep, recv, first = context(bufnr, pos, analysis.lang)
-  if not prefix then
+  parser:parse() -- `in_text` reads the tree
+  local prefix, sep, recv, first = context(bufnr, pos, parser:lang())
+  if not prefix or in_text(bufnr, pos) then
     return cb({}, false)
   end
-  local tree, source
-  tree, analysis, source = analyze(bufnr, pos, analysis, prefix, sep)
+  local tree, analysis, source = analyze(bufnr, pos, parser, prefix, sep)
+  if not analysis then
+    return cb({}, false)
+  end
   local pack = langs.get(analysis.lang)
-  local group = group_of(analysis.lang)
+  local group = langs.group(analysis.lang)
   local file = index.path(bufnr)
   local row, col = pos[1], pos[2]
   local items, seen, incomplete = {}, {}, false
@@ -180,7 +181,7 @@ function M.complete(bufnr, pos, cb)
     for name, by_path in pairs(idx.names) do
       if not seen[name] and vim.startswith(name, prefix) then
         for path, syms in pairs(by_path) do
-          local same = path ~= file and group_of(idx.files[path].lang) == group
+          local same = path ~= file and langs.group(idx.files[path].lang) == group
           if same and not offer(syms, rank, path, idx.root) then
             return
           end
@@ -277,7 +278,7 @@ function M.complete(bufnr, pos, cb)
     end)
     if idx and (pack.merge_exports or not defined) then
       for path, entry in pairs(idx.files) do
-        if path ~= file and group_of(entry.lang) == group then
+        if path ~= file and langs.group(entry.lang) == group then
           found = vim.iter(entry.syms):any(function(sym)
             return owned(sym, owner)
           end) or found
@@ -293,41 +294,62 @@ function M.complete(bufnr, pos, cb)
   --- Offer what `import` brings in: the members of the imported item, or the top-level names of
   --- the module. False when that is a value of unknown type.
   local function imported(idx, import)
-    local item, files = import.item or import.name, index.resolve(idx, file, import.path)
-    -- `import store` is the module even when it holds a `store` (a Java path names the class itself)
-    local whole = MODULES[analysis.lang] or analysis.lang ~= 'java' and import.path:match('[^./:]*$') == item
-    local function has(path)
-      local syms = (import.item or not whole) and idx.names[item] and idx.names[item][path]
-      return vim.iter(syms or {}):any(function(sym)
+    local item = import.item or not import.alias and import.name or nil
+    local files, rest = index.resolve_path(idx, file, import.path)
+    local last = import.path:match('[^./:]*$')
+    -- `import store` is the module even when it holds a `store`
+    local whole = not item or not import.item and (MODULES[analysis.lang]
+      or not ITEMS[group] and last == item and #rest == 0)
+    local function has(path, name)
+      return vim.iter((idx.names[name] or {})[path] or {}):any(function(sym)
         return sym.vis ~= 'extern' and #sym.defs > 0
       end)
     end
-    if (import.item or not whole) and not vim.iter(vim.tbl_keys(files)):any(has) then
-      local module = index.resolve(idx, file, import.path .. '.' .. item) -- `from package import module`
-      files = next(module) and module or files
+    if not whole and not vim.iter(vim.tbl_keys(files)):any(function(path)
+      return has(path, item)
+    end) then
+      local module, left = index.resolve_path(idx, file, import.path .. '/' .. item) -- `from package import module`
+      if next(module) and #left == 0 then
+        files, whole = module, true
+      elseif not next(files) and pack.merge_exports then
+        -- `using ns::Class`: the path is a namespace, found by its name
+        -- ponytail: in every file of the project, not only the included ones
+        files = {}
+        for path in pairs(idx.names[last] or {}) do
+          files[path] = path ~= file and has(path, last) and has(path, item) or nil
+        end
+      end
     end
-    local known = next(files) == nil
+    if not next(files) then
+      return true -- an external library
+    end
+    local known = false
     for path in pairs(files) do
       local entry = idx.files[path]
-      if has(path) then
+      if not whole then
         local function member(sym)
           return owned(sym, item) and 1
         end
         known = vim.iter(entry.syms):any(member) or known
         offer(entry.syms, member, path, idx.root)
-      elseif group_of(entry.lang) == group then
+      elseif langs.group(entry.lang) == group then
         known = true
-        local table_name = module_table(path, entry.lang)
+        local exports = entry.exports or {}
+        local owners = vim.list_extend({ 'exports' }, vim.tbl_keys(exports))
+        owners[#owners + 1] = entry.lang == 'zig' and not entry.exports and file_struct(path) or nil
+        local unknown = entry.lang == 'lua' and #owners == 1
         offer(entry.syms, function(sym)
           if sym.vis == 'member' then
-            return (owned(sym, table_name) or not table_name and entry.lang == 'lua') and 1
+            return (unknown or vim.iter(owners):any(function(owner)
+              return owned(sym, owner)
+            end)) and 1
           end
-          local hidden = entry.lang == 'go' and not sym.name:find('^%u')
+          local hidden = entry.lang == 'go' and not sym.name:find('^%u') or exports[sym.name]
           return pack.qualified and sym.vis == 'export' and not hidden and 1
         end, path, idx.root)
       end
     end
-    return known
+    return known or item ~= nil and members_of(idx, item) -- exported again from another file
   end
 
   local function members(idx)
@@ -362,7 +384,7 @@ function M.complete(bufnr, pos, cb)
         return sym.name == recv and sym.vis ~= 'extern' and #sym.defs > 0
       end)
       if idx and recv and not other and next(index.resolve(idx, file, recv)) then
-        imported(idx, { path = recv, name = recv })
+        imported(idx, { path = recv, name = recv, alias = true })
         return
       end
     end
@@ -417,8 +439,8 @@ M.lsp = {
       local pos = { params.position.line, params.position.character }
       -- a trigger character that is not a member access (`a > b`, `x: int`) completes nothing
       local triggered = params.context and params.context.triggerKind == 2
-      local analysis = triggered and locals.get(bufnr)
-      if triggered and not (analysis and select(2, context(bufnr, pos, analysis.lang))) then
+      local parser = triggered and parser_of(bufnr)
+      if triggered and not (parser and select(2, context(bufnr, pos, parser:lang()))) then
         return reply(nil)
       end
       M.complete(bufnr, pos, function(items, incomplete)

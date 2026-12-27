@@ -36,17 +36,19 @@ local function mentions(node, name, source)
 end
 
 ---@class tsl.python.Class
+---@field id string node id
 ---@field name string
 ---@field path string name after those of the classes and functions around it (`A.Meta`)
 ---@field body table<string, integer> names bound in the class body, to the byte after the first binding
 ---@field fields table<string, true> names assigned through self or the class name
----@field bases { name: string, class: tsl.python.Class? }[] last name, and class when it is in this file
+---@field bases { name: string, class: tsl.python.Class? }[] as written (`mod.Base`), and class when it is in this file
 
 ---@class tsl.python.Facts
 ---@field root TSNode
 ---@field governed table<string, table<string, 'global'|'nonlocal'>> scope node id -> name
 ---@field ruled table<string, true> every name in a global or nonlocal statement
----@field bound table<string, true> scope node id .. name, for ruled names; filled in by `def`
+---@field bound table<string, true> scope node id .. name; filled in by `def`
+---@field functions table<string, TSNode> function_definition by id of the scope it is bound in .. name
 ---@field classes table<string, tsl.python.Class> by node id
 ---@field named table<string, tsl.python.Class> by path
 ---@field count table<string, integer> classes (paths) with that name
@@ -66,6 +68,15 @@ local function path_of(node, source)
   return table.concat(names, '.')
 end
 
+--- The class around `node`.
+---@return tsl.python.Class?
+local function class_around(node, facts)
+  repeat
+    node = around(node)
+  until not node or node:type() == 'class_definition'
+  return node and facts.classes[node:id()]
+end
+
 --- The class of this file that the expression `object` stands for: `self` and `cls` the one around
 --- them, `Name` the one visible under that name, `A.Meta` the one inside of A.
 ---@return tsl.python.Class?
@@ -79,11 +90,7 @@ local function class_of(object, facts, source)
   end
   local text = ts.get_node_text(object, source)
   if text == 'self' or text == 'cls' then
-    local node = around(object)
-    while node and node:type() ~= 'class_definition' do
-      node = around(node)
-    end
-    return node and facts.classes[node:id()]
+    return class_around(object, facts)
   elseif not facts.count[text] then
     return nil
   end
@@ -101,6 +108,16 @@ local function class_of(object, facts, source)
     scope, child = around(scope)
   end
   return facts.named[text]
+end
+
+--- The class whose bases `object` reaches, when that is `super()` or `super(Name, self)`.
+---@return tsl.python.Class?
+local function super_of(object, facts, source)
+  local callee = object:type() == 'call' and object:field('function')[1]
+  if callee and ts.get_node_text(callee, source) == 'super' then
+    local named = object:field('arguments')[1]:named_child(0)
+    return named and class_of(named, facts, source) or class_around(object, facts)
+  end
 end
 
 local query ---@type vim.treesitter.Query
@@ -127,7 +144,7 @@ local function facts_of(node, source)
       (dotted_name) @replace (aliased_import name: (dotted_name) @replace)]
       (#any-of? @_from "dataclasses" "copy") (#eq? @replace "replace"))
   ]])
-  local facts = { root = root, governed = {}, ruled = {}, bound = {}, classes = {}, named = {}, count = {}, modules = {}, replace = {} }
+  local facts = { root = root, governed = {}, ruled = {}, bound = {}, functions = {}, classes = {}, named = {}, count = {}, modules = {}, replace = {} }
   for id, n in query:iter_captures(root, source) do
     local cap = query.captures[id]
     if cap == '_from' then -- only there for its predicate
@@ -137,12 +154,12 @@ local function facts_of(node, source)
       facts.modules[ts.get_node_text(n, source)] = true
     elseif cap == 'class' then
       local name = ts.get_node_text(n:field('name')[1], source)
-      local class = { name = name, path = path_of(n, source), body = {}, fields = {}, bases = {} }
+      local class = { id = n:id(), name = name, path = path_of(n, source), body = {}, fields = {}, bases = {} }
       for base in (n:field('superclasses')[1] or n:field('name')[1]):iter_children() do
         base = base:type() == 'subscript' and base:field('value')[1] or base -- `Generic[T]`
         local last_name = base:type() == 'attribute' and base:field('attribute')[1] or base
         if last_name:type() == 'identifier' then
-          class.bases[#class.bases + 1] = { name = ts.get_node_text(last_name, source), class = class_of(base, facts, source) }
+          class.bases[#class.bases + 1] = { name = ts.get_node_text(base, source), class = class_of(base, facts, source) }
         end
       end
       facts.classes[n:id()] = class
@@ -159,6 +176,10 @@ local function facts_of(node, source)
       local parent = n:parent()
       local named = SCOPE[parent:type()]
       local scope = around(named and parent or n)
+      if parent:type() == 'function_definition' then
+        -- ponytail: of several (overloads, `if`/`else`) the last one, as an occurrence has one symbol
+        facts.functions[(scope or root):id() .. ts.get_node_text(n, source)] = parent
+      end
       if scope and cap ~= 'bound' then
         local names = facts.governed[scope:id()] or {}
         facts.governed[scope:id()] = names
@@ -185,11 +206,12 @@ end
 
 --- Label of the class that defines the member `name` of `class`, searching its bases: a field
 --- assigned through self belongs to the base that has it. For a member found nowhere, the first
---- base from another file (second result), as it may come from there.
+--- base from another file (second result), as it may come from there. With `inherited`, only the
+--- bases are searched.
 ---@param class tsl.python.Class
 ---@return string? owner, string? foreign
-local function defining(class, name, facts)
-  if class.body[name] then
+local function defining(class, name, facts, inherited)
+  if not inherited and class.body[name] then
     return label(class, facts)
   end
   local foreign
@@ -203,7 +225,7 @@ local function defining(class, name, facts)
     end
     foreign = foreign or from
   end
-  return class.fields[name] and label(class, facts) or nil, foreign
+  return not inherited and class.fields[name] and label(class, facts) or nil, foreign
 end
 
 --- Class a member reached through `object` belongs to; nil when `object` names no known class.
@@ -212,6 +234,13 @@ local function owner_of(object, name, facts, source)
   if class then
     local owner, foreign = defining(class, name, facts)
     return owner or foreign or label(class, facts)
+  end
+  class = super_of(object, facts, source)
+  if class then
+    -- ponytail: of several bases from other files the first one, and never the sibling a mixin
+    -- gets there; more needs a list of owners in `recv`
+    local owner, foreign = defining(class, name, facts, true)
+    return owner or foreign or 'object'
   end
 end
 
@@ -243,24 +272,92 @@ local function declared(node, name, source, reading)
   end
 end
 
---- Whether the function around the type parameter `node` has a value parameter of that name.
-local function also_value(node, name, source)
-  local scope, child = around(node)
-  local params = scope and child:type() == 'type_parameter' and scope:field('parameters')[1]
-  for param in (params or node):iter_children() do
+--- The parameter `name` of the function `fn`.
+---@return TSNode?
+local function parameter(fn, name, source)
+  local params = fn:field('parameters')[1]
+  for param in (params or fn):iter_children() do
     while param and param:named() and param:type() ~= 'identifier' do
       param = param:field('name')[1] or param:named_child(0)
     end
-    if param and param:named() and ts.get_node_text(param, source) == name then
-      return true
+    if params and param and param:named() and ts.get_node_text(param, source) == name then
+      return param
     end
   end
-  return false
+end
+
+--- Whether the function around the type parameter `node` has a value parameter of that name.
+local function also_value(node, name, source)
+  local scope, child = around(node)
+  return scope ~= nil and child:type() == 'type_parameter' and parameter(scope, name, source) ~= nil
+end
+
+--- The function of this file that the bare name `node` stands for.
+---@return TSNode?
+local function function_of(node, facts, source)
+  local name, direct = ts.get_node_text(node, source), true
+  local scope, child = around(node)
+  while scope do
+    local stype, body = scope:type(), child:type() == 'block'
+    local class = stype == 'class_definition'
+    -- names of a class body are seen from that body only, those of a function not from its header
+    if (body or not class and stype ~= 'function_definition') and (direct or not class) then
+      local key = scope:id() .. name
+      if facts.functions[key] or facts.bound[key] then
+        return facts.functions[key]
+      end
+    end
+    direct = direct and not body
+    scope, child = around(scope)
+  end
+  return facts.functions[facts.root:id() .. name]
+end
+
+--- The method `name` of `class` or, with `inherited`, only of its bases.
+---@param class tsl.python.Class
+---@return TSNode?
+local function method_of(class, name, facts, inherited)
+  if not inherited and (facts.functions[class.id .. name] or class.body[name]) then
+    return facts.functions[class.id .. name]
+  end
+  for _, base in ipairs(class.bases) do
+    local found = base.class and method_of(base.class, name, facts)
+    if found then
+      return found
+    end
+  end
+end
+
+--- The function of this file whose parameter `name` the keyword argument `node` (`f(name=1)`) sets.
+-- ponytail: a method of an object of unknown type and a function of another file are not found;
+-- both need the index.
+---@return TSNode?
+local function called(node, name, source)
+  local call = node:parent():parent():parent()
+  local callee = call and call:type() == 'call' and call:field('function')[1]
+  if not callee then
+    return nil
+  end
+  local facts, fn = facts_of(node, source), nil
+  local class = class_of(callee, facts, source)
+  if class then
+    fn = method_of(class, '__init__', facts) or method_of(class, '__new__', facts)
+  elseif callee:type() == 'identifier' then
+    fn = function_of(callee, facts, source)
+  elseif callee:type() == 'attribute' then
+    local object = callee:field('object')[1]
+    local super = super_of(object, facts, source)
+    class = super or class_of(object, facts, source)
+    fn = class and method_of(class, ts.get_node_text(callee:field('attribute')[1], source), facts, super ~= nil)
+  end
+  local param = fn and parameter(fn, name, source)
+  -- `f(kwargs=1)` is an entry of `**kwargs`
+  return param and not param:parent():type():find('splat') and fn or nil
 end
 
 --- `x` in `f(x=1)`: a field when the call builds a class without a constructor of its own (a
 --- dataclass, a named tuple) or copies such an object (`replace(obj, x=1)`, `obj._replace(x=1)`),
---- else a parameter of the callee and no member at all.
+--- else a parameter of the callee (see called) and no member at all.
 -- ponytail: a capitalized callee from another file is taken for such a class; telling it from one
 -- with an `__init__` needs the index.
 ---@return tsl.RefRule|false
@@ -316,6 +413,7 @@ return {
       (tuple (tuple (_ (identifier) @local.definition.var)))
       (list (_ (identifier) @local.definition.var))])
 
+    (keyword_argument name: (identifier) @local.definition.parameter)
     (case_pattern (dotted_name . (identifier) @local.definition.var .))
     (keyword_pattern (dotted_name . (identifier) @local.definition.var .))
     (case_pattern (as_pattern (identifier) @local.definition.var))
@@ -366,7 +464,11 @@ return {
   def = function(node, kind, name, source)
     local parent = node:parent()
     local ptype = parent:type()
-    if node:type() == 'as_pattern_target' or ptype == 'subscript' then
+    if ptype == 'keyword_argument' then
+      -- not a definition, but only a weak one can name the scope it is looked up in
+      local fn = called(node, name, source)
+      return fn and { weak = 'scope', scope = fn } or false
+    elseif node:type() == 'as_pattern_target' or ptype == 'subscript' then
       return false -- stock captures the wrapper of `as (a, b)`, and `d` and `k` of `d[k] = 1` in a class
     elseif ptype == 'attribute' then
       -- `self.x = 1` defines a member of the class; the receiver is a plain reference
@@ -377,7 +479,7 @@ return {
       return false -- `import os.path` binds only `os`
     elseif kind == 'parameter' then
       local facts, scope = facts_of(node, source), around(node)
-      if scope and facts.ruled[name] then
+      if scope then
         facts.bound[scope:id() .. name] = true
       end
       return nil
@@ -400,7 +502,7 @@ return {
         return lifted and { scope = lifted:parent(), range = node } or nil
       end
     end
-    if home and facts.ruled[name] then
+    if home then
       facts.bound[home:id() .. name] = true
     end
     local how = declared(node, name, source)

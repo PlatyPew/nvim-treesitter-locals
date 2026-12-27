@@ -381,6 +381,25 @@ return {
         name: (identifier) @_pcall (#eq? @_pcall "pcall")
         arguments: (arguments . (identifier) @_fn (#eq? @_fn "require")
           . (string content: (string_content) @import.path) .)) .)))
+
+    ; what `require` gives: the first value the file returns
+    (chunk (return_statement (expression_list . [
+      (identifier) @export
+      (table_constructor) @export
+      (function_call
+        name: (identifier) @_meta (#eq? @_meta "setmetatable")
+        arguments: (arguments . [(identifier) (table_constructor)] @export))
+    ])))
+    ; `local M = ns.list`: the members of `M` are owned by `list`, see object_owner
+    (chunk
+      (variable_declaration (assignment_statement
+        (variable_list . name: (identifier) @_local)
+        (expression_list . value: [
+          (identifier) @export
+          (dot_index_expression field: (identifier) @export)
+        ])))
+      (return_statement (expression_list . (identifier) @_returned))
+      (#eq? @_local @_returned))
   ]],
   declare = 'local %s = %s',
   -- the values of a `for` header are evaluated outside of its variables' scope

@@ -110,10 +110,6 @@ function M.cursor(bufnr)
   return { cur[1] - 1, cur[2] }
 end
 
-local function group_of(lang)
-  return langs.get(lang).group or lang
-end
-
 local module_name = index.module_name
 
 -- Linking ----------------------------------------------------------------------------------------
@@ -132,6 +128,7 @@ local module_name = index.module_name
 ---@field name? string
 ---@field owner? string the class or table `name` is a member of
 ---@field mod? string last name of the import path that led to the file
+---@field loose? true `file` has no such top-level name, only members of something called that
 
 local MAX_DEPTH = 6 -- re-exports and base classes followed in a row
 
@@ -176,6 +173,26 @@ local function is_whole(idx, file, name)
   return sym and sym.vis == 'export' or false
 end
 
+--- Whether a place is a top-level name other files see.
+---@param place tsl.Place
+local function is_top(idx, place)
+  local sym = place.name and not place.loose and defined(idx, place.file, place.name)
+  return sym and sym.vis == 'export' or false
+end
+
+--- Whether `name` in `file` is a class, function or the like: its members are its own, while those of a
+--- variable are the ones of its type.
+local function is_type(idx, file, name)
+  local sym = defined(idx, file, name)
+  return sym ~= nil and sym.kind ~= 'var' and sym.kind ~= 'constant' and sym.kind ~= 'field'
+end
+
+--- Whether `name` is a namespace declared in `file`.
+local function is_namespace(idx, file, name)
+  local sym = defined(idx, file, name)
+  return sym ~= nil and sym.kind == 'namespace'
+end
+
 --- Whether members of something called `name` are defined in `file`.
 local function owns(idx, file, name)
   local paths = idx.owners[name] or {}
@@ -218,13 +235,16 @@ find = cached('find', function(idx, file, name, depth)
     for _, import in ipairs(#places == 0 and idx.files[file].imports or {}) do
       if not import.name then
         for path in pairs((index.resolve(idx, file, import.path))) do
-          vim.list_extend(places, (find(idx, path, name, depth)))
+          for _, place in ipairs((find(idx, path, name, depth))) do
+            -- the `local M` of another module is not this one
+            places[#places + 1] = (not place.loose or pack_of(idx, file).merge_exports) and place or nil
+          end
         end
       end
     end
   end
   -- a table no other file sees (`local M` in Lua), or out-of-line members only
-  return #places == 0 and owns(idx, file, name) and { { file = file, name = name } } or places
+  return #places == 0 and owns(idx, file, name) and { { file = file, name = name, loose = true } } or places
 end)
 
 --- What import number `i` of `file` names. `external`: nothing of the project.
@@ -241,8 +261,8 @@ locate = cached('locate', function(idx, file, i, depth)
     local inner, left = index.resolve_path(idx, file, import.path .. (import.path:find('::') and '::' or '/') .. want)
     if next(inner) and #left == 0 then
       if vim.iter(files):any(function(path)
-        return defined(idx, path, want) ~= nil
-      end) then -- a function and a module of the same name (Rust): the use tells
+        return #find(idx, path, want, depth) > 0
+      end) then -- a name of the module (a barrel file exports it again), or both (Rust): the use tells
         for path in pairs(inner) do
           places[#places + 1] = { file = path, mod = want }
         end
@@ -253,8 +273,9 @@ locate = cached('locate', function(idx, file, i, depth)
   end
   if not next(files) then
     -- `using ns::name`: the namespace is found by its name in what the file includes
-    for _, place in ipairs(want and pack_of(idx, file).merge_exports and find(idx, file, mod, depth) or {}) do
-      places[#places + 1] = { file = place.file, name = want, owner = mod }
+    -- (`namespace n = ns;`: the namespace itself)
+    for _, place in ipairs(mod and pack_of(idx, file).merge_exports and find(idx, file, mod, depth) or {}) do
+      places[#places + 1] = { file = place.file, name = want or mod, owner = want and mod }
     end
     return places, #places == 0
   end
@@ -276,10 +297,21 @@ locate = cached('locate', function(idx, file, i, depth)
       -- a name the module does not have is one for the module itself (`local m = require('mod')`)
       vim.list_extend(places, #found > 0 and found or { { file = path, mod = mod } })
     else
-      places[#places + 1] = { file = path, mod = mod }
-      -- ponytail: a file named after the type in it (Java), told by the capital letter
-      if want and want:find('^%u') then
-        vim.list_extend(places, (find(idx, path, want, depth)))
+      -- the module and what is imported from it have the same name: `from approx import approx`, or
+      -- `local cache = require('cache')`. When the path ends in the name it is the module (`mod x;`),
+      -- ponytail: but for a file named after the type in it (Java), told by the capital letter.
+      local named = want and (not import.tail or want:find('^%u')) and find(idx, path, want, depth) or {}
+      if not (import.item and #named > 0) and not vim.iter(named):any(function(place)
+        return is_top(idx, place) -- `import { logger } from './logger'`
+      end) then
+        places[#places + 1] = { file = path, mod = mod }
+      end
+      vim.list_extend(places, named)
+      -- a default import, or `* as`: `export { default } from './Card'` leads on
+      for n, other in ipairs(import.alias and langs.group(idx.files[path].lang) == 'ecma' and idx.files[path].imports or {}) do
+        if (other.as or other.name) == 'default' then
+          vim.list_extend(places, (locate(idx, path, n, depth)))
+        end
       end
     end
   end
@@ -317,16 +349,16 @@ entity = cached('entity', function(idx, file, name, depth)
     end
   end
   if not external and has_globals(pack_of(idx, file)) then
-    local group, out = group_of(idx.files[file].lang), {}
+    local group, out = langs.group(idx.files[file].lang), {}
     for path, syms in pairs(idx.names[name] or {}) do
-      if group_of(idx.files[path].lang) == group and vim.iter(syms):any(function(sym)
+      if langs.group(idx.files[path].lang) == group and vim.iter(syms):any(function(sym)
         return sym.vis == 'export' and #sym.defs > 0 and not sym.module
       end) then
         out[#out + 1] = { file = path, name = name }
       end
     end
     for path in pairs(#out == 0 and pack_of(idx, file).merge_exports and idx.owners[name] or {}) do
-      if group_of(idx.files[path].lang) == group then
+      if langs.group(idx.files[path].lang) == group then
         out[#out + 1] = { file = path, name = name }
       end
     end
@@ -344,6 +376,9 @@ end)
 ---@field defs tsl.Location[]
 ---@field decl boolean nothing but declarations
 ---@field private? boolean
+---@field split? boolean top-level names: an import that leads elsewhere binds the name too
+---@field loose? boolean it may well be the same thing as another group: set through a local of unknown
+---  type, or declared for one of several definitions
 
 ---@class tsl.Links the groups of one name, and what its references are bound to
 ---@field groups table<string, tsl.Group>
@@ -385,36 +420,51 @@ end
 ---@return tsl.Links
 function Links.new(idx, name, all, pack)
   local self = setmetatable({ idx = idx, name = name, pack = pack, groups = {}, by_home = {}, memo = {}, embedded = {} }, Links)
+  local function define(loc)
+    local key = group_key(idx, loc, pack)
+    local group = self.groups[key]
+    if not group then
+      local member = loc.vis == 'member'
+      local shared = pack.merge_exports and not member and loc.vis ~= 'file'
+      group = {
+        key = key,
+        member = member,
+        file = not shared and loc.file or nil,
+        owner = member and loc.recv or nil,
+        own = loc.occ.own,
+        module = loc.sym.module,
+        defs = {},
+        decl = true,
+        private = loc.occ.private,
+      }
+      self.groups[key] = group
+      self.private = self.private or group.private
+      if member then
+        local at = home(idx, loc.file)
+        self.by_home[at] = self.by_home[at] or {}
+        table.insert(self.by_home[at], group)
+      end
+    end
+    table.insert(group.defs, loc)
+    group.decl = group.decl and loc.decl == true
+    group.loose = group.loose or loc.occ.at == 'val' and (loc.occ.own or ''):find('@') ~= nil
+    loc.group = group
+  end
+  local writes = {}
   for _, loc in ipairs(all) do
     if real_def(loc) then
-      local key = group_key(idx, loc, pack)
-      local group = self.groups[key]
-      if not group then
-        local member = loc.vis == 'member'
-        local shared = pack.merge_exports and not member and loc.vis ~= 'file'
-        group = {
-          key = key,
-          member = member,
-          file = not shared and loc.file or nil,
-          owner = member and loc.recv or nil,
-          own = loc.occ.own,
-          module = loc.sym.module,
-          defs = {},
-          decl = true,
-          private = loc.occ.private,
-        }
-        self.groups[key] = group
-        self.private = self.private or group.private
-        if member then
-          local at = home(idx, loc.file)
-          self.by_home[at] = self.by_home[at] or {}
-          table.insert(self.by_home[at], group)
-        end
+      if loc.occ.at == 'imp' and not pack.merge_exports then
+        writes[#writes + 1] = loc
+      else
+        define(loc)
       end
-      table.insert(group.defs, loc)
-      group.decl = group.decl and loc.decl == true
-      group.method = group.method or loc.kind == 'method' or loc.kind == 'function'
-      loc.group = group
+    end
+  end
+  for _, loc in ipairs(writes) do -- `module.name = v` in another file: a use, when the module has the name
+    if self:resolve(loc) == 'bound' then
+      loc.def = nil
+    else
+      define(loc)
     end
   end
   -- join members whose owner is declared in another file, and declarations with what they declare
@@ -434,6 +484,26 @@ function Links.new(idx, name, all, pack)
       end
     end
   end
+  for _, group in pairs(self.groups) do
+    if group.member and group.decl and not group.joined and pack.merge_exports and is_namespace(idx, group.file, group.owner) then
+      self:join_forward(group)
+    elseif not group.member then
+      -- `try: from fast import f / except ImportError: f = None`: both are the `f` of this file
+      for _, loc in ipairs(group.defs) do
+        for _, i in ipairs(loc.sym.imports or {}) do
+          local met = pack.merge_exports or false
+          for _, place in ipairs((locate(idx, loc.file, i))) do
+            local target = place.name and self:at(place)
+            met = met or target ~= nil
+            if target and target ~= root_of(group) then
+              root_of(group).joined = target
+            end
+          end
+          group.split = group.split or not met
+        end
+      end
+    end
+  end
   for _, loc in ipairs(all) do
     local how, res = nil, nil
     if loc.occ.embed then
@@ -449,7 +519,25 @@ function Links.new(idx, name, all, pack)
   return self
 end
 
+--- Join a declaration in a namespace (`namespace app { class Logger; }`) with the one definition in a
+--- namespace of that name: the file need not include it.
+function Links:join_forward(group)
+  local target
+  for _, other in pairs(self.groups) do
+    other = root_of(other)
+    if other ~= target and other.owner == group.owner and not other.decl and is_namespace(self.idx, other.file, other.owner) then
+      if target then
+        group.loose = true -- one of several
+        return
+      end
+      target = other
+    end
+  end
+  group.joined = target
+end
+
 --- Where else the owner of `group` is declared.
+---@param group { file: string, owner: string }
 ---@return tsl.Place[]
 function Links:owner_places(group)
   local places = vim.list_extend({}, (entity(self.idx, group.file, group.owner)))
@@ -464,22 +552,24 @@ function Links:owner_places(group)
 end
 
 --- The group of the members of `owner`, or of a class it is based on.
+---@param seen? table<string, true> owners asked already
 ---@return tsl.Group?
-function Links:member(file, owner, depth)
-  depth = depth or 1
+function Links:member(file, owner, seen)
+  seen = seen or {}
   local at = home(self.idx, file)
   local group = self.groups[at .. '\0' .. owner] or self.groups[at .. '\0.' .. owner]
-  if group or depth > MAX_DEPTH then
+  if group or seen[at .. '\0' .. owner] then
     return group and root_of(group)
   end
+  seen[at .. '\0' .. owner] = true
   local function through(places)
     for _, place in ipairs(places) do
       if place.name and not (place.file == file and place.name == owner) then
-        group = self:member(place.file, place.name, depth + 1)
+        group = self:member(place.file, place.name, seen)
       end
       -- a default import is the class the module exports
       for name in pairs(not place.name and self.idx.files[place.file].exports or {}) do
-        group = group or self:member(place.file, name, depth + 1)
+        group = group or self:member(place.file, name, seen)
       end
       if group then
         return group
@@ -496,7 +586,7 @@ function Links:member(file, owner, depth)
       end
     end
   end
-  group = not class and through(entity(self.idx, file, owner))
+  group = (not class or self.pack.merge_exports) and through(self:owner_places({ file = file, owner = owner }))
   for _, base in ipairs(not group and entry.bases and entry.bases[owner] or {}) do
     group = group or through(entity(self.idx, file, base))
   end
@@ -506,8 +596,20 @@ end
 --- The group of the top-level name in the module `file`, or of the member of the table it exports.
 ---@return tsl.Group?
 function Links:in_module(file, mod)
+  local group = self.pack.merge_exports and mod and self.groups[home(self.idx, file) .. '\0' .. mod] or self:exported(file)
+  if not group then
+    for _, place in ipairs((find(self.idx, file, self.name))) do
+      group = group or self:at(place)
+    end
+  end
+  return group and root_of(group)
+end
+
+--- The group of the top-level name in `file`, or of the member of the table it exports.
+---@return tsl.Group?
+function Links:exported(file)
   local at = home(self.idx, file)
-  local group = self.pack.merge_exports and mod and self.groups[at .. '\0' .. mod] or self.groups[at .. '\1']
+  local group = self.groups[at .. '\1']
   for _, owner in ipairs(vim.list_extend({ 'exports', '.exports' }, vim.tbl_keys(self.idx.files[file].exports or {}))) do
     group = group or self.groups[at .. '\0' .. owner]
   end
@@ -522,24 +624,24 @@ function Links:in_module(file, mod)
     end
     group = #tables == 1 and tables[1] or nil
   end
-  if not group then
-    for _, place in ipairs((find(self.idx, file, self.name))) do
-      group = group or self:at(place)
-    end
-  end
-  return group and root_of(group)
+  return group
 end
 
 --- The group of the name itself at a place an import leads to.
 ---@return tsl.Group?
 function Links:at(place)
-  local at = home(self.idx, place.file)
-  local group = place.owner and self:member(place.file, place.owner)
-    or self.groups[at .. '\1']
-    or self.pack.merge_exports and self.groups['\1']
-  for _, owner in ipairs(vim.list_extend({ 'exports', '.exports' }, vim.tbl_keys(self.idx.files[place.file].exports or {}))) do
-    group = group or self.groups[at .. '\0' .. owner]
+  if place.name ~= self.name then
+    return nil -- exported under another name: `from ._version import version as __version__`
   end
+  local group = place.owner and self:member(place.file, place.owner)
+  -- `mod prelude { pub use a::Name; }`
+  -- ponytail: any name the file has will do, not only those of the inline module
+  for _, other in ipairs(not group and place.owner and is_namespace(self.idx, place.file, place.owner) and find(self.idx, place.file, self.name) or {}) do
+    if not (other.file == place.file and other.owner == place.owner) then
+      group = group or self:at(other)
+    end
+  end
+  group = group or self:exported(place.file)
   return group and root_of(group) or nil
 end
 
@@ -555,7 +657,7 @@ function Links:candidates(loc)
   end
   local out, count = {}, 0
   for _, group in pairs(self.groups) do
-    local fits = group.member == member or loc.occ.self and group.member or member and self.embedded[group]
+    local fits = group.member == member or (loc.occ.self or self.pack.merge_exports) and group.member or member and self.embedded[group]
     if fits and not (group.private and group.file ~= loc.file) then
       group = root_of(group)
       count = count + (out[group] and 0 or 1)
@@ -589,9 +691,9 @@ function Links:resolve(loc)
   local function imported(i)
     local import = idx.files[file].imports[i]
     if import.alias and not import.item and import.name == name then
-      for path in pairs(index.resolve(idx, file, import.path)) do
+      for _, place in ipairs((locate(idx, file, i))) do
         -- `import A from './a'`: nearly always called what it is there
-        add(is_whole(idx, path, name) and root_of(self.groups[home(idx, path) .. '\1']) or nil)
+        add(is_whole(idx, place.file, name) and root_of(self.groups[home(idx, place.file) .. '\1']) or nil)
       end
       if next(found) then
         return
@@ -605,6 +707,8 @@ function Links:resolve(loc)
     for _, place in ipairs(places) do
       if not place.name then
         foreign = foreign or place.file -- a module
+      elseif place.name ~= name then
+        foreign = foreign or place.file .. '\0' .. place.name
       else
         foreign = not add(self:at(place)) and foreign or nil
       end
@@ -633,6 +737,17 @@ function Links:resolve(loc)
   return 'doubt'
 end
 
+--- Whether a member of `group` is written in the body of `owner`: `use Enum::*` brings the variants, not
+--- what an `impl` adds.
+local function in_body(idx, group, owner)
+  return vim.iter(group.defs):any(function(loc)
+    local sym = defined(idx, loc.file, owner)
+    return not sym or vim.iter(sym.defs):any(function(def)
+      return not def.range or def.range[1] <= loc.row and loc.row <= def.range[2]
+    end)
+  end)
+end
+
 --- A bare name that nothing in its file binds.
 function Links:free(loc)
   local idx, occ, pack = self.idx, loc.occ, self.pack
@@ -649,14 +764,22 @@ function Links:free(loc)
   end
   for _, import in ipairs(idx.files[loc.file].imports) do
     if not import.name then
+      local space = pack.merge_exports and import.path:match('[%w_]+$') -- `using namespace ns;`
+      if space and vim.iter((find(idx, loc.file, space))):any(function(place)
+        return is_namespace(idx, place.file, space)
+      end) then
+        local group = self:member(loc.file, space)
+        found[group or 0] = group and true or nil
+      end
       local files, rest = index.resolve_path(idx, loc.file, import.path)
       unknown = unknown or not next(files) and not pack.merge_exports -- `import java.util.*`
       for path in pairs(files) do
         local owner = rest[#rest] or import.path:match('[%w_$]+$') -- `use Enum::*`, `import static p.Class.*`
-        local group = owner and self:member(path, owner) or not rest[1] and self.groups[home(idx, path) .. '\1']
-        if not group and not rest[1] then
+        local group = owner and self:member(path, owner)
+        group = group and in_body(idx, group, owner) and group or not rest[1] and self.groups[home(idx, path) .. '\1']
+        if not group and (not rest[1] or is_namespace(idx, path, owner)) then
           for _, place in ipairs((find(idx, path, self.name))) do
-            group = group or not place.owner and self.groups[home(idx, place.file) .. '\1']
+            group = group or self:at(place)
           end
         end
         if group then
@@ -673,14 +796,26 @@ function Links:free(loc)
     if not group.member and has_globals(pack) and not group.module then
       found[root_of(group)], count = true, count + 1
     elseif group.member and occ.self or group.member and pack.merge_exports then
-      local owner = defined(idx, group.file, group.owner or '')
-      members = members or occ.self ~= nil or owner and owner.kind == 'namespace'
+      members = members or occ.self ~= nil or is_namespace(idx, group.file, group.owner or '')
     end
   end
   if count > 0 then
     return count == 1 and not unknown and 'bound' or 'weak', found
   end
   return members and 'doubt' or 'none', not members and 'free' or nil
+end
+
+--- Whether the project defines something called `name`.
+---@param vis? string only of this visibility
+function Links:named(name, vis)
+  for _, syms in pairs(self.idx.names[name] or {}) do
+    for _, sym in ipairs(syms) do
+      if #sym.defs > 0 and sym.vis ~= 'extern' and (not vis or sym.vis == vis) then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 --- A member reached through something.
@@ -711,8 +846,7 @@ function Links:reached(loc, add, found, import_id)
       for _, target in ipairs(names) do
         if target.name then
           add(self:member(target.file, target.name))
-          local thing = defined(idx, target.file, target.name)
-          sure = sure or thing ~= nil and thing.kind ~= 'var' and thing.kind ~= 'constant' and thing.kind ~= 'field'
+          sure = sure or is_type(idx, target.file, target.name)
         else
           add(self:in_module(target.file, target.mod))
           sure = true
@@ -750,6 +884,10 @@ function Links:reached(loc, add, found, import_id)
     if recv and not occ.own then
       local places, ext = entity(idx, file, recv)
       if ext or #places == 0 and occ.at == 'own' and not defined(idx, file, recv) and not owns(idx, file, recv) and not occ.self then
+        -- (`local conf = config.form`: `form` is a field, of something unknown)
+        if self:named(recv, 'member') then
+          return 'weak'
+        end
         return 'none', 'free\0' .. recv
       end
     end
@@ -758,11 +896,16 @@ function Links:reached(loc, add, found, import_id)
     for _, place in ipairs((entity(idx, file, recv))) do
       if place.name then
         add(self:member(place.file, place.name))
-        sure = true
+        sure = sure or is_type(idx, place.file, place.name)
       else
         add(self:in_module(place.file, place.mod))
         sure = true
       end
+    end
+    -- `other_crate::name` without a `use`
+    for path in pairs(not sure and idx.files[file].lang == 'rust' and index.resolve(idx, file, recv) or {}) do
+      add(self:in_module(path))
+      sure = true
     end
     if not next(found) and not self.pack.dir_package then -- `x.get` -> x.lua
       for key, group in pairs(self.groups) do
@@ -778,13 +921,8 @@ function Links:reached(loc, add, found, import_id)
       return 'doubt'
     end
     -- defined nowhere in the project: a standard library
-    local by_path = idx.names[recv] or {}
-    for _, syms in pairs(by_path) do
-      for _, sym in ipairs(syms) do
-        if #sym.defs > 0 and sym.vis ~= 'extern' then
-          return 'weak'
-        end
-      end
+    if self:named(recv) then
+      return 'weak'
     end
     return 'none', 'free\0' .. recv
   elseif occ.self then -- `name()`, a method of the classes around it or an imported one (Java)
@@ -894,7 +1032,8 @@ end
 ---@param bufnr integer
 ---@param analysis tsl.Analysis
 ---@param cb fun(idx: tsl.Index)
-local function with_index(bufnr, analysis, cb)
+---@param fresh? boolean see index.update
+local function with_index(bufnr, analysis, cb, fresh)
   local file, root = index.path(bufnr), index.root(bufnr)
   -- an injected tree (script block, fenced code) is not part of the index
   if not root or analysis ~= locals.get(bufnr) then
@@ -903,7 +1042,7 @@ local function with_index(bufnr, analysis, cb)
   index.update(root, function(idx)
     -- the buffer may not be indexed (outside the root, no parser for its extension)
     cb(idx.files[file] and idx or index.single(analysis, file))
-  end)
+  end, fresh)
 end
 
 --- Namespaces of two symbols: `module` and `import` hold the plain names of a file as others see them,
@@ -920,7 +1059,8 @@ end
 ---@param pos integer[]
 ---@param cb fun(occ?: tsl.Occ, analysis?: tsl.Analysis, locs?: tsl.Location[], idx?: tsl.Index, links?: tsl.Links)
 ---@param defs_only? boolean leave out the references in other files
-local function linked(bufnr, pos, cb, defs_only)
+---@param fresh? boolean see index.update
+local function linked(bufnr, pos, cb, defs_only, fresh)
   local occ, analysis = origin(bufnr, pos)
   if not occ or not analysis then
     return cb(nil, analysis)
@@ -933,17 +1073,19 @@ local function linked(bufnr, pos, cb, defs_only)
 
   with_index(bufnr, analysis, function(idx)
     local pack = langs.get(analysis.lang)
-    local group = group_of(analysis.lang)
+    local group = langs.group(analysis.lang)
     local member = sym.vis == 'member'
     local all = {}
     for path, syms in pairs(idx.names[sym.name] or {}) do
       local lang = idx.files[path].lang
-      if group_of(lang) == group then
+      if langs.group(lang) == group then
         -- members and top-level names only mix where `mod.name` reaches a top-level name
         collect(all, path, path == file and bufnr or nil, vim.tbl_filter(function(s)
           return (pack.qualified or (s.vis == 'member') == member)
             and index.shared(s, path, lang)
-            and same_ns(s.ns, sym.ns, lang == analysis.lang)
+            and (same_ns(s.ns, sym.ns, lang == analysis.lang)
+              -- Rust: `use` imports a name from every namespace
+              or s.ns == 'macro' and sym.imports ~= nil or sym.ns == 'macro' and s.imports ~= nil)
         end, syms), defs_only and path ~= file and function(o)
           return o.def or o.embed ~= nil
         end or nil)
@@ -960,7 +1102,7 @@ local function linked(bufnr, pos, cb, defs_only)
     end
     local locs, links = narrow(all, start, idx, pack)
     cb(occ, analysis, sorted(locs, file), idx, links)
-  end)
+  end, fresh)
 end
 
 --- Definitions among `locs`, split into real definitions, declarations and imports.
@@ -1073,7 +1215,19 @@ function M.definition(bufnr, pos, cb)
     if #defs == 0 and #decls == 0 and idx then
       defs = followed(idx)
     end
-    cb(#defs > 0 and defs or #decls > 0 and decls or imports)
+    -- `export { a as b } from './m'` defines `b`, for what `a` is
+    for n, loc in ipairs(idx and defs or {}) do
+      for i, other in ipairs(idx.files[loc.file].imports) do
+        if other.as == loc.name then
+          local out = follow(idx, loc.file, i)
+          defs[n] = #out > 0 and out[1] or loc
+        end
+      end
+    end
+    local own = vim.tbl_filter(function(loc) -- other files import it as well
+      return loc.file == file
+    end, imports)
+    cb(#defs > 0 and defs or #decls > 0 and decls or #own > 0 and own or imports)
   end, true)
 end
 
@@ -1174,19 +1328,16 @@ local function captures(analysis, locs, sym, new_name)
   return false
 end
 
---- The analysis of a file, when the word `needle` occurs in it at all.
+--- The analysis of a file as it is in the editor, when the word `needle` occurs in it at all.
 ---@param idx tsl.Index
 ---@param file string
----@param bufnr integer?
 ---@param needle string
-local function analysis_of(idx, file, bufnr, needle)
-  local text = table.concat(M.read_lines(file, bufnr, 0, 1e7), '\n')
+local function analysis_of(idx, file, needle)
+  local text = table.concat(M.read_lines(file, nil, 0, 1e7), '\n')
   if not text:find(needle, 1, true) then
     return nil
-  elseif bufnr then
-    return locals.get(bufnr)
   end
-  local ok, analysis = pcall(index.analyze_file, file, idx.files[file].lang)
+  local ok, analysis = pcall(index.analyze_text, text, idx.files[file].lang)
   return ok and analysis or nil
 end
 
@@ -1212,6 +1363,9 @@ local function left_behind(links, weak)
     end
     return seen
   end
+  local function anonymous(group)
+    return not group.owner or group.owner == '' or group.owner:find('^@') ~= nil
+  end
   local function has_bases(group)
     return idx.files[group.file].bases[group.owner] ~= nil
   end
@@ -1232,8 +1386,9 @@ local function left_behind(links, weak)
   for _, group in pairs(links.groups) do
     local other = group.member and not links.targets[root_of(group)]
     for target in pairs(other and links.targets or {}) do
-      local anonymous = not group.owner or group.owner == '' or group.owner:find('^@')
-      if target.member and (weak or anonymous or target.owner and related(target, group)) then
+      -- (`e.name = v` on a local `e` of unknown type)
+      local open = anonymous(group) or anonymous(target) or group.loose or target.loose
+      if target.member and (weak or open or related(target, group)) then
         count = count + #group.defs
         break
       end
@@ -1258,10 +1413,10 @@ function M.rename(bufnr, pos, new_name, cb)
     if new_name == sym.name then
       return cb('That is already its name')
     end
-    if not new_name:find(pack.ident or '^[%a_\128-\255][%w_\128-\255]*$') or (new_name:sub(1, 1) == '#') ~= (sym.name:sub(1, 1) == '#') then
+    if not langs.is_name(pack, new_name) or (new_name:sub(1, 1) == '#') ~= (sym.name:sub(1, 1) == '#') then
       return cb(('"%s" is not a valid name'):format(new_name))
     end
-    if (' ' .. (pack.keywords or '') .. ' '):find(' ' .. new_name .. ' ', 1, true) then
+    if langs.is_keyword(pack, new_name) then
       return cb(('"%s" is a reserved word'):format(new_name))
     end
 
@@ -1283,6 +1438,11 @@ function M.rename(bufnr, pos, new_name, cb)
       return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, vim.tbl_count(links.targets)))
     elseif links and links.unsure == 'doubt' then
       return cb(('It is not certain what "%s" is here; rename it from its definition'):format(sym.name))
+    end
+    for _, group in pairs(links and links.groups or {}) do
+      if group.split and links.targets[root_of(group)] then -- `try: import a / except ImportError: a = None`
+        return cb(('"%s" is also the name of something imported; not renaming'):format(sym.name))
+      end
     end
 
     local edits, skipped, by_file = {}, #outside, {}
@@ -1319,7 +1479,7 @@ function M.rename(bufnr, pos, new_name, cb)
         for path, syms in pairs(idx.names[new_name] or {}) do
           for _, s in ipairs(syms) do
             local near = shared or home(idx, path) == home(idx, group.file or path)
-            if s.vis == 'export' and near and group_of(idx.files[path].lang) == group_of(analysis.lang) and same_ns(s.ns, sym.ns, true) then
+            if s.vis == 'export' and near and langs.group(idx.files[path].lang) == langs.group(analysis.lang) and same_ns(s.ns, sym.ns, true) then
               return cb(('"%s" already exists in %s'):format(new_name, vim.fn.fnamemodify(path, ':~:.')))
             end
           end
@@ -1329,14 +1489,14 @@ function M.rename(bufnr, pos, new_name, cb)
     for path, list in pairs(by_file) do
       local here = path == file
       -- ponytail: each edited file with the new name in it is parsed once more, on the main loop
-      local other = here and analysis or idx and analysis_of(idx, path, nil, new_name)
+      local other = here and analysis or idx and analysis_of(idx, path, new_name)
       if other and captures(other, list, here and sym or nil, new_name) then
         return cb(('"%s" is already used in the same scope%s'):format(new_name, here and '' or ' in ' .. vim.fn.fnamemodify(path, ':~:.')))
       end
     end
 
     cb(nil, edits, skipped)
-  end)
+  end, false, true)
 end
 
 ---@class tsl.Call

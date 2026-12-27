@@ -331,8 +331,7 @@ local function extract(bufnr, range, name)
   while not name or n > 1 and taken(analysis, name) do
     name, n = 'extracted' .. (n > 1 and n or ''), n + 1 -- no name given: the first free placeholder
   end
-  local keyword = (' ' .. (pack.keywords or '') .. ' '):find(' ' .. name .. ' ', 1, true)
-  if keyword or not name:find(pack.ident or '^[%a_\128-\255][%w_\128-\255]*$') then
+  if langs.is_keyword(pack, name) or not langs.is_name(pack, name) then
     return nil, name .. ' is not a usable name'
   elseif taken(analysis, name) then
     return nil, name .. ' is already used in this file'

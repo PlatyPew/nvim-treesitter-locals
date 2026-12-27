@@ -35,7 +35,10 @@ local ecma = [[
   (method_definition name: (private_property_identifier) @local.definition.method)
   (pair key: (property_identifier) @local.definition.field)
   (assignment_expression left: (member_expression
-    object: (_) @_e (#any-of? @_e "exports" "module.exports")
+    object: (_) @_e (#eq? @_e "module.exports")
+    property: (property_identifier) @local.definition.field))
+  (assignment_expression left: (member_expression
+    object: (identifier)
     property: (property_identifier) @local.definition.field))
   (assignment_expression left: (member_expression
     object: (member_expression property: (property_identifier) @_p (#eq? @_p "prototype"))
@@ -62,7 +65,7 @@ local imports = [[
     ])
     source: (string) @import.path)
   (export_statement
-    (export_clause (export_specifier name: (_) @import.name))
+    (export_clause (export_specifier name: (_) @import.name alias: (_)? @import.as))
     source: (string) @import.path)
   (export_statement (namespace_export (identifier) @import.alias) source: (string) @import.path)
   (assignment_expression left: (_) @_l right: [(identifier) (object)] @export (#eq? @_l "module.exports"))
@@ -162,11 +165,11 @@ local function is_freeze(args, source)
 end
 
 --- What is known about the tree of `node`, kept for the last tree: the hooks ask for every name.
-local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string> }
+local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string>, blocks: table<string, table<string, table<string, true>>> }
 local function tree_info(node)
   local root = node:tree():root()
   if not (last.root and last.root:equal(root)) then
-    last = { root = root, spaces = {}, paths = {}, owners = {} }
+    last = { root = root, spaces = {}, paths = {}, owners = {}, blocks = {} }
   end
   return last
 end
@@ -273,13 +276,76 @@ local function prototype_owner(node, source)
   end
 end
 
---- Whether a variable's value is another module: `require('m')`, `await import('m')`.
+--- The objects, functions and classes the statements of `block` declare, each with the names of its members.
+local function declared(block, source)
+  local blocks, id = tree_info(block).blocks, block:id()
+  if blocks[id] then
+    return blocks[id]
+  end
+  local out = {}
+  blocks[id] = out
+  local function declare(name, value)
+    while value and WRAPPER[value:type()] do
+      value = value:named_child(0)
+    end
+    local t = value and value:type() or ''
+    -- (the members of `const a: T = {}` are those of `T`)
+    if name and (FUNCTION[t] or t:find('^class') or t:find('^abstract_class') or t == 'object' and owner(value, source) == text(name, source)) then
+      local members = {}
+      for member in (t == 'object' and value or value:field('body')[1] or value):iter_children() do
+        local key = member:field('key')[1] or member:field('name')[1] or member:field('property')[1]
+        if key then
+          members[text(key, source)] = true
+        end
+      end
+      out[text(name, source)] = members
+    end
+  end
+  for stmt in block:iter_children() do
+    stmt = stmt:type() == 'export_statement' and stmt:field('declaration')[1] or stmt
+    if stmt:type() == 'lexical_declaration' or stmt:type() == 'variable_declaration' then
+      for decl in stmt:iter_children() do
+        declare(decl:field('name')[1], decl:field('value')[1])
+      end
+    else
+      declare(stmt:field('name')[1], stmt)
+    end
+  end
+  return out
+end
+
+--- Whether `a.name = value` at `target` adds a member to `a`, rather than set one it has.
+-- ponytail: only next to the declaration of `a`, not in a nested block or function: there a
+-- parameter may have that name; needs a lookup of `a` in the scopes.
+local function adds_member(target, name, source)
+  local object = text(target:field('object')[1], source)
+  if object == 'exports' then
+    return true
+  end
+  local stmt = target:parent()
+  while stmt:type() == 'assignment_expression' do -- `a.x = a.y = value`
+    stmt = stmt:parent()
+  end
+  local members = stmt:type() == 'expression_statement' and declared(stmt:parent(), source)[object]
+  if not members or members[name] then
+    return false
+  end
+  members[name] = true
+  return true
+end
+
+--- Whether a variable's value is another module: `require('m')`, `await import('m')`. Of a computed
+--- path nothing is known: `require(path.join(dir, 'm'))` is a value like any other.
 local function is_require(value, source)
   if value and value:type() == 'await_expression' then
     value = value:named_child(0)
   end
   local fn = value and value:type() == 'call_expression' and value:field('function')[1]
-  return fn and (fn:type() == 'import' or fn:type() == 'identifier' and text(fn, source) == 'require')
+  if fn and (fn:type() == 'import' or fn:type() == 'identifier' and text(fn, source) == 'require') then
+    local path = value:field('arguments')[1]:named_child(0)
+    return path ~= nil and (path:type() == 'string' or path:type() == 'template_string')
+  end
+  return false
 end
 
 --- Where a `var` is bound: its function (next to the parameters) or the file, not its block.
@@ -360,6 +426,9 @@ return {
     local parent = node:parent()
     local ptype = parent:type()
     if MEMBER[node:type()] then
+      if ptype == 'member_expression' and parent:field('object')[1]:type() == 'identifier' and not adds_member(parent, name, source) then
+        return false
+      end
       -- `key: () => {}`, `field = function () {}`, `exports.name = function () {}`
       -- (an enum body is not asked: it can have thousands of children)
       local value = ptype ~= 'enum_body' and parent:field('value')[1] or ptype == 'member_expression' and parent:parent():field('right')[1]
@@ -476,6 +545,10 @@ return {
       return { ns = 'label' }
     elseif ptype == 'jsx_namespace_name' or (ptype:find('^jsx_.*_element$') and name:find('^%l')) then
       return false -- `<svg:rect xlink:href>`, `<form>`: an intrinsic element names no variable
+    elseif ptype == 'jsx_attribute' then
+      local tag = parent:parent():field('name')[1]
+      -- `<button disabled>`: nor is its attribute a prop of the project
+      return not (tag and tag:type() ~= 'member_expression' and text(tag, source):find('^%l')) and nil
     elseif ntype == 'type_identifier' then
       local module = ptype == 'nested_type_identifier' and is_field(node, 'name') and parent:field('module')[1]
       return module and { member = true, recv = last_name(module, source) } or nil
@@ -506,11 +579,24 @@ return {
       end
       return class and { member = true, recv = class } or nil
     end
-    -- `module.exports = a`, `module.exports = { a }`
+    -- `module.exports = a`, `module.exports = { a }`, `export default { a }`
     local assign = ptype == 'object' and parent:parent() or parent
+    if assign:type() == 'export_statement' then
+      return { export = true }
+    end
     local left = assign:type() == 'assignment_expression' and assign:field('left')[1]
     if left and not left:equal(node) and text(left, source) == 'module.exports' then
       return { export = true }
+    end
+    -- `const api = { get }` also defines the member `get` of `api`. A literal of a known type only
+    -- uses the member of that type, and one without a name has nobody to reach it through.
+    local key = ntype == 'shorthand_property_identifier' and owner(parent, source) or '@'
+    local holder = not key:find('^@') and parent or nil
+    while holder and holder:type() ~= 'variable_declarator' do
+      holder = holder:parent()
+    end
+    if holder and key:match('^[^.]+') == text(holder:field('name')[1], source) then
+      return { key = key }
     end
   end,
 }

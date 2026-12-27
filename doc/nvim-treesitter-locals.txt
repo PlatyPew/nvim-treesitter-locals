@@ -159,6 +159,8 @@ another definition it leaves them alone and tells you how many.
   them, otherwise the import that brings the name into the file.
 - Imports are followed to the file they name, so an alias or imported name
   finds the right file even when several files define the name.
+  `tsconfig.json` is not read: `@/lib/x` and `~/lib/x` match files whose
+  path ends in `lib/x`.
 - Call hierarchy groups references by the function they sit in. Every use
   counts, not only calls.
 - Signature help shows the text of the declaration. Among overloads it

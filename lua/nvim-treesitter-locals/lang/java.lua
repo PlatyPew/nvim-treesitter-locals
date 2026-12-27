@@ -72,6 +72,53 @@ local function declared_type(node, name)
   end
 end
 
+local open = {} ---@type table<string, table<string, true>> names of the members that are not private, by body
+
+---@param decl TSNode
+---@return boolean
+local function says_private(decl)
+  local modifiers = decl:child(0)
+  if modifiers and modifiers:type() == 'modifiers' then
+    for word in modifiers:iter_children() do
+      if word:type() == 'private' then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+--- Whether a member is private, and so is everything else of its name in the type: the core links
+--- a field, its accessor and all overloads as one (`private int size; public int size()`).
+---@param node TSNode its name
+---@param name string
+---@param source integer|string
+---@return boolean
+local function is_private(node, name, source)
+  local decl = node:parent()
+  decl = decl:type() == 'variable_declarator' and decl:parent() or decl
+  if not says_private(decl) then
+    return false
+  end
+  local body = decl:parent()
+  local names = open[body:id()]
+  if not names then
+    names = {}
+    for member in body:iter_children() do
+      if not says_private(member) then
+        for _, declarator in ipairs(#member:field('declarator') > 0 and member:field('declarator') or { member }) do
+          local id = declarator:field('name')[1]
+          if id then
+            names[vim.treesitter.get_node_text(id, source)] = true
+          end
+        end
+      end
+    end
+    open[body:id()] = names
+  end
+  return not names[name]
+end
+
 -- types whose `case` labels are constants looked up like any other name
 local CONSTANT_TYPES = {}
 for name in ('byte char short int long Byte Character Short Integer Long String'):gmatch('%a+') do
@@ -193,7 +240,7 @@ return {
 
   scope = function(node)
     if node:tree() ~= tree then
-      declared, tree = {}, node:tree()
+      declared, open, tree = {}, {}, node:tree()
     end
     declared[node:id()] = {}
   end,
@@ -202,6 +249,7 @@ return {
     local parent = node:parent()
     local ptype = parent:type()
     local rule = context(node, source)
+    rule.private = is_private(node, name, source)
     if kind == 'namespace' then
       return false -- `package foo;` defines nothing in this file
     elseif kind == 'import' then

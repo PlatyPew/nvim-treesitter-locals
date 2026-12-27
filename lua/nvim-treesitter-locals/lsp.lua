@@ -254,7 +254,8 @@ local function server(dispatchers)
     else
       local uri = params.textDocument and params.textDocument.uri or params.item and params.item.uri
       local bufnr = uri and vim.uri_to_bufnr(uri) or api.nvim_get_current_buf()
-      if M.has_server(bufnr, method) then
+      -- a server may rename without a prepare step; two of us would ask for the new name twice
+      if M.has_server(bufnr, method == 'textDocument/prepareRename' and 'textDocument/rename' or method) then
         reply(nil)
       else
         local ok, err = pcall(handlers[method], bufnr, params, reply)

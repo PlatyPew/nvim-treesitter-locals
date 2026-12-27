@@ -90,21 +90,38 @@ local function only_keywords(path)
 end
 
 --- Modules have their own namespace: the start of a path is a module before anything else of that
---- name (`fn lex` next to `mod lex;`), and then a type or an import.
-local function in_path(node, rule)
+--- name (`fn lex` next to `mod lex;`), and then a type or an import. A lower-case name further on
+--- (`crate::lex::x`) is a module only, so without `fallback`.
+local function in_path(node, source, rule)
   local parent = node:parent()
   local ptype = parent:type()
-  if
-    is_field(node, 'path')
-    or ptype == 'scoped_identifier' and is_field(parent, 'path')
-    or ptype == 'use_declaration'
-    or ptype == 'use_wildcard'
-  then
+  local last = ptype == 'scoped_identifier' and is_field(parent, 'path') and parent or node
+  if last == parent or is_field(node, 'path') or ptype == 'use_declaration' or ptype == 'use_wildcard' then
     rule = rule or {}
-    rule.ns, rule.fallback = 'mod', true
+    local item = last:parent():type() == 'use_as_clause' -- `a::b as c`: `b` may be anything
+    rule.ns, rule.fallback = 'mod', not rule.member or item or not text(node, source):find('^%l')
   end
   return rule
 end
+
+--- `(#use-path! @path)`: the path as it is written at the top of the file, with what stands in front of
+--- the `use` lists around it, and without the `super` that only leaves an inline module.
+vim.treesitter.query.add_directive('use-path!', function(match, _, source, pred, metadata)
+  local node = match[pred[2]][1]
+  local path, up = text(node, source), node:parent()
+  while up do
+    local ptype = up:type()
+    local prefix = ptype == 'use_list' and up:parent():field('path')[1]
+    if prefix then
+      path = text(prefix, source) .. '::' .. path
+    elseif ptype == 'mod_item' then
+      path = path:gsub('^super', 'self'):gsub('^self::super', 'super')
+    end
+    up = up:parent()
+  end
+  -- `use Enum::A`: a type, not a crate or a file
+  metadata[pred[2]] = { text = path:find('^%u') and 'self::' .. path or path }
+end, { force = true })
 
 ---@type tsl.Pack
 return {
@@ -143,28 +160,30 @@ return {
     (use_list (scoped_identifier name: (identifier) @local.definition.import))
     (extern_crate_declaration alias: (identifier) @local.definition.import)
   ]],
-  -- the last path segment is tried as a file, then as an item of the file before it
+  -- the path is the one in front of the name: `use a::b` is `use a::{b}`, and `b` may be a file, an
+  -- item of `a`, or both
   imports = [[
-    (use_declaration argument: (scoped_identifier name: (identifier) @import.name) @import.path)
-    (use_list (scoped_identifier name: (identifier) @import.name) @import.path)
-    (use_as_clause path: (scoped_identifier name: (identifier) @import.item) @import.path alias: (identifier) @import.name)
-    (scoped_use_list path: (_) @import.path list: (use_list [
+    ((scoped_identifier path: (_) @import.path name: (identifier) @import.name) @_use
+      (#has-parent? @_use use_declaration use_list) (#use-path! @import.path))
+    ((use_as_clause path: (scoped_identifier path: (_) @import.path name: (identifier) @import.item) alias: (identifier) @import.name)
+      (#use-path! @import.path))
+    ((scoped_use_list path: (_) @import.path list: (use_list [
       (identifier) @import.name
       (use_as_clause path: (identifier) @import.item alias: (identifier) @import.name)
       (use_as_clause path: (self) alias: (identifier) @import.alias)
-    ]))
+    ])) (#use-path! @import.path))
     (use_declaration argument: (use_list [
       (identifier) @import.path @import.name
       (use_as_clause path: (identifier) @import.path alias: (identifier) @import.alias)
     ]))
     ; `use a::b::{self}` binds `b`
-    (scoped_use_list path: [
+    ((scoped_use_list path: [
       (identifier) @import.path @import.name
       (scoped_identifier name: (identifier) @import.name) @import.path
-    ] list: (use_list (self)))
+    ] list: (use_list (self))) (#use-path! @import.path))
     (use_declaration argument: (identifier) @import.path @import.name)
     (use_declaration argument: (use_as_clause path: (identifier) @import.path alias: (identifier) @import.alias))
-    (use_wildcard (_) @import.path)
+    ((use_wildcard (_) @import.path) (#use-path! @import.path))
     (mod_item name: (identifier) @import.path @import.name !body)
     (extern_crate_declaration name: (identifier) @import.path @import.name !alias)
     (extern_crate_declaration name: (identifier) @import.path alias: (identifier) @import.alias)
@@ -241,6 +260,9 @@ return {
     if list and list:type() == 'declaration_list' then
       rule.recv = owner(list, source)
     end
+    -- items reach other files through `use` or a path only: a `Result` nothing binds is the one of std.
+    -- (a macro is the exception, `#[macro_export]` and `#[macro_use]` need no `use`)
+    rule.module = true
     return rule
   end,
 
@@ -263,7 +285,7 @@ return {
         if parent:parent():type() == 'macro_invocation' and only_keywords(path) then
           return { ns = 'macro' } -- `crate::m!()`
         end
-        return in_path(node, relative(node, path, source) or { member = true, recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$') })
+        return in_path(node, source, relative(node, path, source) or { member = true, recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$') })
       end
     elseif ptype == 'field_expression' and is_field(node, 'field') then
       local value = parent:field('value')[1]
@@ -298,7 +320,7 @@ return {
         local rule = relative(node, path, source)
           or { member = true, recv = recv and text(recv, source) == 'Self' and self_type(node, source) or nil }
         if after == '::' then
-          rule.ns, rule.fallback = 'mod', true
+          rule.ns, rule.fallback = 'mod', not rule.member or not name:find('^%l')
         end
         return rule
       elseif after == '::' then
@@ -311,8 +333,8 @@ return {
     local prefix = top:type() == 'use_list' and top:parent():field('path')[1]
     if prefix then
       prefix = text(prefix, source)
-      return in_path(node, relative(node, prefix, source) or { member = true, recv = prefix:match('[%w_]+$') })
+      return in_path(node, source, relative(node, prefix, source) or { member = true, recv = prefix:match('[%w_]+$') })
     end
-    return in_path(node)
+    return in_path(node, source)
   end,
 }

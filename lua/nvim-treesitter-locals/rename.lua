@@ -39,7 +39,11 @@ function M.smart_rename_ts(bufnr)
         files[loc.file] = true
       end
       local edit = require('nvim-treesitter-locals.lsp').workspace_edit(locs, new_name)
-      vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
+      if api.nvim_buf_get_name(bufnr) == '' then -- no URI leads back to it, and nothing else uses it
+        vim.lsp.util.apply_text_edits(select(2, next(edit.changes)), bufnr, 'utf-8')
+      else
+        vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
+      end
       require('nvim-treesitter-locals.ui').renamed(#locs, vim.tbl_count(files), skipped)
     end)
   end)

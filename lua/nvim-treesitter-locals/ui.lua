@@ -23,19 +23,27 @@ function M.show(locs, title)
   elseif #locs == 1 then
     return M.jump(locs[1])
   end
-  local items = vim.lsp.util.locations_to_items(vim.tbl_map(function(loc)
-    return {
-      uri = loc.bufnr and vim.uri_from_bufnr(loc.bufnr) or vim.uri_from_fname(loc.file),
-      range = { start = { line = loc.row, character = loc.col }, ['end'] = { line = loc.row, character = loc.end_col } },
-    }
-  end, locs), 'utf-8')
+  local items
+  if locs[1].file == '' then -- an unnamed buffer: all of them are in it, and no URI leads back to it
+    items = vim.tbl_map(function(loc)
+      local line = api.nvim_buf_get_lines(loc.bufnr, loc.row, loc.row + 1, false)[1]
+      return { bufnr = loc.bufnr, lnum = loc.row + 1, col = loc.col + 1, end_col = loc.end_col + 1, text = line }
+    end, locs)
+  else
+    items = vim.lsp.util.locations_to_items(vim.tbl_map(function(loc)
+      return {
+        uri = loc.bufnr and vim.uri_from_bufnr(loc.bufnr) or vim.uri_from_fname(loc.file),
+        range = { start = { line = loc.row, character = loc.col }, ['end'] = { line = loc.row, character = loc.end_col } },
+      }
+    end, locs), 'utf-8')
+  end
 
   local snacks = rawget(_G, 'Snacks')
   if snacks and snacks.picker then
     snacks.picker({
       title = title,
       items = vim.tbl_map(function(item)
-        return { text = item.filename .. ' ' .. item.text, file = item.filename, pos = { item.lnum, item.col - 1 }, line = item.text }
+        return { text = (item.filename or '') .. ' ' .. item.text, file = item.filename, buf = item.bufnr, pos = { item.lnum, item.col - 1 }, line = item.text }
       end, items),
       format = 'file',
       preview = 'file',

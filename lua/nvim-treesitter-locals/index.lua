@@ -29,7 +29,7 @@ local M = {}
 ---@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
 
-local VERSION = 6 -- bump when the stored shape or the analysis changes
+local VERSION = 8 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -369,6 +369,13 @@ function M.analyze_file(path, lang)
   local f = assert(io.open(path, 'rb'))
   local text = f:read('*a')
   f:close()
+  return M.analyze_text(text, lang)
+end
+
+---@param text string
+---@param lang string
+---@return tsl.Analysis?
+function M.analyze_text(text, lang)
   local parser = ts.get_string_parser(text, lang)
   return locals.analyze(parser:parse()[1]:root(), text, lang)
 end
@@ -376,7 +383,8 @@ end
 --- Bring the index of `root` up to date, then call `cb` with it.
 ---@param root string
 ---@param cb fun(index: tsl.Index)
-function M.update(root, cb)
+---@param fresh? boolean look at the disk even when that was done a moment ago: positions become edits
+function M.update(root, cb, fresh)
   local index = get(root)
   index.waiters[#index.waiters + 1] = cb
   if index.updating then
@@ -403,7 +411,7 @@ function M.update(root, cb)
     end
   end
 
-  if index.checked and uv.now() - index.checked < RECHECK_MS then
+  if not fresh and index.checked and uv.now() - index.checked < RECHECK_MS then
     return finish()
   end
 
@@ -471,7 +479,7 @@ function M.update(root, cb)
         index.dirty = true
       end
       if i <= #queue then
-        vim.schedule(step)
+        vim.defer_fn(step, 0) -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
       else
         index.checked = uv.now()
         finish()
@@ -483,7 +491,8 @@ end
 
 -- File names that stand for their directory, and path parts that carry no name.
 local DIR_MODULES = { init = true, index = true, mod = true, __init__ = true }
-local NO_NAME = { [''] = true, ['.'] = true, ['..'] = true, crate = true, self = true, super = true }
+-- (`@/lib/x`, `~/lib/x`: by convention the source directory of a JavaScript project)
+local NO_NAME = { ['@'] = true, ['~'] = true, crate = true, self = true, super = true }
 
 --- The name a file is usually imported under: `util` for util.lua and for util/init.lua.
 ---@param path string
@@ -566,12 +575,11 @@ local function resolve(index, from, import_path)
   local m = modules_of(index)
   local lang = index.files[from] and index.files[from].lang or lang_of(from) or ''
   local pack = langs.get(lang)
-  local group = pack.group or lang
+  local group = langs.group(lang)
   local here = vim.fs.dirname(from)
 
   local function same_group(path)
-    local other = index.files[path].lang
-    return (langs.get(other).group or other) == group
+    return langs.group(index.files[path].lang) == group
   end
   local function set(paths)
     local out = {}
@@ -650,18 +658,31 @@ local function resolve(index, from, import_path)
     else
       starts = { own, here, crate_root() }
     end
-    if first ~= 'crate' and first ~= 'self' and first ~= 'super' then
-      local crate = manifest(index, here, 'Cargo.toml', '%[package%].-name%s*=%s*"([^"]+)"')
-      if crate and crate:gsub('-', '_') == wanted[1] then
+    local rooted = first == 'crate' or first == 'self' or first == 'super'
+    -- ponytail: a library under the name of its package; `[lib] name` and `path` are not read
+    for _, lib in ipairs(not rooted and m.base['lib.rs'] or {}) do
+      local crate, dir = manifest(index, vim.fs.dirname(lib), 'Cargo.toml', '%[package%].-name%s*=%s*"([^"]+)"')
+      if crate and crate:gsub('-', '_') == wanted[1] and (lib == dir .. '/src/lib.rs' or lib == dir .. '/lib.rs') then
         table.remove(wanted, 1)
-        starts, first = { crate_root() }, 'crate'
+        starts, rooted = { vim.fs.dirname(lib) }, true
+        break
       end
     end
-    local rooted = first == 'crate' or first == 'self' or first == 'super'
+    --- The file a crate starts with. A package can hold two crates, and a module does not say
+    --- whose it is: both.
+    local function crate_file(dir)
+      local lib = index.files[dir .. '/lib.rs'] and dir .. '/lib.rs'
+      local main = index.files[dir .. '/main.rs'] and dir .. '/main.rs'
+      if lib and main and first == 'crate' and from ~= lib and from ~= main then
+        return { [lib] = true, [main] = true }
+      end
+      local file = first == 'crate' and from == main and main or lib or main
+      return file and { [file] = true }
+    end
     for _, start in ipairs(starts) do
       for n = #wanted, rooted and 0 or 1, -1 do
         local path = table.concat(vim.list_extend({ start }, wanted, 1, n), '/')
-        local found = exact(path) or n == 0 and (exact(path .. '/main') or exact(path .. '/lib'))
+        local found = exact(path) or n == 0 and crate_file(path)
         if found and (rooted or not found[from]) then
           return found, vim.list_slice(wanted, n + 1)
         end
@@ -670,8 +691,10 @@ local function resolve(index, from, import_path)
     local here_too = (index.names[wanted[1]] or {})[from]
     if rooted then
       return {}
-    elseif #wanted > 1 and here_too and vim.iter(here_too):any(function(sym)
-      return #sym.defs > 0 -- (`std` itself is a name used in the file)
+    elseif here_too and vim.iter(here_too):any(function(sym)
+      return vim.iter(sym.defs):any(function(def) -- (`std` itself is a name used in the file)
+        return not def.imp or index.files[from].imports[def.imp].path ~= import_path
+      end)
     end) then
       return { [from] = true }, wanted -- `use Enum::*`
     end
@@ -690,7 +713,7 @@ local function resolve(index, from, import_path)
   -- a file by its name: sub/util.zig, "lib/list.h"
   local ext = import_path:match('%.([%w_+-]+)$')
   local ext_of = ext and lang_of('x.' .. ext)
-  if ext_of and (langs.get(ext_of).group or ext_of) == group then
+  if ext_of and langs.group(ext_of) == group then
     for _, dir in ipairs({ here, index.root }) do
       local path = vim.fs.normalize(dir .. '/' .. import_path)
       if index.files[path] then
@@ -727,20 +750,23 @@ local function resolve(index, from, import_path)
       local best, score = {}, { -1, 0 }
       for _, cand in ipairs(m[kind][wanted[n]] or {}) do
         local dir = cand.dir or vim.fs.dirname(cand.path)
-        local ok = ends_with(cand.parts) and (cand.path ~= from or n < #wanted) and (cand.dir or same_group(cand.path))
+        -- Lua looks a name up from `lua/`, whoever asks
+        local rooted = group == 'lua' and cand.parts[#cand.parts - n] == 'lua'
+        -- (`import json` in json.py means another one)
+        local ok = ends_with(cand.parts) and (cand.path ~= from or #wanted > 1 or rooted) and (cand.dir or same_group(cand.path))
         if ok and #cand.parts > n then
           -- a file of a package is not found by its bare name, but for scripts next to it
           local prefix = index.root .. '/' .. table.concat(cand.parts, '/', 1, #cand.parts - n)
           ok = prefix == here or not (m.stem[prefix .. '/__init__'] or m.stem[prefix .. '/init'])
         end
         if ok then
-          local shared, extra = shared_dirs(here, dir), #cand.parts
+          local shared, extra = shared_dirs(here, dir) + (rooted and 1000 or 0), #cand.parts
           if shared > score[1] or shared == score[1] and extra < score[2] then
             best, score = {}, { shared, extra }
           end
           if shared == score[1] and extra == score[2] then
             for _, path in ipairs(cand.dir and m.dirs[cand.dir] or { cand.path }) do
-              best[path] = (path ~= from or n < #wanted) and same_group(path) or nil
+              best[path] = (path ~= from or #wanted > 1 or rooted) and same_group(path) or nil
             end
           end
         end

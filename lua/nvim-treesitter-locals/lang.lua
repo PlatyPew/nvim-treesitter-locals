@@ -31,6 +31,7 @@
 ---@field export? boolean the reference exports the name (`export { name }`)
 ---@field recv? string members: name it is reached through, when the default is wrong
 ---@field ns? string
+---@field key? string `{ name }` in JavaScript, which also defines a member: name of its owner
 ---@field types? boolean names a type: a variable of that name does not hide it (C++ `struct stat`)
 ---@field embed? string the type is also a member of this owner, under its own name (Go)
 ---@field range? TSNode the reference names a function without being its definition: the whole
@@ -44,7 +45,8 @@
 ---  this file (an alias, or the imported names), optional `@import.item` the original name of a
 ---  renamed import (`orig` in `import { orig as alias }`), and `@import.alias` instead of
 ---  `@import.name` for a name made up in this file (`import * as m`, a default import). Without a
----  name everything in the module is imported. `@export` captures the table a file returns or
+---  name everything in the module is imported. `@import.as` is the name others know it under
+---  (`b` in `export { a as b } from './m'`). `@export` captures the table a file returns or
 ---  exports as a whole (`M` in `return M`): importers reach the members of that one.
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes
@@ -86,6 +88,29 @@ function M.get(lang)
     packs[lang] = pack
   end
   return pack
+end
+
+--- The group a language shares symbols in (see tsl.Pack.group).
+---@param lang string
+---@return string
+function M.group(lang)
+  return M.get(lang).group or lang
+end
+
+--- Whether `word` is reserved in the language.
+---@param pack tsl.Pack
+---@param word string
+---@return boolean
+function M.is_keyword(pack, word)
+  return (' ' .. (pack.keywords or '') .. ' '):find(' ' .. word .. ' ', 1, true) ~= nil
+end
+
+--- Whether `name` can name something in the language.
+---@param pack tsl.Pack
+---@param name string
+---@return boolean
+function M.is_name(pack, name)
+  return name:find(pack.ident or '^[%a_\128-\255][%w_\128-\255]*$') ~= nil
 end
 
 local queries = {} ---@type table<string, vim.treesitter.Query|false> by language and field
