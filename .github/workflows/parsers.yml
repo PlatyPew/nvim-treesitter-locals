@@ -1,5 +1,5 @@
 # Prebuilt parsers for `parsers = true`.
-#   branch: build all, compare with parsers.json, load them on every platform.
+#   branch: build all, compare with parsers.json, load the Linux ones.
 #   tag:    the same, then publish.
 #     "release" in parsers.json is this tag    -> the files go into the GitHub release of the tag.
 #     "release" is an older tag (same parsers) -> nothing to upload, users keep downloading from that
@@ -8,6 +8,9 @@
 # This must never cost money: only standard runners (free in a public repository), nothing runs if
 # the repository is private, no artifacts and no cache (storage is billed). Every job builds the
 # files itself instead: that takes about a minute and the hashes prove that they are the same.
+#
+# Linux builds the macOS files too, but cannot load them, and GitHub hardly ever has a free arm64 Mac
+# for a public repository. So load them on a Mac before committing new hashes (see build-parsers.py).
 name: parsers
 
 on:
@@ -44,7 +47,7 @@ jobs:
             nvim_0_13: 2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    steps: &test
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -68,26 +71,10 @@ jobs:
             "$dir/bin/nvim" --clean -l scripts/build-parsers.test.lua "$RUNNER_TEMP/dist" "$PLATFORM"
           done
 
-  # Not needed by the release: GitHub often has no free arm64 Mac for a public repository and gives up
-  # after 15 minutes. The hashes prove that the files are the ones parsers.json was made with, so load
-  # them once on a Mac (scripts/build-parsers.test.lua) before committing new hashes.
-  test-macos:
-    name: test macos-arm64
-    if: github.event.repository.private == false
-    strategy:
-      matrix:
-        include:
-          - platform: macos-arm64
-            nvim_0_11: 9c84686ce84bbab725ff3d88ca3ac1d6da5a72128b68d9dd8094e34d4049a126
-            nvim_0_13: e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps: *test
-
   release:
     needs: test
     if: github.event.repository.private == false && github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     permissions:
       contents: write

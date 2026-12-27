@@ -4,7 +4,8 @@
   build-parsers.py OUT [PLATFORM...]            build, fail if a hash differs from parsers.json
   build-parsers.py --update OUT [PLATFORM...]   build, write the hashes to parsers.json
 
-New grammar: change "revision", set "release" to the tag you are about to push, run --update.
+New grammar: change "revision", set "release" to the tag you are about to push, run --update. Then, on
+a Mac, as CI has none:  nvim --clean -l scripts/build-parsers.test.lua OUT macos-arm64
 """
 import hashlib, json, os, pathlib, platform, subprocess, sys
 
