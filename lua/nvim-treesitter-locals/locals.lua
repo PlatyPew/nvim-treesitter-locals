@@ -242,7 +242,7 @@ end
 ---@param lang string
 ---@return tsl.Analysis? nil when the language has no locals query
 function M.analyze(root, source, lang)
-  local stock = ts.query.get(lang, 'locals')
+  local stock = langs.locals(lang)
   if not stock then
     return nil
   end
@@ -1008,7 +1008,7 @@ end
 ---@return boolean
 function M.supported(bufnr)
   local ok, parser = pcall(ts.get_parser, bufnr, nil, { error = false })
-  return ok and parser ~= nil and ts.query.get(parser:lang(), 'locals') ~= nil
+  return ok and parser ~= nil and langs.locals(parser:lang()) ~= nil
 end
 
 local cache = {} ---@type table<integer, {tick: integer, [string]: tsl.Analysis|false}>

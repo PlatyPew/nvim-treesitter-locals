@@ -6,6 +6,7 @@
 local api = vim.api
 local uv = vim.uv
 local ts = vim.treesitter
+local langs = require('nvim-treesitter-locals.lang')
 local locals = require('nvim-treesitter-locals.locals')
 local langs = require('nvim-treesitter-locals.lang')
 
@@ -94,7 +95,7 @@ local function lang_of(path, cpp)
     lang = ft and ts.language.get_lang(ft) or false
     if lang then
       local ok, usable = pcall(function()
-        return ts.language.add(lang) and ts.query.get(lang, 'locals') ~= nil
+        return ts.language.add(lang) and langs.locals(lang) ~= nil
       end)
       lang = ok and usable and lang or false
     end

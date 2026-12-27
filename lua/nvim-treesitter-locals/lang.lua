@@ -133,6 +133,32 @@ function M.query(lang, field)
   return queries[key] or nil
 end
 
+local own = {} ---@type table<string, vim.treesitter.Query|false>
+
+--- The locals query the plugin brings for the parsers bundled with Neovim (C and Lua), which come
+--- without one.
+---@param lang string
+---@return vim.treesitter.Query?
+function M.own_locals(lang)
+  if own[lang] == nil then
+    own[lang] = false
+    local path = vim.api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. lang .. '.scm', false)[1]
+    if path then
+      own[lang] = vim.treesitter.query.parse(lang, table.concat(vim.fn.readfile(path), '\n'))
+    end
+  end
+  return own[lang] or nil
+end
+
+--- The locals query of a language: the installed one, else the plugin's own. The plugin's are
+--- deliberately not in a `queries/` directory, where they could come before an installed one on the
+--- runtimepath.
+---@param lang string
+---@return vim.treesitter.Query?
+function M.locals(lang)
+  return vim.treesitter.query.get(lang, 'locals') or M.own_locals(lang)
+end
+
 --- True when `node` is the child of its parent stored under `field` (e.g. the `field` of `a.b`).
 ---@param node TSNode
 ---@param field string

@@ -1,4 +1,5 @@
 local locals = require('nvim-treesitter-locals.locals')
+local langs = require('nvim-treesitter-locals.lang')
 
 --- Analyze `src` and describe the symbol at (row, col): "vis defs | refs" with 0-based row:col.
 local function sym(lang, src, row, col)
@@ -125,10 +126,22 @@ local CASES = {
 }
 
 describe('language pack', function()
+  it('prefers an installed locals query over its own', function()
+    assert.equals(vim.treesitter.query.get('lua', 'locals'), langs.locals('lua'))
+    assert.is_true(langs.own_locals('lua') ~= nil and langs.own_locals('lua') ~= langs.locals('lua'))
+  end)
+
   for _, case in ipairs(CASES) do
     local lang, name, src, row, col, expected = unpack(case)
     it(lang .. ': ' .. name, function()
       assert.equals(expected, sym(lang, src, row, col))
+      if langs.own_locals(lang) then -- the same without an installed query
+        local installed = langs.locals
+        langs.locals = langs.own_locals
+        local _, own = pcall(sym, lang, src, row, col)
+        langs.locals = installed
+        assert.equals(expected, own)
+      end
     end)
   end
 end)
