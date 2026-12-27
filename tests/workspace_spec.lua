@@ -203,6 +203,42 @@ describe('workspace', function()
     vim.fn.delete(root, 'rf')
   end)
 
+  it('indexes the project ahead of time only without a language server', function()
+    local index = require('nvim-treesitter-locals.index')
+    local update, roots = index.update, {}
+    index.update = function(r, ...)
+      roots[#roots + 1] = r
+      return update(r, ...)
+    end
+    local buf = open('b.lua')
+    local id = vim.lsp.start({
+      name = 'real',
+      cmd = function()
+        return {
+          request = function(method, _, cb)
+            cb(nil, method == 'initialize' and { capabilities = { definitionProvider = true } } or nil)
+            return true, 1
+          end,
+          notify = function() end,
+          is_closing = function() end,
+          terminate = function() end,
+        }
+      end,
+    }, { bufnr = buf })
+    vim.wait(1500, function()
+      return #roots > 0
+    end)
+    local with_server = #roots
+    vim.lsp.buf_detach_client(buf, id)
+    open('a.lua')
+    vim.wait(1500, function()
+      return #roots > 0
+    end)
+    index.update = update
+    assert.equals(0, with_server)
+    assert.equals(root, roots[1])
+  end)
+
   it('jumps to definitions in other files', function()
     local buf = open('b.lua')
     assert.equals('a.lua:1:11', fmt(await(symbols.definition, buf, { 2, 8 })))
