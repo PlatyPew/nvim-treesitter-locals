@@ -21,6 +21,11 @@
 
 ---@class tsl.Pack
 ---@field query? string extra query using the `@local.*` capture names, run after the stock one
+---@field imports? string query for imports: `@import.path` captures the module (`a.b`, `./a/b.js`,
+---  `a::b`), optional `@import.name` captures in the same match are the names it is bound to in
+---  this file (an alias, or the imported names). Without a name the whole module is imported.
+---@field declare? string format for a new local variable, with `%s` for name and value
+---  (`local %s = %s`); used by "extract variable"
 ---@field ordered? table<string, true> set for declare-before-use languages. Keys are declaration
 ---  node types: a variable becomes visible only after the end of such an ancestor.
 ---@field ordered_root? boolean whether top-level variables are ordered too
@@ -53,19 +58,22 @@ function M.get(lang)
   return pack
 end
 
---- The parsed extra query of a pack (nil when it has none or it does not fit the installed parser).
+--- A parsed query of a pack: `query` (the default) or `imports`. nil when the pack has none or
+--- it does not fit the installed parser.
 ---@param lang string
+---@param field? 'query'|'imports'
 ---@return vim.treesitter.Query?
-function M.query(lang)
-  local pack = M.get(lang)
-  if pack.query and pack._query == nil then
-    local ok, q = pcall(vim.treesitter.query.parse, lang, pack.query)
-    pack._query = ok and q or false
+function M.query(lang, field)
+  field = field or 'query'
+  local pack, parsed = M.get(lang), '_' .. field
+  if pack[field] and pack[parsed] == nil then
+    local ok, q = pcall(vim.treesitter.query.parse, lang, pack[field])
+    pack[parsed] = ok and q or false
     if not ok then
-      vim.notify_once(('nvim-treesitter-locals: extra %s query ignored: %s'):format(lang, q), vim.log.levels.WARN)
+      vim.notify_once(('nvim-treesitter-locals: %s %s query ignored: %s'):format(lang, field, q), vim.log.levels.WARN)
     end
   end
-  return pack._query or nil
+  return pack[parsed] or nil
 end
 
 --- True when `node` is the child of its parent stored under `field` (e.g. the `field` of `a.b`).

@@ -15,6 +15,7 @@ local M = {}
 ---@class NvimTreesitterLocalsKeymaps
 ---@field goto_definition? string|false Go to definition (LSP -> treesitter fallback)
 ---@field goto_definition_ts? string|false Go to definition (treesitter only)
+---@field goto_declaration? string|false Go to declaration (prototype or import)
 ---@field goto_next_usage? string|false Next usage (wraps around)
 ---@field goto_previous_usage? string|false Previous usage (wraps around)
 ---@field smart_rename? string|false Rename symbol (LSP -> treesitter fallback)
@@ -36,6 +37,7 @@ local config = defaults
 local keymap_actions = {
   goto_definition = { 'navigation', 'goto_definition', 'Go to definition' },
   goto_definition_ts = { 'navigation', 'goto_definition_ts', 'Go to definition (treesitter)' },
+  goto_declaration = { 'navigation', 'goto_declaration', 'Go to declaration' },
   goto_next_usage = { 'navigation', 'goto_next_usage', 'Next usage' },
   goto_previous_usage = { 'navigation', 'goto_previous_usage', 'Previous usage' },
   smart_rename = { 'rename', 'smart_rename', 'Smart rename' },

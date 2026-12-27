@@ -9,13 +9,17 @@ local FILES = {
   ['x.lua'] = 'local M = {}\nfunction M.get() end\nreturn M\n',
   ['y.lua'] = 'local M = {}\nfunction M.get() end\nreturn M\n',
   ['z.lua'] = "local x = require('x')\nlocal y = require('y')\nx.get()\ny.get()\n",
+  ['w.lua'] = "local first = require('x')\nlocal second = require('y')\nfirst.get()\n",
+  ['p.py'] = 'def greet():\n    pass\n',
+  ['q.py'] = 'from p import greet\ngreet()\n',
+  ['m.lua'] = 'local M = {}\nfunction M.leaf() end\nlocal function helper()\n  M.leaf()\nend\nfunction M.top()\n  helper()\n  M.leaf()\nend\nreturn M\n',
 }
 
 local root
 
 local function open(name)
   vim.cmd.edit(root .. '/' .. name)
-  vim.bo.filetype = 'lua'
+  vim.bo.filetype = name:match('%.py$') and 'python' or 'lua'
   return vim.api.nvim_get_current_buf()
 end
 
@@ -73,7 +77,29 @@ describe('workspace', function()
 
   it('tells same-named members of different modules apart', function()
     assert.equals('x.lua:1:11', fmt(await(symbols.definition, open('z.lua'), { 2, 2 })))
-    assert.equals('x.lua:1:11 z.lua:2:2', fmt(await(symbols.references, open('x.lua'), { 1, 11 })))
+    -- an alias is followed through the import it was bound by
+    assert.equals('x.lua:1:11', fmt(await(symbols.definition, open('w.lua'), { 2, 6 })))
+    assert.equals('w.lua:2:6 x.lua:1:11 z.lua:2:2', fmt(await(symbols.references, open('x.lua'), { 1, 11 })))
+  end)
+
+  it('separates the declaration (an import) from the definition', function()
+    local buf = open('q.py')
+    assert.equals('p.py:0:4', fmt(await(symbols.definition, buf, { 1, 0 })))
+    assert.equals('q.py:0:14', fmt(await(symbols.declaration, buf, { 1, 0 })))
+  end)
+
+  it('lists incoming and outgoing calls by function', function()
+    local buf = open('m.lua')
+    local function calls(list)
+      local out = {}
+      for _, call in ipairs(list) do
+        out[#out + 1] = call.item.name .. '@' .. call.ranges[1].row .. ':' .. call.ranges[1].col
+      end
+      table.sort(out)
+      return table.concat(out, ' ')
+    end
+    assert.equals('helper@3:4 top@7:4', calls(await(symbols.incoming_calls, buf, { 1, 11 })))
+    assert.equals('helper@6:2 leaf@7:4', calls(await(symbols.outgoing_calls, buf, { 5, 11 })))
   end)
 
   it('uses unsaved buffer contents', function()

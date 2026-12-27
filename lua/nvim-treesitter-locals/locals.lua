@@ -20,6 +20,7 @@ local M = {}
 ---@field sym tsl.Symbol
 ---@field def? true
 ---@field decl? true declaration only (prototype, extern)
+---@field kind? string definitions: its kind, when it differs from the symbol's
 ---@field recv? string members: the name it is reached through (`mod` in `mod.name`) or, for a
 ---  definition in a class-like scope, the name of that scope
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
@@ -28,11 +29,17 @@ local M = {}
 ---@field name string
 ---@field kind string
 ---@field vis 'local'|'file'|'export'|'extern'|'member'
+---@field scope? integer[] local symbols: {start_row, start_col, end_row, end_col} they are visible in
 ---@field defs tsl.Occ[]
 ---@field refs tsl.Occ[]
 
+---@class tsl.Import
+---@field path string module as written, without quotes (`a.b`, `./a/b.js`)
+---@field name? string name the module, or something from it, is bound to in this file
+
 ---@class tsl.Analysis
 ---@field lang string
+---@field imports tsl.Import[]
 ---@field symbols tsl.Symbol[]
 ---@field occs tsl.Occ[] sorted by position
 local Analysis = {}
@@ -250,6 +257,8 @@ function M.analyze(root, source, lang)
     local occ = { row = item.row, col = item.col, end_col = item.end_col, sym = sym, recv = recv }
     if def then
       occ.def, occ.decl, occ.range = true, def.decl or nil, def.range
+      -- same-named members can be different things (`M.get` a function, `{ get = 1 }` a field)
+      occ.kind = def.kind ~= sym.kind and def.kind or nil
       sym.defs[#sym.defs + 1] = occ
     else
       sym.refs[#sym.refs + 1] = occ
@@ -326,7 +335,7 @@ function M.analyze(root, source, lang)
 
     -- a lifted name (`function f`) is declared by the whole scope node it names
     local lifted = where == 'parent' and not rule.weak and item.scope ~= root_scope and item.scope.node
-    local def = { decl = rule.decl, range = decl_range(rule.range or lifted or item.node) }
+    local def = { decl = rule.decl, kind = kind, range = decl_range(rule.range or lifted or item.node) }
 
     local is_member = rule.member
     if is_member == nil then
@@ -365,6 +374,9 @@ function M.analyze(root, source, lang)
     if not sym then
       local vis = kind == 'import' and 'extern' or bind ~= root_scope and 'local' or rule.private and 'file' or 'export'
       sym = new_symbol(name, kind, vis)
+      if bind ~= root_scope then
+        sym.scope = { bind.node:range() }
+      end
       sym.from = ordered and visible_from(item) or nil
       list[#list + 1] = sym
     end
@@ -441,7 +453,30 @@ function M.analyze(root, source, lang)
   for _, sym in ipairs(symbols) do
     sym.from = nil
   end
-  return setmetatable({ lang = lang, symbols = symbols, occs = occs }, Analysis)
+
+  local imports = {}
+  local import_query = langs.query(lang, 'imports')
+  if import_query then
+    for _, match in import_query:iter_matches(root, source) do
+      local path, names = nil, {}
+      for id, nodes in pairs(match) do
+        for _, node in ipairs(nodes) do
+          local cap = import_query.captures[id]
+          if cap == 'import.path' then
+            path = ts.get_node_text(node, source):gsub('^["\'<`]', ''):gsub('["\'>`]$', '')
+          elseif cap == 'import.name' then
+            names[#names + 1] = ts.get_node_text(node, source)
+          end
+        end
+      end
+      if path then
+        for i = 1, math.max(#names, 1) do
+          imports[#imports + 1] = { path = path, name = names[i] }
+        end
+      end
+    end
+  end
+  return setmetatable({ lang = lang, symbols = symbols, occs = occs, imports = imports }, Analysis)
 end
 
 --- Whether the buffer's language has a parser and a locals query.

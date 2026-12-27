@@ -13,6 +13,8 @@ local M = {}
 ---@class tsl.FileEntry
 ---@field lang string
 ---@field syms tsl.Symbol[] occurrences carry no `sym` back-reference
+---@field funcs tsl.Location[] every function definition (see M.funcs)
+---@field imports tsl.Import[]
 ---@field sec? integer mtime the entry was built from (absent: built from a modified buffer)
 ---@field nsec? integer
 ---@field size? integer
@@ -23,7 +25,7 @@ local M = {}
 ---@field files table<string, tsl.FileEntry> by absolute path
 ---@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
 
-local VERSION = 1 -- bump when the stored shape or the analysis changes
+local VERSION = 2 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -93,6 +95,22 @@ local function lang_of(path)
   return lang or nil
 end
 
+--- Every function definition of an analysis, file-private ones included: what encloses a call.
+---@param analysis tsl.Analysis
+---@return tsl.Location[] without `file`
+function M.funcs(analysis)
+  local funcs = {}
+  for _, s in ipairs(analysis.symbols) do
+    for _, o in ipairs(s.defs) do
+      local kind = o.kind or s.kind
+      if kind == 'function' or kind == 'method' then
+        funcs[#funcs + 1] = { name = s.name, kind = kind, row = o.row, col = o.col, end_col = o.end_col, range = o.range }
+      end
+    end
+  end
+  return funcs
+end
+
 --- The workspace-relevant part of an analysis, detached from it.
 ---@param analysis tsl.Analysis
 ---@return tsl.Symbol[]
@@ -100,7 +118,7 @@ local function summarize(analysis)
   local function strip(list)
     local out = {}
     for i, o in ipairs(list) do
-      out[i] = { row = o.row, col = o.col, end_col = o.end_col, def = o.def, decl = o.decl, range = o.range, recv = o.recv }
+      out[i] = { row = o.row, col = o.col, end_col = o.end_col, def = o.def, decl = o.decl, range = o.range, recv = o.recv, kind = o.kind }
     end
     return out
   end
@@ -130,6 +148,7 @@ local function set_file(index, path, entry)
     end
   end
   index.files[path] = entry
+  index.modules, index.resolved = nil, nil
   for _, s in ipairs(entry and entry.syms or {}) do
     local by_path = index.names[s.name]
     if not by_path then
@@ -156,7 +175,7 @@ local function save(index)
   local files = {}
   for path, entry in pairs(index.files) do
     if entry.sec then
-      files[path] = { lang = entry.lang, syms = entry.syms, sec = entry.sec, nsec = entry.nsec, size = entry.size }
+      files[path] = { lang = entry.lang, syms = entry.syms, funcs = entry.funcs, imports = entry.imports, sec = entry.sec, nsec = entry.nsec, size = entry.size }
     end
   end
   local file = cache_file(index.root)
@@ -251,7 +270,7 @@ local function overlay_buffers(index)
       if not entry or entry.tick ~= tick then
         local analysis = locals.get(buf)
         if analysis then
-          entry = { lang = analysis.lang, syms = summarize(analysis), tick = tick }
+          entry = { lang = analysis.lang, syms = summarize(analysis), funcs = M.funcs(analysis), imports = analysis.imports, tick = tick }
           local st = not vim.bo[buf].modified and uv.fs_stat(path)
           if st then
             entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
@@ -266,14 +285,17 @@ end
 
 ---@param path string
 ---@param lang string
----@return tsl.Symbol[]
+---@return tsl.Symbol[] syms, tsl.Location[] funcs, tsl.Import[] imports
 local function summarize_file(path, lang)
   local f = assert(io.open(path, 'rb'))
   local text = f:read('*a')
   f:close()
   local parser = ts.get_string_parser(text, lang)
   local analysis = locals.analyze(parser:parse()[1]:root(), text, lang)
-  return analysis and summarize(analysis) or {}
+  if not analysis then
+    return {}, {}, {}
+  end
+  return summarize(analysis), M.funcs(analysis), analysis.imports
 end
 
 --- Bring the index of `root` up to date, then call `cb` with it.
@@ -358,8 +380,16 @@ function M.update(root, cb)
       while i <= #queue and uv.hrtime() - started < BUDGET_NS do
         local path, lang, st = unpack(queue[i])
         i = i + 1
-        local ok, syms = pcall(summarize_file, path, lang)
-        set_file(index, path, { lang = lang, syms = ok and syms or {}, sec = st.mtime.sec, nsec = st.mtime.nsec, size = st.size })
+        local ok, syms, funcs, imports = pcall(summarize_file, path, lang)
+        set_file(index, path, {
+          lang = lang,
+          syms = ok and syms or {},
+          funcs = ok and funcs or {},
+          imports = ok and imports or {},
+          sec = st.mtime.sec,
+          nsec = st.mtime.nsec,
+          size = st.size,
+        })
         index.dirty = true
       end
       if i <= #queue then
@@ -371,6 +401,101 @@ function M.update(root, cb)
     end
     step()
   end)
+end
+
+-- File names that stand for their directory, and path parts that carry no name.
+local DIR_MODULES = { init = true, index = true, mod = true, __init__ = true }
+local NO_NAME = { [''] = true, ['.'] = true, ['..'] = true, crate = true, self = true, super = true }
+
+--- The name a file is usually imported under: `util` for util.lua and for util/init.lua.
+---@param path string
+---@return string
+function M.module_name(path)
+  local name = vim.fs.basename(path):match('^[^.]*')
+  return DIR_MODULES[name] and vim.fs.basename(vim.fs.dirname(path)) or name
+end
+
+--- The files an import written in `from` may refer to, as a set of paths.
+--- Module paths are matched from their end against file paths (`a.b` finds lua/a/b.lua and
+--- a/b/init.lua), then against directories (a Go package). Among several, the ones closest to the
+--- importing file win.
+---@param index tsl.Index
+---@param from string importing file
+---@param import_path string
+---@return table<string, true>
+function M.resolve(index, from, import_path)
+  index.resolved = index.resolved or {}
+  local key = from .. '\0' .. import_path
+  if index.resolved[key] then
+    return index.resolved[key]
+  end
+  if not index.modules then
+    -- last name of every file's module path, and of every directory, to the files behind it
+    index.modules = { file = {}, dir = {} }
+    for path in pairs(index.files) do
+      local parts = vim.split(path:sub(#index.root + 2):gsub('%.[^./]*$', ''), '/', { plain = true })
+      if DIR_MODULES[parts[#parts]] and #parts > 1 then
+        parts[#parts] = nil
+      end
+      local dir = vim.split(vim.fs.dirname(path):sub(#index.root + 2), '/', { plain = true })
+      for kind, comps in pairs({ file = parts, dir = dir }) do
+        local last = comps[#comps]
+        index.modules[kind][last] = index.modules[kind][last] or {}
+        table.insert(index.modules[kind][last], { path = path, parts = comps })
+      end
+    end
+  end
+
+  local wanted = {}
+  for part in import_path:gmatch('[^./\\:]+') do
+    if not NO_NAME[part] then
+      wanted[#wanted + 1] = part
+    end
+  end
+  local function ends_with(parts, n)
+    for i = 0, n - 1 do
+      if parts[#parts - i] ~= wanted[n - i] then
+        return false
+      end
+    end
+    return true
+  end
+  local found = {}
+  -- as written, then without the last part: a file extension or the imported item (`a::b::Item`)
+  for n = #wanted, math.max(#wanted - 1, 1), -1 do
+    for _, kind in ipairs({ 'file', 'dir' }) do
+      for _, cand in ipairs(index.modules[kind][wanted[n]] or {}) do
+        if cand.path ~= from and ends_with(cand.parts, n) then
+          found[#found + 1] = cand.path
+        end
+      end
+      if #found > 0 then
+        break
+      end
+    end
+    if #found > 0 then
+      break
+    end
+  end
+
+  local function shared(path)
+    local n = 0
+    while n < #path and n < #from and path:byte(n + 1) == from:byte(n + 1) do
+      n = n + 1
+    end
+    return n
+  end
+  local best, set = 0, {}
+  for _, path in ipairs(found) do
+    best = math.max(best, shared(vim.fs.dirname(path) .. '/'))
+  end
+  for _, path in ipairs(found) do
+    if shared(vim.fs.dirname(path) .. '/') == best then
+      set[path] = true
+    end
+  end
+  index.resolved[key] = set
+  return set
 end
 
 --- Forget the index of `root`, or every index, in memory and on disk.

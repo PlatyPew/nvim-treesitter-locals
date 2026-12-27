@@ -42,7 +42,7 @@ local function collect(out, file, bufnr, syms, want)
             col = occ.col,
             end_col = occ.end_col,
             name = sym.name,
-            kind = sym.kind,
+            kind = occ.kind or sym.kind,
             vis = sym.vis,
             def = occ.def,
             decl = occ.decl,
@@ -110,22 +110,16 @@ end
 
 -- Receivers that mean "the object this code belongs to".
 local SELF = { self = true, this = true, Self = true, cls = true }
--- File names that stand for their directory.
-local DIR_MODULES = { init = true, index = true, mod = true, __init__ = true }
-
---- The name a file is usually imported under: `util` for util.lua and for util/init.lua.
-local function module_name(path)
-  local name = vim.fs.basename(path):match('^[^.]*')
-  return DIR_MODULES[name] and vim.fs.basename(vim.fs.dirname(path)) or name
-end
+local module_name = index.module_name
 
 --- Narrow same-named candidates down to the ones that are the origin's symbol.
 ---
 --- Definitions form groups: all top-level definitions of a file (or of the workspace, for
 --- languages that merge exports), and members per file and owner (`M` in `function M.get`).
---- A reference is bound to a group when the code says so: it is used in the defining file, it is
---- reached through the owner's or the file's name (`x.get` -> x.lua), or its file names the
---- defining module. Other references are weak: they match by name alone.
+--- A reference is bound to a group when the code says so: it is used in the defining file, it or
+--- the name it is reached through was imported from the defining file, it is reached through the
+--- owner's or the file's name (`x.get` -> x.lua), or its file names the defining module. Other
+--- references are weak: they match by name alone.
 ---@param all tsl.Location[] every occurrence of the name in linked symbols
 ---@param start tsl.Location the origin, an element of `all`
 ---@param idx tsl.Index
@@ -166,6 +160,19 @@ local function narrow(all, start, idx, merge)
     return owns[key]
   end
 
+  --- Files that `file` imports under `name`; with no name, every file it imports.
+  local function imported(file, name)
+    local files = {}
+    for _, import in ipairs(idx.files[file] and idx.files[file].imports or {}) do
+      if not name or import.name == name then
+        for path in pairs(index.resolve(idx, file, import.path)) do
+          files[path] = true
+        end
+      end
+    end
+    return files
+  end
+
   --- Groups a reference is bound to, or nil when it is weak.
   local function bind(loc)
     local keys = {}
@@ -177,9 +184,18 @@ local function narrow(all, start, idx, merge)
       end
       return next(keys) ~= nil
     end
+    local function pick_files(files)
+      return next(files) ~= nil and pick(function(g)
+        return g.file and files[g.file]
+      end)
+    end
     if loc.vis == 'export' then -- a top-level name used in its own file
       return { [merge and '\0' or (loc.file .. '\0')] = true }
     elseif loc.vis == 'extern' then
+      -- imported by this name, else from any imported file, else a file whose module is named
+      if pick_files(imported(loc.file, loc.name)) or pick_files(imported(loc.file)) then
+        return keys
+      end
       local names = idx.names
       return pick(function(g)
         local by_path = not g.member and g.file and g.file ~= loc.file and names[module_name(g.file)]
@@ -193,6 +209,9 @@ local function narrow(all, start, idx, merge)
     if pick(function(g)
       return g.member and g.file == loc.file and g.recv == recv
     end) then
+      return keys
+    end
+    if pick_files(imported(loc.file, recv)) then -- `alias.name`
       return keys
     end
     if SELF[recv] then
@@ -292,6 +311,18 @@ local function linked(bufnr, pos, cb)
   end)
 end
 
+--- Definitions among `locs`, split into real definitions, declarations and imports.
+---@param locs tsl.Location[]?
+local function split_defs(locs)
+  local defs, decls, imports = {}, {}, {}
+  for _, loc in ipairs(locs or {}) do
+    if loc.def then
+      table.insert(loc.vis == 'extern' and imports or loc.decl and decls or defs, loc)
+    end
+  end
+  return defs, decls, imports
+end
+
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
 --- over imports.
 ---@param bufnr integer
@@ -299,13 +330,20 @@ end
 ---@param cb fun(locs: tsl.Location[])
 function M.definition(bufnr, pos, cb)
   linked(bufnr, pos, function(_, _, locs)
-    local tiers = { {}, {}, {} }
-    for _, loc in ipairs(locs or {}) do
-      if loc.def then
-        table.insert(tiers[loc.vis == 'extern' and 3 or loc.decl and 2 or 1], loc)
-      end
-    end
-    cb(#tiers[1] > 0 and tiers[1] or #tiers[2] > 0 and tiers[2] or tiers[3])
+    local defs, decls, imports = split_defs(locs)
+    cb(#defs > 0 and defs or #decls > 0 and decls or imports)
+  end)
+end
+
+--- Where the symbol under `pos` is declared: its prototype or forward declaration, else the
+--- import that brings it into the file, else its definition.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.declaration(bufnr, pos, cb)
+  linked(bufnr, pos, function(_, _, locs)
+    local defs, decls, imports = split_defs(locs)
+    cb(#decls > 0 and decls or #imports > 0 and imports or defs)
   end)
 end
 
@@ -416,6 +454,109 @@ function M.rename(bufnr, pos, new_name, cb)
     end
 
     cb(nil, edits, skipped)
+  end)
+end
+
+---@class tsl.Call
+---@field item tsl.Location the calling function (incoming) or the called one (outgoing)
+---@field ranges tsl.Location[] where the calls are
+
+--- Innermost function whose declaration covers `loc`, or a stand-in for the file itself.
+---@param funcs tsl.Location[]
+---@param loc tsl.Location
+---@return tsl.Location
+local function enclosing(funcs, loc)
+  local best
+  for _, f in ipairs(funcs) do
+    local inside = f.range and f.range[1] <= loc.row and loc.row <= f.range[2] and not (f.row == loc.row and f.col == loc.col)
+    if inside and (not best or f.range[1] >= best.range[1]) then
+      best = f
+    end
+  end
+  best = best or { name = vim.fs.basename(loc.file), kind = 'file', row = 0, col = 0, end_col = 0, range = { 0, 0 } }
+  return vim.tbl_extend('force', best, { file = loc.file, bufnr = loc.bufnr })
+end
+
+local function is_function(kind)
+  return kind == 'function' or kind == 'method'
+end
+
+--- Functions that use the symbol under `pos`, each with the places it does.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(calls: tsl.Call[])
+function M.incoming_calls(bufnr, pos, cb)
+  linked(bufnr, pos, function(_, analysis, locs, idx)
+    local calls, by_key = {}, {}
+    for _, loc in ipairs(locs or {}) do
+      if not loc.def then
+        local entry = idx and idx.files[loc.file]
+        local from = enclosing(entry and entry.funcs or index.funcs(analysis), loc)
+        local key = from.file .. ':' .. from.row .. ':' .. from.col
+        if not by_key[key] then
+          by_key[key] = { item = from, ranges = {} }
+          calls[#calls + 1] = by_key[key]
+        end
+        table.insert(by_key[key].ranges, loc)
+      end
+    end
+    cb(calls)
+  end)
+end
+
+--- Functions used inside the function under `pos`, each with the places it is used.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(calls: tsl.Call[])
+function M.outgoing_calls(bufnr, pos, cb)
+  M.definition(bufnr, pos, function(defs)
+    local fn = vim.iter(defs):find(function(loc)
+      return is_function(loc.kind) and loc.range ~= nil
+    end)
+    if not fn then
+      return cb({})
+    end
+    -- the body has to be analysed in full, so the defining file is loaded
+    local buf = fn.bufnr or vim.fn.bufadd(fn.file)
+    vim.fn.bufload(buf)
+    local analysis = locals.get(buf)
+    if not analysis then
+      return cb({})
+    end
+
+    local by_sym, order = {}, {}
+    for _, occ in ipairs(analysis.occs) do
+      local inside = occ.row >= fn.range[1] and occ.row <= fn.range[2]
+      if inside and not occ.def and (is_function(occ.sym.kind) or occ.sym.vis == 'extern' or occ.sym.vis == 'member') then
+        if not by_sym[occ.sym] then
+          by_sym[occ.sym] = {}
+          order[#order + 1] = occ.sym
+        end
+        table.insert(by_sym[occ.sym], collect({}, fn.file, buf, { occ.sym }, function(o)
+          return o == occ
+        end)[1])
+      end
+    end
+
+    local calls, pending = {}, #order
+    if pending == 0 then
+      return cb(calls)
+    end
+    for _, sym in ipairs(order) do
+      local first = by_sym[sym][1]
+      M.definition(buf, { first.row, first.col }, function(targets)
+        local target = vim.iter(targets):find(function(loc)
+          return is_function(loc.kind)
+        end)
+        if target then
+          calls[#calls + 1] = { item = target, ranges = by_sym[sym] }
+        end
+        pending = pending - 1
+        if pending == 0 then
+          cb(calls)
+        end
+      end)
+    end
   end)
 end
 

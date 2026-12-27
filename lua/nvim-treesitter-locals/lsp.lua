@@ -11,7 +11,7 @@ M.name = 'ts-locals'
 
 -- capture kind -> LSP SymbolKind
 local KINDS = {
-  import = 2, namespace = 3, class = 5, type = 5, method = 6, field = 8, enum = 10, interface = 11,
+  file = 1, import = 2, namespace = 3, class = 5, type = 5, method = 6, field = 8, enum = 10, interface = 11,
   ['function'] = 12, var = 13, parameter = 13, label = 13, constant = 14, macro = 14,
 }
 
@@ -95,6 +95,12 @@ handlers['textDocument/definition'] = function(bufnr, params, reply)
   end)
 end
 
+handlers['textDocument/declaration'] = function(bufnr, params, reply)
+  symbols.declaration(bufnr, { params.position.line, params.position.character }, function(locs)
+    reply(vim.tbl_map(lsp_location, locs))
+  end)
+end
+
 handlers['textDocument/references'] = function(bufnr, params, reply)
   symbols.references(bufnr, { params.position.line, params.position.character }, function(locs)
     if not (params.context and params.context.includeDeclaration) then
@@ -155,9 +161,62 @@ handlers['workspace/symbol'] = function(bufnr, params, reply)
   end)
 end
 
+---@param loc tsl.Location a function, with the rows of its declaration in `range`
+---@return lsp.CallHierarchyItem
+local function call_item(loc)
+  local last = math.max(loc.range and loc.range[2] or loc.row, loc.row)
+  return {
+    name = loc.name,
+    kind = KINDS[loc.kind] or 12,
+    uri = uri_of(loc),
+    range = {
+      start = { line = math.min(loc.range and loc.range[1] or loc.row, loc.row), character = 0 },
+      ['end'] = { line = last, character = last == loc.row and loc.end_col or 0 },
+    },
+    selectionRange = range_of(loc),
+  }
+end
+
+--- Buffer (loaded on demand) and position a call hierarchy item stands for.
+---@param item lsp.CallHierarchyItem
+local function item_origin(item)
+  local bufnr = vim.uri_to_bufnr(item.uri)
+  vim.fn.bufload(bufnr)
+  return bufnr, { item.selectionRange.start.line, item.selectionRange.start.character }
+end
+
+handlers['textDocument/prepareCallHierarchy'] = function(bufnr, params, reply)
+  symbols.definition(bufnr, { params.position.line, params.position.character }, function(locs)
+    local items = vim.tbl_map(call_item, vim.tbl_filter(function(loc)
+      return loc.kind == 'function' or loc.kind == 'method'
+    end, locs))
+    reply(#items > 0 and items or nil)
+  end)
+end
+
+handlers['callHierarchy/incomingCalls'] = function(_, params, reply)
+  local bufnr, pos = item_origin(params.item)
+  symbols.incoming_calls(bufnr, pos, function(calls)
+    reply(vim.tbl_map(function(call)
+      return { from = call_item(call.item), fromRanges = vim.tbl_map(range_of, call.ranges) }
+    end, calls))
+  end)
+end
+
+handlers['callHierarchy/outgoingCalls'] = function(_, params, reply)
+  local bufnr, pos = item_origin(params.item)
+  symbols.outgoing_calls(bufnr, pos, function(calls)
+    reply(vim.tbl_map(function(call)
+      return { to = call_item(call.item), fromRanges = vim.tbl_map(range_of, call.ranges) }
+    end, calls))
+  end)
+end
+
 local capabilities = {
   positionEncoding = 'utf-8',
   definitionProvider = true,
+  declarationProvider = true,
+  callHierarchyProvider = true,
   referencesProvider = true,
   documentHighlightProvider = true,
   renameProvider = { prepareProvider = true },
@@ -195,9 +254,9 @@ local function server(dispatchers)
     elseif not handlers[method] then
       reply(nil, 'MethodNotFound: ' .. method, -32601)
     else
-      local uri = params.textDocument and params.textDocument.uri
+      local uri = params.textDocument and params.textDocument.uri or params.item and params.item.uri
       local bufnr = uri and vim.uri_to_bufnr(uri) or api.nvim_get_current_buf()
-      if M.has_server(bufnr, method) or not api.nvim_buf_is_loaded(bufnr) then
+      if M.has_server(bufnr, method) then
         reply(nil)
       else
         local ok, err = pcall(handlers[method], bufnr, params, reply)
@@ -227,9 +286,24 @@ local function server(dispatchers)
   return srv
 end
 
+-- Requests implemented next to the feature they belong to. Each module exports
+-- `lsp = { capabilities = {...}, handlers = { [method] = fun(bufnr, params, reply) } }`.
+local FEATURES = {}
+local features_loaded = false
+
 --- Attach the server to a buffer. One client serves every buffer.
 ---@param bufnr integer
 function M.start(bufnr)
+  if not features_loaded then
+    features_loaded = true
+    for _, name in ipairs(FEATURES) do
+      local feature = require('nvim-treesitter-locals.' .. name).lsp
+      capabilities = vim.tbl_deep_extend('force', capabilities, feature.capabilities)
+      for method, handler in pairs(feature.handlers) do
+        handlers[method] = handler
+      end
+    end
+  end
   vim.lsp.start({
     name = M.name,
     cmd = server,

@@ -14,6 +14,17 @@ return {
     (field name: (identifier) @local.definition.field)
     (label_statement (identifier) @local.definition.var)
   ]],
+  imports = [[
+    (function_call
+      name: (identifier) @_fn (#eq? @_fn "require")
+      arguments: (arguments . (string content: (string_content) @import.path) .))
+    (variable_declaration (assignment_statement
+      (variable_list . name: (identifier) @import.name .)
+      (expression_list . value: (function_call
+        name: (identifier) @_fn (#eq? @_fn "require")
+        arguments: (arguments . (string content: (string_content) @import.path) .)) .)))
+  ]],
+  declare = 'local %s = %s',
   ordered = { variable_declaration = true },
   ordered_root = true,
   keywords = 'and break do else elseif end false for function goto if in local nil not or repeat return then true until while',

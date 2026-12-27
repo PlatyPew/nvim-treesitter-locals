@@ -29,6 +29,16 @@ function M.goto_definition(bufnr)
   end
 end
 
+--- Go to the declaration of the symbol under the cursor: its prototype, or the import that
+--- brings it into the file.
+---@param bufnr? integer
+function M.goto_declaration(bufnr)
+  bufnr = resolve(bufnr)
+  symbols.declaration(bufnr, symbols.cursor(bufnr), function(locs)
+    ui.show(locs, 'Declaration')
+  end)
+end
+
 --- List every usage of the symbol under the cursor (definitions excluded), across the project
 --- when `cross_file` is enabled.
 ---@param bufnr? integer
