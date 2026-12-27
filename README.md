@@ -14,7 +14,7 @@ This project is a rewrite of [nvim-treesitter-refactor](https://github.com/nvim-
 ## Requirements
 
 - Neovim >= 0.11
-- A parser and a `locals.scm` query for each language (as installed by nvim-treesitter or tree-sitter-manager.nvim)
+- A parser and a `locals.scm` query for each language (as installed by nvim-treesitter or tree-sitter-manager.nvim). C and Lua need neither: Neovim bundles the parsers and this plugin brings the queries, used only when none is installed
 - Optional: `git` or [ripgrep](https://github.com/BurntSushi/ripgrep) so project scans respect `.gitignore`; [snacks.nvim](https://github.com/folke/snacks.nvim) for a picker (the quickfix list is used otherwise)
 
 ## Installation
@@ -29,11 +29,10 @@ Using [lazy.nvim](https://github.com/folke/lazy.nvim):
     cross_file = true,
     lsp = true,
     keymaps = {
-      smart_rename = "gnr",
+      goto_definition = "gd",
+      goto_declaration = "gD",
       goto_next_usage = "]]",
       goto_previous_usage = "[[",
-      goto_implementation = "gni",
-      goto_definition = "gnd",
     },
   },
 }
@@ -87,6 +86,23 @@ LSP pickers (Snacks, Telescope, fzf-lua) work with it too. For each request the 
 | `signature_help`       | Signature of the call around the cursor (normal and insert mode) |
 | `extract_variable`     | Extract the selected expression into a variable (visual mode) |
 | `inline_variable`      | Replace the variable under the cursor by its value  |
+
+No keys are set by default. With `lsp = true` Neovim's own keys already cover rename, references, code actions (extract and inline), hover and signature help, so the four in the example above are enough. Without it, this is a complete set on the same keys:
+
+```lua
+keymaps = {
+  goto_definition = "gd",
+  goto_declaration = "gD",
+  goto_next_usage = "]]",
+  goto_previous_usage = "[[",
+  smart_rename = "grn",
+  find_references_xref = "grr",
+  goto_implementation = "gri",
+  signature_help = "<C-s>",
+  extract_variable = "<Leader>rv", -- visual mode
+  inline_variable = "<Leader>ri",
+}
+```
 
 ### Cross-File Options
 
