@@ -1,6 +1,13 @@
 # nvim-treesitter-locals
 
-LSP-like navigation and refactoring powered by Treesitter: go to definition, find references, rename, hover, document and workspace symbols, and highlighting of the symbol under the cursor. It works in the current buffer and across every file of the project, with no language server.
+LSP-like navigation and refactoring powered by Treesitter, with no language server:
+
+- go to definition and declaration, find references, call hierarchy
+- rename across the project, extract variable, inline variable
+- hover, signature help, completion of names in scope
+- document and workspace symbols, highlighting of the symbol under the cursor
+
+It works in the current buffer and across every file of the project.
 
 This project is a rewrite of [nvim-treesitter-refactor](https://github.com/nvim-treesitter/nvim-treesitter-refactor) which is no longer compatible with nvim-treesitter on the main branch.
 
@@ -50,9 +57,14 @@ With `lsp = true` a server named `ts-locals` attaches to supported buffers. It r
 | Request                 | Through                                              |
 | ----------------------- | ---------------------------------------------------- |
 | Definition              | `vim.lsp.buf.definition()`, `<C-]>`                  |
+| Declaration             | `vim.lsp.buf.declaration()`                          |
 | References              | `vim.lsp.buf.references()`, `grr`                    |
+| Call hierarchy          | `vim.lsp.buf.incoming_calls()`, `outgoing_calls()`   |
 | Rename (whole project)  | `vim.lsp.buf.rename()`, `grn`                        |
+| Code actions            | `vim.lsp.buf.code_action()`, `gra` (extract / inline variable) |
 | Hover                   | `vim.lsp.buf.hover()`, `K`                           |
+| Signature help          | `vim.lsp.buf.signature_help()`, insert-mode `<C-s>`  |
+| Completion              | `vim.lsp.omnifunc` (`<C-x><C-o>`), `vim.lsp.completion`, completion plugins |
 | Document highlight      | `vim.lsp.buf.document_highlight()`                   |
 | Document symbols        | `vim.lsp.buf.document_symbol()`, `gO`                |
 | Workspace symbols       | `vim.lsp.buf.workspace_symbol()`                     |
@@ -65,12 +77,16 @@ LSP pickers (Snacks, Telescope, fzf-lua) work with it too. For each request the 
 | ---------------------- | --------------------------------------------------- |
 | `goto_definition`      | Go to definition (LSP → treesitter fallback)        |
 | `goto_definition_ts`   | Go to definition (treesitter only)                  |
+| `goto_declaration`     | Go to declaration (prototype, or the import)        |
 | `goto_next_usage`      | Next usage in the buffer (wraps around)             |
 | `goto_previous_usage`  | Previous usage in the buffer (wraps around)         |
 | `smart_rename`         | Rename symbol (LSP → treesitter fallback)           |
 | `smart_rename_ts`      | Rename symbol (treesitter only)                     |
 | `goto_implementation`  | List all usages, definitions excluded               |
 | `find_references_xref` | List all occurrences, definitions included          |
+| `signature_help`       | Signature of the call around the cursor (normal and insert mode) |
+| `extract_variable`     | Extract the selected expression into a variable (visual mode) |
+| `inline_variable`      | Replace the variable under the cursor by its value  |
 
 ### Cross-File Options
 
@@ -91,6 +107,15 @@ Names are resolved through real scopes: shadowing, declaration order, closures, 
 
 Treesitter has no type information, so members (`obj.name`) are matched by name and then narrowed by how they are reached: `self.name`, `Class.name` and `module.name` find their definition; `some_variable.name` matches every definition of `name`. When a rename meets occurrences that could belong to another definition it leaves them alone and tells you how many.
 
+What the other features can and cannot do follows from that:
+
+- **Declaration** is a prototype or forward declaration where the language has them, otherwise the import that brings the name into the file.
+- **Imports** are followed to the file they name (`require('a.b')`, `from a import b`, `import { b } from './a'`, `use a::b`), so an alias or imported name finds the right file even when several files define the name.
+- **Call hierarchy** groups references by the function they sit in. Every use counts, not only calls.
+- **Signature help** shows the text of the declaration. With several same-named definitions it shows the first; constructors and calls through values (function pointers, lambdas) give nothing.
+- **Completion** offers names visible at the cursor, exports of other files and keywords. After `a.` it offers the members of the module or class `a` names when that can be told, otherwise every member with the typed prefix.
+- **Extract and inline variable** only act when the result still parses, and refuse instead of guessing (a variable that is written again is not inlined; an expression in a loop header is not extracted).
+
 Language-specific rules exist for C, C++, Go, Java, JavaScript, Lua, Python, Rust, TSX, TypeScript and Zig. Other languages work from their `locals` query alone, which is usually less precise.
 
 ## Lua API
@@ -101,19 +126,27 @@ All features are plain functions; `setup()` is only needed for options, keymaps 
 | ---------------------------------------------- | -------------------------------------------------- |
 | `navigation.goto_definition(bufnr?)`           | Go to definition (LSP → treesitter fallback)       |
 | `navigation.goto_definition_ts(bufnr?)`        | Go to definition (treesitter only)                 |
+| `navigation.goto_declaration(bufnr?)`          | Go to declaration                                  |
 | `navigation.goto_next_usage(bufnr?)`           | Next usage (wraps around)                          |
 | `navigation.goto_previous_usage(bufnr?)`       | Previous usage (wraps around)                      |
 | `navigation.goto_implementation(bufnr?)`       | List all usages                                    |
 | `xref.find_references(bufnr?)`                 | List all occurrences                               |
 | `rename.smart_rename(bufnr?)`                  | Rename symbol (LSP → treesitter fallback)          |
 | `rename.smart_rename_ts(bufnr?)`               | Rename symbol (treesitter only)                    |
+| `refactor.extract_variable(bufnr?, range?, name?)` | Extract an expression (default: the visual selection) into a variable; asks for the name when omitted |
+| `refactor.inline_variable(bufnr?, pos?)`       | Inline the local variable at the cursor            |
+| `signature.signature_help()`                   | Show the signature of the call around the cursor   |
 | `highlight.enable(bufnr?)` / `disable` / `toggle` | Auto-highlight for a buffer                     |
 | `highlight.highlight_definitions(bufnr?)`      | Highlight once                                     |
 | `highlight.clear_highlights(bufnr?)`           | Clear                                              |
 
 Modules live under `require('nvim-treesitter-locals.<module>')`. One result jumps directly; several open a picker. A rename edits every affected buffer and leaves them unsaved (`:wall` to write).
 
-The engine itself is `require('nvim-treesitter-locals.symbols')`: `definition`, `references`, `rename`, `hover`, `workspace` (asynchronous, take a callback) and `highlights`, `document`, `prepare_rename` (synchronous).
+The engine itself is `require('nvim-treesitter-locals.symbols')`: `definition`, `declaration`, `references`, `rename`, `hover`, `workspace`, `incoming_calls`, `outgoing_calls` (asynchronous, take a callback) and `highlights`, `document`, `prepare_rename` (synchronous). `signature.signature(bufnr, pos, cb)` and `completion.complete(bufnr, pos, cb)` work the same way.
+
+### Adding a language
+
+A language works as soon as it has a parser and a `locals` query. To make it precise, add `lua/nvim-treesitter-locals/lang/<language>.lua` returning a table of rules; the fields are documented in `lang.lua`, and the existing packs are examples.
 
 ## Commands
 
