@@ -361,6 +361,58 @@ local IMPORTS = {
     "main.ts", 1, 0, "definition",
     "x.ts:0:16",
   },
+  {
+    "python: a method is implemented in subclasses of its own `Base`, by methods only",
+    {
+      ["a.py"] = "class Base:\n    def m(self): pass\n",
+      ["b.py"] = "class Base:\n    def m(self): pass\n",
+      ["sub.py"] = "from a import Base as B\nclass Sub(B):\n    def m(self): pass\n",
+      ["leaf.py"] = "import sub\nclass Leaf(sub.Sub):\n    def m(self): pass\nclass Field(sub.Sub):\n    def go(self):\n        self.m = 1\n",
+      ["other.py"] = "from b import Base\nclass Other(Base):\n    def m(self): pass\n",
+    },
+    "a.py", 1, 8, "implementation",
+    "leaf.py:2:8 sub.py:2:8",
+  },
+  {
+    "typescript: an interface is implemented by all its subtypes, exported or not",
+    {
+      ["shape.ts"] = "export interface Shape { area(): number }\nclass Sq implements Shape { area() { return 1; } }\n",
+      ["round.ts"] = "import { Shape } from './shape';\nabstract class Round implements Shape { abstract area(): number }\nclass Circle extends Round { area() { return 3; } }\nclass Sq {}\n",
+    },
+    "shape.ts", 0, 18, "implementation",
+    "round.ts:1:15 round.ts:2:6 shape.ts:1:6",
+  },
+  {
+    "cpp: a base class is the one an included file has, not its forward declaration",
+    {
+      ["base.hpp"] = "struct Base { virtual void m(); };\n",
+      ["d.hpp"] = "#include \"base.hpp\"\nstruct Base;\nstruct D : public Base { void m() override; };\n",
+      ["d.cpp"] = "#include \"d.hpp\"\nvoid D::m() {}\n",
+    },
+    "base.hpp", 0, 27, "implementation",
+    "d.cpp:1:8 d.hpp:2:30",
+  },
+  {
+    "rust: a trait method is implemented where the trait is, not by other methods of the type",
+    {
+      ["src/lib.rs"] = "mod shape;\nmod sq;\n",
+      ["src/shape.rs"] = "pub trait Shape { fn m(&self); }\npub trait Other { fn m(&self); }\n",
+      ["src/sq.rs"] = "pub struct Sq;\nimpl crate::shape::Shape for Sq { fn m(&self) {} }\nimpl crate::shape::Other for Sq { fn m(&self) {} }\nimpl Sq { fn m(&self) {} }\n",
+    },
+    "src/shape.rs", 0, 21, "implementation",
+    "sq.rs:1:37",
+  },
+  {
+    "rust: a trait is implemented by types, not by the parameter of a blanket impl",
+    {
+      ["src/lib.rs"] = "mod shape;\nmod sq;\nmod ext;\n",
+      ["src/shape.rs"] = "pub trait Shape {}\nimpl<T: Copy> Shape for T {}\n",
+      ["src/sq.rs"] = "pub struct Sq;\n",
+      ["src/ext.rs"] = "use crate::shape::Shape;\nuse crate::sq::Sq;\nimpl Shape for Sq {}\nimpl Shape for String {}\n",
+    },
+    "src/shape.rs", 0, 10, "implementation",
+    "ext.rs:3:15 sq.rs:0:11",
+  },
 }
 
 local root
@@ -451,6 +503,7 @@ describe('workspace', function()
   it('asks a language server first, and treesitter when none is attached', function()
     local actions = {
       ['textDocument/declaration'] = { 'navigation', 'goto_declaration' },
+      ['textDocument/implementation'] = { 'navigation', 'goto_implementation' },
       ['textDocument/references'] = { 'xref', 'find_references' },
       ['textDocument/signatureHelp'] = { 'signature', 'signature_help' },
     }
@@ -462,7 +515,7 @@ describe('workspace', function()
           request = function(method, _, cb)
             asked[method] = true
             cb(nil, method == 'initialize' and {
-              capabilities = { declarationProvider = true, referencesProvider = true, signatureHelpProvider = {} },
+              capabilities = { declarationProvider = true, implementationProvider = true, referencesProvider = true, signatureHelpProvider = {} },
             } or nil)
             return true, 1
           end,
@@ -671,6 +724,52 @@ describe('workspace', function()
     end), 'rename was not applied')
     local a = vim.fn.bufnr(root .. '/a.lua')
     assert.equals('function Yell(s)', vim.api.nvim_buf_get_lines(a, 4, 5, false)[1])
+  end)
+
+  it('answers type hierarchy requests, one level at a time', function()
+    local f = assert(io.open(root .. '/leaf.py', 'w'))
+    f:write('from sub import Sub\n# a comment\nclass Leaf(Sub):\n    pass\n')
+    f:close()
+    local buf = open('base.py')
+    local client = assert(vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1])
+    vim.lsp.start({ -- one that knows nothing of types does not silence us
+      name = 'other',
+      cmd = function()
+        return {
+          request = function(_, _, cb)
+            cb(nil, { capabilities = {} })
+            return true, 1
+          end,
+          notify = function() end,
+          is_closing = function() end,
+          terminate = function() end,
+        }
+      end,
+    }, { bufnr = buf })
+    local function ask(method, params)
+      assert.is_true(client:supports_method('textDocument/prepareTypeHierarchy'))
+      local res = assert(client:request_sync(method, params, 5000, buf))
+      assert.is_nil(res.err)
+      local out = {}
+      for _, item in ipairs(res.result) do
+        if item.selectionRange then
+          assert.same(item.selectionRange.start, item.range.start)
+        end
+        local start = item.range.start
+        out[#out + 1] = ('%s:%d:%d'):format(vim.fs.basename(item.uri), start.line, start.character)
+      end
+      table.sort(out)
+      return table.concat(out, ' '), res.result[1]
+    end
+    local at = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 0, character = 7 } }
+    local found, item = ask('textDocument/prepareTypeHierarchy', at)
+    assert.equals('base.py:0:6', found)
+    assert.equals('Base', item.name)
+    found, item = ask('typeHierarchy/subtypes', { item = item })
+    assert.equals('sub.py:1:6', found)
+    assert.equals('leaf.py:2:6', (ask('typeHierarchy/subtypes', { item = item })))
+    assert.equals('base.py:0:6', (ask('typeHierarchy/supertypes', { item = item })))
+    assert.equals('leaf.py:2:6 sub.py:1:6', (ask('textDocument/implementation', at)))
   end)
 end)
 

@@ -51,10 +51,32 @@ function M.goto_declaration(bufnr)
   end
 end
 
+--- Go to what implements the symbol under the cursor: the subtypes of a type, the methods that
+--- override a method (treesitter only).
+---@param bufnr? integer
+function M.goto_implementation_ts(bufnr)
+  bufnr = resolve(bufnr)
+  symbols.implementation(bufnr, symbols.cursor(bufnr), function(locs)
+    ui.show(locs, 'Implementations')
+  end)
+end
+
+--- Go to what implements the symbol under the cursor: a language server when one is attached,
+--- treesitter otherwise.
+---@param bufnr? integer
+function M.goto_implementation(bufnr)
+  bufnr = resolve(bufnr)
+  if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/implementation') then
+    vim.lsp.buf.implementation()
+  else
+    M.goto_implementation_ts(bufnr)
+  end
+end
+
 --- List every usage of the symbol under the cursor (definitions excluded), across the project
 --- when `cross_file` is enabled.
 ---@param bufnr? integer
-function M.goto_implementation(bufnr)
+function M.list_usages(bufnr)
   bufnr = resolve(bufnr)
   symbols.references(bufnr, symbols.cursor(bufnr), function(locs)
     ui.show(vim.tbl_filter(function(loc)

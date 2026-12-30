@@ -1929,6 +1929,235 @@ function M.rename_module(bufnr, pos, new_name, cb)
   end, true)
 end
 
+local function is_function(kind)
+  return kind == 'function' or kind == 'method'
+end
+
+-- Type hierarchy ---------------------------------------------------------------------------------
+
+---@class tsl.Type a class, interface, trait or the like
+---@field file string
+---@field name string
+---@field at? integer[] see tsl.Bases
+---@field supers table<tsl.Type, true> what it is directly based on
+---@field subs table<tsl.Type, true>
+
+--- The types of the project by file and name, linked to each other.
+-- ponytail: types of one name in one file are one (`A.In` and `B.In`), telling them apart takes
+-- qualified owners all through the index.
+---@param idx tsl.Index
+---@return fun(file: string, name: string): tsl.Type? find
+---@return fun(file: string, name: string): tsl.Type[] resolve what `name` means in `file`
+local function types_of(idx)
+  idx.links = idx.links or {}
+  local hit = idx.links.types
+  if hit then
+    return hit[1], hit[2]
+  end
+  local types = {} ---@type table<string, tsl.Type>
+  local function key_of(file, name)
+    return file .. '\0' .. name:match('[^.]*$')
+  end
+  local function get(file, name)
+    local key = key_of(file, name)
+    types[key] = types[key] or { file = file, name = name:match('[^.]*$'), supers = {}, subs = {} }
+    return types[key]
+  end
+  local function resolve(file, name)
+    local own = idx.files[file].bases[name]
+    if own and not own.impls then -- declared here, other files may not see it
+      return { get(file, name) }
+    end
+    local out, defs = {}, defs_at(idx, (entity(idx, file, name)))
+    if pack_of(idx, file).merge_exports and vim.iter(defs):all(function(def)
+      return def.decl
+    end) then -- `class Base;` here, the class itself in an included file
+      local places = Links.owner_places({ idx = idx, pack = pack_of(idx, file) }, { file = file, owner = name:match('[^.]*$') })
+      defs = vim.tbl_filter(function(def)
+        return not def.decl
+      end, (defs_at(idx, places)))
+    end
+    for _, def in ipairs(defs) do
+      def = source_of(idx, def)
+      out[#out + 1] = get(def.file, def.name)
+    end
+    return #out == 0 and own and { get(file, name) } or out -- (`impl Trait for String`)
+  end
+  for file, entry in pairs(idx.files) do
+    for owner, names in pairs(entry.bases) do
+      local subs = resolve(file, owner)
+      for _, sub in ipairs(subs) do
+        sub.at = sub.file == file and names.at or sub.at
+      end
+      for _, base in ipairs(names) do
+        for _, super in ipairs(resolve(file, base)) do
+          for _, sub in ipairs(subs) do
+            if sub ~= super then
+              sub.supers[super], super.subs[sub] = true, true
+            end
+          end
+        end
+      end
+    end
+  end
+  local function find(file, name)
+    return types[key_of(file, name)]
+  end
+  idx.links.types = { find, resolve }
+  return find, resolve
+end
+
+--- Add everything `field` leads to from `from`, however far, to `seen`.
+---@param from tsl.Type
+---@param field 'supers'|'subs'
+---@param seen table<tsl.Type, true>
+local function reach(from, field, seen)
+  for type in pairs(from[field]) do
+    if not seen[type] then
+      seen[type] = true
+      reach(type, field, seen)
+    end
+  end
+  return seen
+end
+
+--- Where types are declared.
+---@param idx tsl.Index
+---@param types table<tsl.Type, true>
+---@param file string listed first
+---@return tsl.Location[]
+local function declared(idx, types, file)
+  local out = {}
+  for type in pairs(types) do
+    local defs, decls = split_defs(vim.tbl_filter(function(loc) -- not its constructor
+      return not (loc.vis == 'member' and (is_function(loc.kind) or loc.kind == 'field'))
+    end, (defs_at(idx, { { file = type.file, name = type.name } }))))
+    defs = #defs > 0 and defs or decls
+    if #defs == 0 and type.at then
+      defs = { { file = type.file, row = type.at[1], col = type.at[2], end_col = type.at[3], name = type.name, kind = 'class', vis = 'file', def = true } }
+    end
+    vim.list_extend(out, defs)
+  end
+  return sorted(out, file)
+end
+
+--- The types the name under `pos` stands for.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(types: table<tsl.Type, true>, idx?: tsl.Index)
+local function types_at(bufnr, pos, cb)
+  M.definition(bufnr, pos, function(defs)
+    local analysis = locals.get(bufnr)
+    if not analysis then
+      return cb({})
+    end
+    with_index(bufnr, analysis, function(idx)
+      local find, out = types_of(idx), {}
+      for _, def in ipairs(defs) do
+        local type = def.kind ~= 'field' and def.kind ~= 'parameter' and find(def.file, def.name)
+        out[type or 0] = type and true or nil
+      end
+      if #defs == 0 then -- `String` in `impl Trait for String`
+        local occ = origin(bufnr, pos)
+        local type = occ and find(index.path(bufnr), occ.sym.name)
+        out[type or 0] = type and true or nil
+      end
+      cb(out, idx)
+    end)
+  end)
+end
+
+--- The types under `pos`, or with `field` those they are directly linked to.
+---@param bufnr integer
+---@param pos integer[]
+---@param field? 'supers'|'subs'
+---@param cb fun(locs: tsl.Location[])
+local function hierarchy(bufnr, pos, field, cb)
+  types_at(bufnr, pos, function(types, idx)
+    local out = field and {} or types
+    for type in pairs(field and types or {}) do
+      out = vim.tbl_extend('force', out, type[field])
+    end
+    cb(idx and declared(idx, out, index.path(bufnr)) or {})
+  end)
+end
+
+--- The class, interface, trait or the like the name under `pos` stands for.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.types(bufnr, pos, cb)
+  hierarchy(bufnr, pos, nil, cb)
+end
+
+--- The types of the project that the one under `pos` is directly based on.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.supertypes(bufnr, pos, cb)
+  hierarchy(bufnr, pos, 'supers', cb)
+end
+
+--- The types that are directly based on the one under `pos`.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.subtypes(bufnr, pos, cb)
+  hierarchy(bufnr, pos, 'subs', cb)
+end
+
+--- What implements the symbol under `pos`: every subtype of a type, or the methods of that name in the
+--- subtypes of the one a method belongs to.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.implementation(bufnr, pos, cb)
+  linked(bufnr, pos, function(occ, _, locs, idx, links)
+    local file = index.path(bufnr)
+    local function is_method(loc)
+      return real_def(loc) and loc.vis == 'member' and is_function(loc.kind) and loc.recv ~= nil
+    end
+    local methods = vim.tbl_filter(is_method, locs or {})
+    if not occ or not idx or not links or #methods == 0 then
+      return types_at(bufnr, pos, function(types, all)
+        local out = {}
+        for type in pairs(types) do
+          reach(type, 'subs', out)
+        end
+        cb(all and declared(all, out, file) or {})
+      end)
+    end
+
+    local _, resolve = types_of(idx)
+    local targets, out = {}, {}
+    for _, loc in ipairs(methods) do
+      for _, type in ipairs(resolve(loc.file, loc.recv)) do
+        targets[type] = true
+      end
+    end
+    for _, group in pairs(links.groups) do
+      for _, loc in ipairs(group.member and not group.private and group.defs or {}) do
+        local supers = {}
+        if is_method(loc) and idx.files[loc.file].lang == 'rust' then
+          -- the traits of a type may have methods of one name: only the `impl` around it tells
+          local own = idx.files[loc.file].bases[loc.recv]
+          for _, impl in ipairs(own and own.impls or {}) do
+            for _, trait in ipairs(in_scope(impl, loc.row, loc.col) and resolve(loc.file, impl.trait) or {}) do
+              supers[trait] = true
+            end
+          end
+        elseif is_method(loc) then
+          for _, type in ipairs(resolve(loc.file, loc.recv)) do
+            reach(type, 'supers', supers)
+          end
+        end
+        out[#out + 1] = meet(supers, targets) and loc or nil
+      end
+    end
+    cb(sorted(out, file))
+  end, true)
+end
+
 ---@class tsl.Call
 ---@field item tsl.Location the calling function (incoming) or the called one (outgoing)
 ---@field ranges tsl.Location[] where the calls are
@@ -1947,10 +2176,6 @@ local function enclosing(funcs, loc)
   end
   best = best or { name = vim.fs.basename(loc.file), kind = 'file', row = 0, col = 0, end_col = 0, range = { 0, 0 } }
   return vim.tbl_extend('force', best, { file = loc.file, bufnr = loc.bufnr })
-end
-
-local function is_function(kind)
-  return kind == 'function' or kind == 'method'
 end
 
 --- Functions that use the symbol under `pos`, each with the places it does.

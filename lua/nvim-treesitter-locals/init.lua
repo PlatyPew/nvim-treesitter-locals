@@ -22,7 +22,9 @@ local M = {}
 ---@field goto_previous_usage? string|false Previous usage (wraps around)
 ---@field smart_rename? string|false Rename symbol (LSP -> treesitter fallback)
 ---@field smart_rename_ts? string|false Rename symbol (treesitter only)
----@field goto_implementation? string|false List all usages
+---@field goto_implementation? string|false Go to subtypes or overriding methods (LSP -> treesitter fallback)
+---@field goto_implementation_ts? string|false Go to subtypes or overriding methods (treesitter only)
+---@field list_usages? string|false List all usages, definitions excluded
 ---@field find_references_xref? string|false List all occurrences, definitions included (LSP -> treesitter fallback)
 ---@field find_references_xref_ts? string|false List all occurrences (treesitter only)
 ---@field signature_help? string|false Show the signature of the call around the cursor, normal and insert mode (LSP -> treesitter fallback)
@@ -52,6 +54,8 @@ local keymap_actions = {
   smart_rename = { 'rename', 'smart_rename', 'Smart rename' },
   smart_rename_ts = { 'rename', 'smart_rename_ts', 'Smart rename (treesitter)' },
   goto_implementation = { 'navigation', 'goto_implementation', 'Go to implementation' },
+  goto_implementation_ts = { 'navigation', 'goto_implementation_ts', 'Go to implementation (treesitter)' },
+  list_usages = { 'navigation', 'list_usages', 'List usages' },
   find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },
   find_references_xref_ts = { 'xref', 'find_references_ts', 'Find references (treesitter)' },
   signature_help = { 'signature', 'signature_help', 'Signature help', { 'n', 'i' } },

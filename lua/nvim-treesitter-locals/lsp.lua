@@ -116,6 +116,12 @@ handlers['textDocument/declaration'] = function(bufnr, params, reply)
   end)
 end
 
+handlers['textDocument/implementation'] = function(bufnr, params, reply)
+  symbols.implementation(bufnr, { params.position.line, params.position.character }, function(locs)
+    reply(vim.tbl_map(lsp_location, locs))
+  end)
+end
+
 handlers['textDocument/references'] = function(bufnr, params, reply)
   symbols.references(bufnr, { params.position.line, params.position.character }, function(locs)
     if not (params.context and params.context.includeDeclaration) then
@@ -236,6 +242,28 @@ handlers['callHierarchy/outgoingCalls'] = function(_, params, reply)
       return { to = call_item(call.item), fromRanges = vim.tbl_map(range_of, call.ranges) }
     end, calls))
   end)
+end
+
+--- Clients jump to the start of `range`, so it is that of the name.
+---@param loc tsl.Location
+---@return lsp.TypeHierarchyItem
+local function type_item(loc)
+  return { name = loc.name, kind = KINDS[loc.kind] or 5, uri = uri_of(loc), range = range_of(loc), selectionRange = range_of(loc) }
+end
+
+handlers['textDocument/prepareTypeHierarchy'] = function(bufnr, params, reply)
+  symbols.types(bufnr, { params.position.line, params.position.character }, function(locs)
+    reply(#locs > 0 and vim.tbl_map(type_item, locs) or nil)
+  end)
+end
+
+for _, kind in ipairs({ 'supertypes', 'subtypes' }) do
+  handlers['typeHierarchy/' .. kind] = function(_, params, reply)
+    local bufnr, pos = item_origin(params.item)
+    symbols[kind](bufnr, pos, function(locs)
+      reply(vim.tbl_map(type_item, locs))
+    end)
+  end
 end
 
 --- A path free of symlinks but for its last part; it need not exist.
@@ -635,7 +663,9 @@ local capabilities = {
   positionEncoding = 'utf-8',
   definitionProvider = true,
   declarationProvider = true,
+  implementationProvider = true,
   callHierarchyProvider = true,
+  typeHierarchyProvider = true,
   referencesProvider = true,
   documentHighlightProvider = true,
   renameProvider = { prepareProvider = true },
@@ -643,6 +673,14 @@ local capabilities = {
   documentSymbolProvider = true,
   workspaceSymbolProvider = true,
   workspace = { fileOperations = { willRename = file_operation, didRename = file_operation } },
+}
+
+-- Requests another server answers when it answers a different one: it may rename without a prepare step
+-- (two of us would ask for the new name twice), and Neovim takes every server to know the last two.
+local ASK = {
+  ['textDocument/prepareRename'] = 'textDocument/rename',
+  ['typeHierarchy/supertypes'] = 'textDocument/prepareTypeHierarchy',
+  ['typeHierarchy/subtypes'] = 'textDocument/prepareTypeHierarchy',
 }
 
 --- `cmd` for vim.lsp.start(): the server as an in-process RPC object.
@@ -677,11 +715,8 @@ local function server(dispatchers)
     else
       local uri = params.textDocument and params.textDocument.uri or params.item and params.item.uri
       local bufnr = uri and vim.uri_to_bufnr(uri) or api.nvim_get_current_buf()
-      -- a server may rename without a prepare step; two of us would ask for the new name twice
       -- (whose turn it is with files does not depend on the buffer, see `handled`)
-      if method ~= 'workspace/willRenameFiles'
-        and M.has_server(bufnr, method == 'textDocument/prepareRename' and 'textDocument/rename' or method)
-      then
+      if method ~= 'workspace/willRenameFiles' and M.has_server(bufnr, ASK[method] or method) then
         reply(nil)
       else
         local ok, err = pcall(handlers[method], bufnr, params, reply)

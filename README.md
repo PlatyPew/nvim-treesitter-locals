@@ -41,7 +41,8 @@ No keys are set by default. Give any of these a key in `keymaps`:
 | `goto_next_usage`        | Next usage in the buffer                                        |
 | `goto_previous_usage`    | Previous usage in the buffer                                    |
 | `smart_rename` *         | Rename                                                          |
-| `goto_implementation`    | List all usages, without definitions                            |
+| `goto_implementation` *  | Go to the subtypes of a type, or the methods that override one  |
+| `list_usages`            | List all usages, without definitions                            |
 | `find_references_xref` * | List all usages and definitions                                 |
 | `signature_help` *       | Show the signature of the current call (normal and insert mode) |
 | `extract_variable`       | Extract the selection into a variable (visual mode)             |
@@ -57,8 +58,9 @@ On a module name in an import (Python, JavaScript/TypeScript, Lua; needs `cross_
 
 With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answers from Treesitter. Neovim's own LSP keys and functions, LSP pickers and completion plugins then work without a language server:
 
-- `K` hover, `grn` rename, `grr` references, `gra` extract or inline variable
+- `K` hover, `grn` rename, `grr` references, `gri` implementations, `gra` extract or inline variable
 - Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua; needs `cross_file`)
+- `vim.lsp.buf.typehierarchy()` lists the subtypes or supertypes of a type
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
 
 When a real language server supports a request, `ts-locals` leaves that request to it, so there are no duplicate results.

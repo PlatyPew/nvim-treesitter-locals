@@ -68,7 +68,9 @@ local M = {}
 
 ---@class tsl.Bases as written, without type arguments, with `.` for `::`: `Base`, `ns.Base`
 ---@field [integer] string
----@field at? integer[] {row, col, end_col} of the owner's name
+---@field at? integer[] {row, col, end_col} of the owner's name; not of a type parameter (`impl<T> A for T`)
+---@field impls? { trait: string, scope: integer[] }[] Rust: where the `impl` of each trait is, see
+---  tsl.Symbol.scope. Set when there is any `impl`, which may be far from the type
 
 ---@class tsl.Analysis
 ---@field lang string
@@ -922,7 +924,15 @@ function M.analyze(root, source, lang)
             names[#names + 1] = base
           end
         end
-        if not names.at and text:find(NAME) then
+        if impl then
+          names.impls = names.impls or {}
+          names.impls[#names.impls + 1] = found[1] and { trait = from_top(decl, found[1]), scope = { decl:range() } } or nil
+        end
+        local params = impl and decl:field('type_parameters')[1]
+        local generic = params and vim.iter(params:iter_children()):any(function(param)
+          return ts.get_node_text(param, source):match('^[%w_]+') == text
+        end)
+        if not names.at and not generic and text:find(NAME) then
           local row, col, _, end_col = name:range()
           names.at = { row, col, end_col }
         end
