@@ -251,9 +251,11 @@ local function cached(kind, fn)
         hit.places, hit.external = unique, external
         local again = round < 100 and hit.low == at and not (links.settled and links.changes == changes)
         links.settled = links.settled or links.changes == changes
-        for i = #cycle, hit.low >= at and first or math.huge, -1 do
-          cycle[i].fresh, cycle[i].low = nil, again and at or math.huge
-          cycle[i] = nil
+        if hit.low >= at then
+          for i = #cycle, first, -1 do
+            cycle[i].fresh, cycle[i].low = nil, again and at or math.huge
+            cycle[i] = nil
+          end
         end
         if not again then
           break
