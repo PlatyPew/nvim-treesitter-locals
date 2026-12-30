@@ -1660,6 +1660,28 @@ describe('imports', function()
     assert.equals(0, skipped)
   end)
 
+  it('finds what a Zig file has from an import of its own', function()
+    project({
+      ['Timer.zig'] = 'const Self = @This();\npub fn init() Self {}\n',
+      ['net.zig'] = 'pub const Clock = @import("Timer.zig");\n',
+      ['other.zig'] = 'const O = struct {\n    pub const Timer = u8;\n};\n',
+      ['root.zig'] = 'pub const Timer = @import("Timer.zig");\npub const net = @import("net.zig");\npub const ext = @import("std");\n',
+      ['main.zig'] = 'const root = @import("root.zig");\nconst t = root.Timer.init();\nconst c = root.net.Clock;\nconst e = root.ext;\n',
+    })
+    for _, case in ipairs({
+      { 1, 15, 'definition', 'Timer.zig:0:0' },
+      { 1, 15, 'declaration', 'root.zig:0:10' },
+      { 2, 19, 'definition', 'Timer.zig:0:0' },
+      { 3, 15, 'definition', 'root.zig:2:10' },
+    }) do
+      local row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open('main.zig'), { row, col })), vim.inspect(case))
+    end
+    local _, locs, skipped = await(symbols.rename, open('root.zig'), { 0, 10 }, 'Clock')
+    assert.equals('root.zig:0:10', fmt(locs))
+    assert.equals(1, skipped) -- `root.Timer`
+  end)
+
   it('counts uses it cannot link when it renames an attribute or a parameter', function()
     for _, case in ipairs({
       { 'a.py', 2, 'a.py:1:2', 1, {

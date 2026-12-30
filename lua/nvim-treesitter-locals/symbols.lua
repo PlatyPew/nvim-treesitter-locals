@@ -1395,6 +1395,36 @@ local function follow(idx, file, i, module, ns)
   return sorted(out, file)
 end
 
+--- Zig: the import that `occ` names in another file, `pub const Timer = @import("Timer.zig");` for
+--- `root.Timer`. An import defines nothing, so no reference is linked to one.
+-- ponytail: a chain over several lines is not followed
+---@param idx tsl.Index
+---@param file string
+---@param analysis tsl.Analysis
+---@param occ tsl.Occ
+---@return tsl.Location[]
+local function passed_on(idx, file, analysis, occ)
+  local out, froms = {}, {}
+  if analysis.lang ~= 'zig' or occ.at ~= 'imp' then
+    return out
+  elseif occ.deep then -- `root.net.Timer`
+    local before = analysis:at(occ.row, occ.col - 2)
+    froms = before and before.sym.name == occ.recv and passed_on(idx, file, analysis, before) or {}
+  else
+    for _, i in ipairs(occ.via or {}) do
+      froms[#froms + 1] = { file = file, occ = { imp = i } }
+    end
+  end
+  for _, from in ipairs(froms) do
+    for _, place in ipairs((locate(idx, from.file, from.occ.imp))) do
+      collect(out, place.file, nil, not place.name and index.at(idx, place.file, occ.sym.name) or {}, function(o)
+        return o.def and o.imp ~= nil
+      end)
+    end
+  end
+  return out
+end
+
 --- What a definition stands for: `export { a as b } from './m'` defines `b`, for what `a` is.
 ---@param idx tsl.Index
 ---@param loc tsl.Location
@@ -1439,6 +1469,13 @@ function M.definition(bufnr, pos, cb, class)
         cb(follow(all, file, i, true))
       end) or not i and cb({}) or nil
     end
+    local passed, there = idx and passed_on(idx, file, analysis, occ) or {}, {}
+    for _, loc in ipairs(passed) do
+      vim.list_extend(there, follow(idx, loc.file, loc.occ.imp))
+    end
+    if #passed > 0 then
+      return cb(#there > 0 and there or passed)
+    end
     --- Where the imports that bind the name lead: it may go by another name there
     --- (`import { orig as alias }`) or be the module itself (a default import).
     local function followed(all)
@@ -1478,9 +1515,10 @@ end
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.declaration(bufnr, pos, cb)
-  linked(bufnr, pos, function(occ, analysis, locs)
+  linked(bufnr, pos, function(occ, analysis, locs, idx)
     local defs, decls = split_defs(locs, occ)
-    local file, imports = index.path(bufnr), {}
+    local file = index.path(bufnr)
+    local imports = idx and occ and passed_on(idx, file, analysis, occ) or {}
     for _, i in ipairs(occ and #decls == 0 and occ.sym.imports or {}) do
       local at = analysis.imports[i].pos
       if at then
@@ -1828,7 +1866,9 @@ function M.rename(bufnr, pos, new_name, cb)
       locs, links = sorted(collect({}, file, bufnr, { sym }), file), nil
       for path, syms in index.each(idx or { names = {} }, sym.name) do -- files that import it from here
         collect(outside, path, nil, path ~= file and syms or {}, function(o)
-          return o.imp ~= nil and index.resolve(idx, path, idx.files[path].imports[o.imp].path)[file] ~= nil
+          return vim.iter(o.imp and { o.imp } or o.at == 'imp' and o.via or {}):any(function(i) -- (`root.name`)
+            return index.resolve(idx, path, idx.files[path].imports[i].path)[file] ~= nil
+          end)
         end)
       end
     elseif links and next(links.targets) == nil and not renamed_export(idx, locs) or #sym.defs == 0 and not links then
