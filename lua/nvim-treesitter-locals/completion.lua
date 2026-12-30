@@ -26,12 +26,6 @@ local COLON = { lua = true }
 local MODULES = { lua = true, go = true, zig = true }
 local ITEMS = { java = true, ecma = true }
 
---- The parser of a buffer whose names can be completed.
----@return vim.treesitter.LanguageTree?
-local function parser_of(bufnr)
-  return locals.supported(bufnr) and locals.parser(bufnr) or nil
-end
-
 --- What is being typed at `pos`.
 ---@param bufnr integer
 ---@param pos integer[] {row, col}, 0-based
@@ -93,7 +87,7 @@ end
 ---  can bring up names that are not in `items`
 function M.complete(bufnr, pos, cb)
   bufnr = bufnr == 0 and api.nvim_get_current_buf() or bufnr
-  local parser = parser_of(bufnr)
+  local parser = locals.parser(bufnr)
   if not parser then
     return cb({}, false)
   end
@@ -424,7 +418,7 @@ M.lsp = {
       local pos = { params.position.line, params.position.character }
       -- a trigger character that is not a member access (`a > b`, `x: int`) completes nothing
       local triggered = params.context and params.context.triggerKind == 2
-      local parser = triggered and parser_of(bufnr)
+      local parser = triggered and locals.parser(bufnr)
       if triggered and not (parser and select(2, context(bufnr, pos, parser:lang()))) then
         return reply(nil)
       end
