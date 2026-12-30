@@ -57,18 +57,18 @@ local function config()
   return cfg and (type(cfg) == 'table' and cfg or {}) or nil
 end
 
---- Project root of a buffer, or nil when workspace features do not apply to it.
----@param bufnr integer
+--- Project root of a buffer or path, or nil when workspace features do not apply to it.
+---@param source integer|string buffer, or the absolute path of a file or folder that need not exist
 ---@return string?
-function M.root(bufnr)
+function M.root(source)
   local cfg = config()
-  local name = api.nvim_buf_get_name(bufnr)
-  if not cfg or name == '' or vim.bo[bufnr].buftype ~= '' then
+  local name = type(source) == 'string' and source or api.nvim_buf_get_name(source)
+  if not cfg or name == '' or name ~= source and vim.bo[source].buftype ~= '' then
     return nil
   end
   local root
   for _, marker in ipairs(cfg.root_markers or { '.git', 'Makefile', 'compile_commands.json' }) do
-    root = vim.fs.root(name, marker)
+    root = vim.fs.root(vim.fs.dirname(name), marker) -- (a folder is not its own project)
     if root then
       break
     end
@@ -452,6 +452,12 @@ end
 ---@param fresh? boolean look at the disk even when that was done a moment ago: positions become edits
 function M.update(root, cb, fresh)
   local index = get(root)
+  if fresh and index.updating then -- that scan may be past a file that changed since, or `cb` of another edit it
+    index.waiters[#index.waiters + 1] = function()
+      M.update(root, cb, true)
+    end
+    return
+  end
   index.waiters[#index.waiters + 1] = cb
   if index.updating then
     return

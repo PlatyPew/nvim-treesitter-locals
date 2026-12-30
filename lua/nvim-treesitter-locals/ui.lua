@@ -76,4 +76,36 @@ function M.renamed(edits, files, skipped, unread)
   end
 end
 
+--- Report what a moved file or folder did to the imports of the project.
+---@param files string[] files with edited imports
+---@param move tsl.Move
+function M.moved(files, move)
+  local function names(paths)
+    return table.concat(vim.tbl_map(function(path)
+      return vim.fn.fnamemodify(path, ':~:.')
+    end, paths), ', ')
+  end
+  local parts = {}
+  if #files > 0 then
+    local unsaved = vim.iter(files):any(function(file)
+      local buf = vim.fn.bufnr(file)
+      return buf ~= -1 and vim.bo[buf].modified
+    end)
+    parts[1] = ('Updated imports in %d files%s.'):format(#files, unsaved and ' (not saved: use :wall)' or '')
+  end
+  local fine = #parts
+  if move.skipped > 0 then
+    parts[#parts + 1] = ('Left %d imports that may need an edit.'):format(move.skipped)
+  end
+  if #move.captured > 0 then
+    parts[#parts + 1] = ('Imports now mean the moved file in: %s.'):format(names(move.captured))
+  end
+  if #move.configs > 0 then
+    parts[#parts + 1] = ('The old path is still named in: %s.'):format(names(move.configs))
+  end
+  if #parts > 0 then
+    vim.notify(table.concat(parts, ' '), #parts > fine and vim.log.levels.WARN or vim.log.levels.INFO)
+  end
+end
+
 return M

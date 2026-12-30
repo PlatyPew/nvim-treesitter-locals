@@ -56,6 +56,7 @@ A rename can change many files. It leaves the buffers unsaved, so review them an
 With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answers from Treesitter. Neovim's own LSP keys and functions, LSP pickers and completion plugins then work without a language server:
 
 - `K` hover, `grn` rename, `grr` references, `gra` extract or inline variable
+- Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua; needs `cross_file`)
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
 
 When a real language server supports a request, `ts-locals` leaves that request to it, so there are no duplicate results.

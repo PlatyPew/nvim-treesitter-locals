@@ -68,6 +68,7 @@ local function mapper(moves)
     return path, nil
   end
 end
+M.mapper = mapper
 
 ---@param path string
 ---@return string?

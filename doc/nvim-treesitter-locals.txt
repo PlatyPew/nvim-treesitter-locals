@@ -159,6 +159,27 @@ LSP pickers (Snacks, Telescope, fzf-lua) work with it too. For each request
 the server stands down when a real language server attached to the buffer
 supports that request, so results are never duplicated.
 
+Renamed files                             *nvim-treesitter-locals-file-rename*
+
+With `cross_file` as well, renaming or moving a file or folder in a file
+explorer updates the imports of it, and the relative imports inside of it, in
+Python, JavaScript, TypeScript and Lua. The explorer has to tell language
+servers (`workspace/willRenameFiles`, `workspace/didRenameFiles`): snacks.nvim
+and oil.nvim do. Others can call `Snacks.rename.on_rename_file()` after the
+rename. It works in projects of which you have opened a supported file.
+
+- Imports keep the style they are written in. In Python the uses of a module's
+  name follow, or the import becomes `import new as old` when the new name is
+  taken in that file.
+- Only imports that certainly mean the file are edited. You are told how many
+  others were left, which files have an import that now means the moved file by
+  accident, and which `tsconfig.json` still names the old path.
+- Edited buffers are left unsaved (|:wall|), unless the explorer saves them.
+- When another language server says it handles renames of the file, or wants to
+  hear of them, this plugin leaves all of it to that server.
+- When files trade names (`a` to `b` and `c` to `a`), the file whose old name is
+  in use again is left alone, with a warning.
+
 ==============================================================================
 5. Keymaps                                     *nvim-treesitter-locals-keymaps*
 

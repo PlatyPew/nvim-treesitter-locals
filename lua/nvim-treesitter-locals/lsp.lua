@@ -3,6 +3,8 @@
 -- have no language server. For each request it stands down when a real server can answer.
 
 local api = vim.api
+local uv = vim.uv
+local index = require('nvim-treesitter-locals.index')
 local symbols = require('nvim-treesitter-locals.symbols')
 
 local M = {}
@@ -54,6 +56,19 @@ function M.workspace_edit(locs, new_name)
     local uri = uri_of(loc)
     changes[uri] = changes[uri] or {}
     table.insert(changes[uri], { range = range_of(loc), newText = loc.text or new_name })
+  end
+  return { changes = changes }
+end
+
+--- The edits of a `tsl.Move`.
+---@param edits table<string, tsl.MoveEdit[]> by path
+---@return lsp.WorkspaceEdit
+function M.move_edits(edits)
+  local changes = {}
+  for path, list in pairs(edits) do
+    changes[vim.uri_from_fname(path)] = vim.tbl_map(function(e)
+      return { range = range_of(e), newText = e.text }
+    end, list)
   end
   return { changes = changes }
 end
@@ -209,6 +224,179 @@ handlers['callHierarchy/outgoingCalls'] = function(_, params, reply)
   end)
 end
 
+--- A path free of symlinks but for its last part; it need not exist.
+---@param path string
+---@return string
+local function real(path)
+  local dir = vim.fs.dirname(path)
+  if dir == path then
+    return path
+  end
+  return vim.fs.joinpath(uv.fs_realpath(dir) or real(dir), vim.fs.basename(path))
+end
+
+---@param client vim.lsp.Client
+---@param path string
+---@return string[] its workspace folders that `path` is in
+local function folders_of(client, path)
+  return vim.iter(client.workspace_folders or {}):map(function(folder)
+    return real(vim.uri_to_fname(folder.uri))
+  end):filter(function(dir)
+    return vim.startswith(path, dir .. '/')
+  end):totable()
+end
+
+--- Whether another server takes care of a renamed file or folder: `get_clients` does not look at the
+--- filters. One that only wants to hear of it counts, it may send edits of its own (lua_ls does).
+---@param old string
+---@param new string
+---@return boolean
+local function handled(old, new)
+  local kind = (uv.fs_stat(old) or uv.fs_stat(new) or {}).type == 'directory' and 'folder' or 'file'
+  for _, client in ipairs(vim.lsp.get_clients()) do
+    local folders = client.name ~= M.name and folders_of(client, old) or {}
+    local ops = #folders > 0 and vim.tbl_get(client.server_capabilities or {}, 'workspace', 'fileOperations') or {}
+    for _, op in ipairs({ ops.willRename or {}, ops.didRename or {} }) do
+      for _, filter in ipairs(op.filters or {}) do
+        local pattern = filter.pattern
+        local lower = pattern.options and pattern.options.ignoreCase and string.lower or tostring
+        local ok, glob = pcall(vim.glob.to_lpeg, lower(pattern.glob))
+        if (filter.scheme or 'file') == 'file' and (pattern.matches or kind) == kind then
+          for _, dir in ipairs(folders) do -- a glob may be meant for the whole path or the one in the folder
+            if not ok or glob:match(lower(old)) or glob:match(lower(old:sub(#dir + 2))) then
+              return true
+            end
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
+--- The renames that are ours to follow, by project, and a key for all of them.
+---@param params lsp.RenameFilesParams
+---@return table<string, table<string, string>> by_root old to new paths
+---@return string key
+local function moves_of(params)
+  local by_root = {}
+  local client = vim.lsp.get_clients({ name = M.name })[1]
+  for _, file in ipairs(params.files) do
+    if vim.startswith(file.oldUri, 'file:') and vim.startswith(file.newUri, 'file:') then
+      local old = real(index.absolute('/', vim.uri_to_fname(file.oldUri)))
+      local new = real(index.absolute('/', vim.uri_to_fname(file.newUri)))
+      local root = client and #folders_of(client, old) > 0 and not handled(old, new) and index.root(old)
+      if root and old ~= new then
+        by_root[root] = by_root[root] or {}
+        by_root[root][old] = new
+      end
+    end
+  end
+  return by_root, vim.inspect(by_root)
+end
+
+---@param by_root table<string, table<string, string>>
+---@param cb fun(root: string, moves: table<string, string>, move: tsl.Move) once per project, with the index just updated
+---@param done fun()
+local function each_move(by_root, cb, done)
+  local function step(last)
+    local root, moves = next(by_root, last)
+    if not root then
+      return done()
+    end
+    index.update(root, function(idx)
+      local ok, err = pcall(function()
+        cb(root, moves, require('nvim-treesitter-locals.move').edits(idx, moves))
+      end)
+      if not ok then
+        vim.notify('nvim-treesitter-locals: imports not updated: ' .. tostring(err), vim.log.levels.ERROR)
+      end
+      step(root)
+    end, true)
+  end
+  step()
+end
+
+-- Renames that were announced, by their key: true while the edits are computed, then what we answered
+-- by project. And the text we left files with once they had happened, by key and path.
+local asked = {} ---@type table<string, true|table<string, tsl.Move>>
+local left = {} ---@type table<string, table<string, string>>
+
+-- Always a table: oil.nvim takes nil for an error and asks no other server.
+handlers['workspace/willRenameFiles'] = function(_, params, reply)
+  local by_root, key = moves_of(params)
+  local answer, edits = {}, {}
+  asked[key] = next(by_root) and true or nil
+  each_move(by_root, function(root, moves, move)
+    local map = require('nvim-treesitter-locals.move').mapper(moves)
+    answer[root] = move
+    for path, list in pairs(move.edits) do
+      -- explorers throw the buffer of a moved file away: its own imports have to wait
+      edits[path] = map(path) == path and list or nil
+    end
+  end, function()
+    if not asked[key] then -- too late, the files have moved and `did_rename` does it all
+      return reply({})
+    end
+    asked[key] = next(by_root) and answer or nil
+    reply(next(edits) and M.move_edits(edits) or {})
+  end)
+end
+
+--- Files were renamed: edit what `willRenameFiles` left, or everything when it was not asked or its
+--- answer not used. Imports that are right already get no edit.
+---@param params lsp.RenameFilesParams
+local function did_rename(params)
+  local by_root, key = moves_of(params)
+  local answer = type(asked[key]) == 'table' and asked[key] or {} --[[@as table<string, tsl.Move>]]
+  asked[key] = nil
+  for root, moves in pairs(by_root) do
+    for old, new in pairs(moves) do
+      local was, is = uv.fs_lstat(old), uv.fs_lstat(new)
+      -- (the same file under both: only the letter case changed)
+      if not is or was and was.ino ~= is.ino then
+        moves[old] = nil
+        vim.notify(('nvim-treesitter-locals: imports of %s not updated, there is another file now'):format(vim.fn.fnamemodify(old, ':~:.')), vim.log.levels.WARN)
+      end
+    end
+    by_root[root] = next(moves) and moves or nil
+  end
+  local again = left[key] ~= nil
+  left[key] = left[key] or {}
+
+  each_move(by_root, function(root, moves, move)
+    local map = require('nvim-treesitter-locals.move').mapper(moves)
+    local told, files, edits = answer[root] or move, {}, {}
+    local function text(path)
+      return symbols.read_lines(path, nil, 0, 1e7)
+    end
+    for path in pairs(answer[root] and answer[root].edits or {}) do
+      files[path] = map(path) == path or nil
+    end
+    for path, list in pairs(move.edits) do
+      local at = map(path)
+      local buf = vim.fn.bufadd(at)
+      local stale = path ~= at and text(path) or {} -- a buffer with the old name
+      if vim.fn.sha256(table.concat(text(at), '\n')) == left[key][at] then
+        -- reported twice
+      elseif #stale > 0 and not vim.deep_equal(stale, text(at)) or not vim.bo[buf].modifiable then
+        told.skipped = told.skipped + #list
+      else
+        edits[at], files[at] = list, true
+      end
+    end
+    vim.lsp.util.apply_workspace_edit(M.move_edits(edits), 'utf-8')
+    for at in pairs(edits) do
+      left[key][at] = vim.fn.sha256(table.concat(text(at), '\n'))
+    end
+    if not again or next(edits) then
+      require('nvim-treesitter-locals.ui').moved(vim.tbl_keys(files), told)
+    end
+  end, function() end)
+end
+
+local file_operation = { filters = { { scheme = 'file', pattern = { glob = '**/*' } } } }
+
 local capabilities = {
   positionEncoding = 'utf-8',
   definitionProvider = true,
@@ -220,6 +408,7 @@ local capabilities = {
   hoverProvider = true,
   documentSymbolProvider = true,
   workspaceSymbolProvider = true,
+  workspace = { fileOperations = { willRename = file_operation, didRename = file_operation } },
 }
 
 --- `cmd` for vim.lsp.start(): the server as an in-process RPC object.
@@ -255,7 +444,10 @@ local function server(dispatchers)
       local uri = params.textDocument and params.textDocument.uri or params.item and params.item.uri
       local bufnr = uri and vim.uri_to_bufnr(uri) or api.nvim_get_current_buf()
       -- a server may rename without a prepare step; two of us would ask for the new name twice
-      if M.has_server(bufnr, method == 'textDocument/prepareRename' and 'textDocument/rename' or method) then
+      -- (whose turn it is with files does not depend on the buffer, see `handled`)
+      if method ~= 'workspace/willRenameFiles'
+        and M.has_server(bufnr, method == 'textDocument/prepareRename' and 'textDocument/rename' or method)
+      then
         reply(nil)
       else
         local ok, err = pcall(handlers[method], bufnr, params, reply)
@@ -267,9 +459,11 @@ local function server(dispatchers)
     return true, request_id
   end
 
-  function srv.notify(method)
+  function srv.notify(method, params)
     if method == 'exit' then
       dispatchers.on_exit(0, 15)
+    elseif method == 'workspace/didRenameFiles' then
+      did_rename(params)
     end
     return true
   end
@@ -303,13 +497,24 @@ function M.start(bufnr)
       end
     end
   end
-  vim.lsp.start({
+  local id = vim.lsp.start({
     name = M.name,
     cmd = server,
     reuse_client = function(client)
       return client.name == M.name
     end,
   }, { bufnr = bufnr, silent = true })
+  -- explorers only report files in a workspace folder
+  local client, root = id and vim.lsp.get_client_by_id(id), index.root(bufnr)
+  if client and root then
+    local folders = client.workspace_folders or {}
+    if not vim.iter(folders):any(function(folder)
+      return folder.name == root
+    end) then
+      table.insert(folders, { uri = vim.uri_from_fname(root), name = root })
+      client.workspace_folders = folders
+    end
+  end
 end
 
 return M

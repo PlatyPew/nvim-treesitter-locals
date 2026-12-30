@@ -970,4 +970,107 @@ describe('imports', function()
     assert.equals(2, move.skipped)
     assert.same({ root .. '/base.json' }, move.configs)
   end)
+
+  --- Our client, attached to a file of a project.
+  local function served(files, file)
+    project(files)
+    require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
+    vim.cmd.edit(root .. '/' .. file)
+    vim.bo.filetype = vim.filetype.match({ buf = 0 })
+    return assert(vim.lsp.get_clients({ bufnr = 0, name = 'ts-locals' })[1])
+  end
+
+  local function renames(old, new)
+    return { files = { { oldUri = vim.uri_from_fname(root .. '/' .. old), newUri = vim.uri_from_fname(root .. '/' .. new) } } }
+  end
+
+  local function text(file)
+    return table.concat(symbols.read_lines(root .. '/' .. file, nil, 0, 100), '\n')
+  end
+
+  it('updates imports when an explorer renames a file', function()
+    local files = {
+      ['src/dep.ts'] = 'export const d = 1;\n',
+      ['src/util.ts'] = "import { d } from './dep';\nexport const u = d;\n",
+      ['src/more.ts'] = "import { d } from './dep';\nexport const m = d;\n",
+      ['main.ts'] = "import { u } from './src/util'; import { m } from './src/more';\n",
+    }
+    local moves = { { 'src/util.ts', 'src/lib/tool.ts' }, { 'src/more.ts', 'src/lib/extra.ts' } }
+    -- what the explorer does with our edits before the move; how often it reports afterwards
+    for _, case in ipairs({ { 'apply', 1 }, { 'none', 1 }, { 'late', 1 }, { 'apply', 2 } }) do
+      local before, times = unpack(case)
+      local name, late = before .. times, {}
+      local client = served(files, 'main.ts')
+      assert.is_true(vim.iter(client.workspace_folders):any(function(folder)
+        return folder.uri == vim.uri_from_fname(root) -- oil.nvim asks nobody else
+      end))
+      vim.cmd.edit(root .. '/src/util.ts')
+      vim.fn.mkdir(root .. '/src/lib')
+      for _, move in ipairs(moves) do
+        if before == 'apply' then
+          local reply = assert(client:request_sync('workspace/willRenameFiles', renames(unpack(move)), 5000, 0))
+          assert.same({ vim.uri_from_fname(root .. '/main.ts') }, vim.tbl_keys(reply.result.changes), name)
+          vim.lsp.util.apply_workspace_edit(reply.result, 'utf-8')
+        elseif before == 'late' then
+          client:request('workspace/willRenameFiles', renames(unpack(move)), function(_, result)
+            late[#late + 1] = result
+          end, 0)
+        end
+        assert.equals(0, vim.fn.rename(root .. '/' .. move[1], root .. '/' .. move[2]))
+      end
+      vim.cmd('silent! bwipeout! ' .. root .. '/src/util.ts')
+      for _ = 1, times do
+        for _, move in ipairs(moves) do
+          client:notify('workspace/didRenameFiles', renames(unpack(move)))
+        end
+      end
+      local function result()
+        return { text('main.ts'), text('src/lib/tool.ts'), text('src/lib/extra.ts') }
+      end
+      local expected = {
+        "import { u } from './src/lib/tool'; import { m } from './src/lib/extra';",
+        "import { d } from '../dep';\nexport const u = d;",
+        "import { d } from '../dep';\nexport const m = d;",
+      }
+      vim.wait(5000, function()
+        return vim.deep_equal(expected, result())
+      end)
+      vim.wait(200) -- for an edit too many
+      assert.same(expected, result(), name)
+      assert.same(before == 'late' and { {}, {} } or {}, late) -- the client would apply it on top
+      vim.cmd('silent! %bwipeout!')
+    end
+  end)
+
+  it('leaves file renames to a server that handles them', function()
+    for glob, ours in pairs({ ['**/*.py'] = false, ['**/*.lua'] = true }) do
+      local client = served({ ['helper.py'] = '', ['a.py'] = 'import helper\n' }, 'a.py')
+      local id = vim.lsp.start({
+        name = 'moves ' .. glob,
+        root_dir = root,
+        cmd = function()
+          return {
+            request = function(method, _, cb)
+              local ops = { willRename = { filters = { { pattern = { glob = glob, matches = 'file' } } } } }
+              cb(nil, method == 'initialize' and { capabilities = { workspace = { fileOperations = ops } } } or nil)
+              return true, 1
+            end,
+            notify = function() end,
+            is_closing = function() end,
+            terminate = function() end,
+          }
+        end,
+      })
+      local reply = client:request_sync('workspace/willRenameFiles', renames('helper.py', 'aid.py'), 5000, 0)
+      assert.equals(ours, next(reply.result) ~= nil, glob)
+      vim.fn.rename(root .. '/helper.py', root .. '/aid.py')
+      client:notify('workspace/didRenameFiles', renames('helper.py', 'aid.py'))
+      vim.wait(ours and 5000 or 500, function()
+        return text('a.py') == 'import aid'
+      end)
+      assert.equals(ours and 'import aid' or 'import helper', text('a.py'), glob)
+      vim.lsp.buf_detach_client(0, id)
+      vim.cmd('silent! %bwipeout!')
+    end
+  end)
 end)
