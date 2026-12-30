@@ -1348,8 +1348,9 @@ describe('workspace', function()
     --- Cancel a request while it waits for the index, or when its reply is on the way.
     local function cancel(method, idx)
       local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 3, character = 5 }, query = 'shout', newName = 'Yell' }
-      local _, id = client:request(method, params, function(err)
-        handled[#handled + 1] = { method, err }
+      local id
+      _, id = client:request(method, params, function(err)
+        handled[#handled + 1] = { method, err, client.requests[id] } -- (over by now, as with any other server)
       end, buf)
       if not idx then
         client:cancel_request(id)

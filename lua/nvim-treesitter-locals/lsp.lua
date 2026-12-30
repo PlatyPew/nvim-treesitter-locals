@@ -694,11 +694,11 @@ local function server(dispatchers)
           return
         end
         open[request_id] = nil
-        -- -32803: RequestFailed. A null result must be Lua nil, never vim.NIL.
-        callback(err and { code = code or -32803, message = err } or nil, result)
-        if notify_reply then
+        if notify_reply then -- first, as with other servers: else the request stays pending when `callback` fails
           notify_reply(request_id)
         end
+        -- -32803: RequestFailed. A null result must be Lua nil, never vim.NIL.
+        callback(err and { code = code or -32803, message = err } or nil, result)
       end)
     end
 
