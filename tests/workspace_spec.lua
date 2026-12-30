@@ -731,4 +731,154 @@ describe('imports', function()
     vim.fn.writefile({ 'module brandnew' }, root .. '/go.mod')
     assert.same({ root .. '/lib/lib.go' }, resolve('/main.go', 'brandnew/lib'))
   end)
+
+  --- What `move.edits` makes of a project: the text of the files it edits, and its answer.
+  --- With `late` the files are moved on disk before it is asked.
+  local function moved(files, moves, late)
+    local index = require('nvim-treesitter-locals.index')
+    project(files)
+    local paths = {}
+    for old, new in pairs(moves) do
+      paths[root .. '/' .. old] = root .. '/' .. new
+      if late then
+        vim.fn.mkdir(vim.fs.dirname(root .. '/' .. new), 'p')
+        assert.equals(0, vim.fn.rename(root .. '/' .. old, root .. '/' .. new))
+      end
+    end
+    local move = require('nvim-treesitter-locals.move').edits(await(function(cb)
+      index.update(root, cb, true)
+    end), paths)
+    local out = {}
+    for file, edits in pairs(move.edits) do
+      local name = file:sub(#root + 2)
+      local lines = vim.split(files[name], '\n')
+      for i = #edits, 1, -1 do
+        local e = edits[i]
+        lines[e.row + 1] = lines[e.row + 1]:sub(1, e.col) .. e.text .. lines[e.row + 1]:sub(e.end_col + 1)
+      end
+      out[name] = table.concat(lines, '\n')
+    end
+    return out, move
+  end
+
+  it('respells imports of a moved file', function()
+    -- name, files, moves, text of the edited files
+    local cases = {
+      {
+        'python: the names it is bound to follow',
+        {
+          ['helper.py'] = 'def greet(): pass\n',
+          ['pkg/__init__.py'] = '',
+          ['pkg/util.py'] = 'def go(): pass\n',
+          ['pkg/near.py'] = 'from .util import go\nfrom . import util\nutil.go()\n',
+          ['a.py'] = 'import helper\nhelper.greet(helper=1)\ndef f():\n    return helper.greet\n',
+          ['b.py'] = 'from helper import greet\nimport helper as h\n',
+          ['c.py'] = 'from pkg import util\nfrom pkg import util as u\nutil.go()\n',
+          ['d.py'] = 'import pkg.util\nimport pkg\npkg.util.go(pkg)\n',
+        },
+        { ['helper.py'] = 'aid.py', ['pkg/util.py'] = 'pkg/tool.py' },
+        {
+          ['a.py'] = 'import aid\naid.greet(helper=1)\ndef f():\n    return aid.greet\n',
+          ['b.py'] = 'from aid import greet\nimport aid as h\n',
+          ['c.py'] = 'from pkg import tool\nfrom pkg import tool as u\ntool.go()\n',
+          ['d.py'] = 'import pkg.tool\nimport pkg\npkg.tool.go(pkg)\n',
+          ['pkg/near.py'] = 'from .tool import go\nfrom . import tool\ntool.go()\n',
+        },
+      },
+      {
+        'python: a folder, and a file that goes to another package',
+        {
+          ['old/__init__.py'] = '',
+          ['old/a.py'] = 'from .b import x\nfrom . import b\n',
+          ['old/b.py'] = 'x = 1\n',
+          ['lib/__init__.py'] = '',
+          ['lib/one.py'] = 'from . import two\n',
+          ['lib/two.py'] = '',
+          ['m.py'] = 'import old.a\nfrom old import a, b\nold.a.x(old.a)\nfrom lib import one\nfrom lib.one import two\n',
+        },
+        { old = 'new', ['lib/one.py'] = 'new/one.py' },
+        {
+          ['m.py'] = 'import new.a\nfrom new import a, b\nnew.a.x(new.a)\nfrom new import one\nfrom new.one import two\n',
+        },
+        1, -- `lib` and `new` are packages of their own, `..` leads out of both
+      },
+      {
+        'typescript: extension, alias, index and quotes as they were written',
+        {
+          ['tsconfig.json'] = '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }',
+          ['src/dep.ts'] = 'export const d = 1;\n',
+          ['src/style.css'] = '',
+          ['src/util.ts'] = "import { d } from './dep';\nimport './style.css';\nexport const u = d;\n",
+          ['src/ui/index.ts'] = "import { d } from '../dep';\nexport const i = d;\n",
+          ['src/a.ts'] = "import { u } from './util';\nexport * from \"./util.js\";\nimport { i } from './ui';\nimport('@/util');\n",
+          ['b.ts'] = "import { u } from '@/util';\nimport { i } from '@/ui';\n",
+        },
+        { ['src/util.ts'] = 'src/lib/tool.ts', ['src/ui'] = 'src/view' },
+        {
+          ['src/a.ts'] = "import { u } from './lib/tool';\nexport * from \"./lib/tool.js\";\nimport { i } from './view';\nimport('@/lib/tool');\n",
+          ['src/util.ts'] = "import { d } from '../dep';\nimport '../style.css';\nexport const u = d;\n",
+          ['b.ts'] = "import { u } from '@/lib/tool';\nimport { i } from '@/view';\n",
+        },
+      },
+      {
+        'lua: from `lua/`, with dots or slashes',
+        {
+          ['lua/a/b.lua'] = 'return {}\n',
+          ['lua/a/init.lua'] = "return require('a.b')\n",
+          ['m.lua'] = "local b = require('a.b')\nlocal a = require \"a\"\nlocal c = require('a/b')\n",
+        },
+        { ['lua/a/b.lua'] = 'lua/a/x/c.lua', ['lua/a/init.lua'] = 'lua/z/init.lua' },
+        {
+          ['lua/a/init.lua'] = "return require('a.x.c')\n",
+          ['m.lua'] = "local b = require('a.x.c')\nlocal a = require \"z\"\nlocal c = require('a/x/c')\n",
+        },
+      },
+    }
+    for _, case in ipairs(cases) do
+      local name, files, moves, expected, skipped = unpack(case)
+      for _, late in ipairs({ false, true }) do
+        local out, move = moved(files, moves, late)
+        assert.same(expected, out, name)
+        assert.same({ skipped or 0, {}, {} }, { move.skipped, move.captured, move.configs }, name)
+      end
+    end
+  end)
+
+  it('leaves imports alone it is not sure of', function()
+    local out, move = moved({
+      ['main.py'] = 'import logging\nlogging.info(1)\n',
+      ['app/logging.py'] = '',
+    }, { ['app/logging.py'] = 'app/log.py' })
+    assert.same({}, out)
+    assert.equals(1, move.skipped)
+
+    -- the new name is taken, or others know the module by the old one
+    out, move = moved({
+      ['helper.py'] = 'import random\n',
+      ['a.py'] = 'import helper\ndef f(random):\n    return helper.x(random)\n',
+      ['b.py'] = 'import random\n',
+      ['c.py'] = 'import helper\n',
+      ['d.py'] = 'from c import helper\n',
+    }, { ['helper.py'] = 'random.py' })
+    assert.same({
+      ['a.py'] = 'import random as helper\ndef f(random):\n    return helper.x(random)\n',
+      ['c.py'] = 'import random as helper\n',
+    }, out)
+    assert.same({ root .. '/b.py', root .. '/helper.py' }, move.captured)
+
+    -- a statement that would have to be split, and a config that names the file
+    out, move = moved({
+      ['pkg/__init__.py'] = '',
+      ['pkg/a.py'] = '',
+      ['pkg/b.py'] = '',
+      ['m.py'] = 'from pkg import a, b\n',
+      ['tsconfig.json'] = '{ "extends": "./base.json" }',
+      ['base.json'] = '{ "compilerOptions": { "paths": { "@button": ["./src/Button"] } } }',
+      ['src/Button.ts'] = '',
+      ['m.ts'] = "import '@button';\n",
+    }, { ['pkg/a.py'] = 'a.py', ['src/Button.ts'] = 'src/Knob.ts' })
+    assert.same({}, out)
+    assert.equals(2, move.skipped)
+    assert.same({ root .. '/base.json' }, move.configs)
+  end)
 end)

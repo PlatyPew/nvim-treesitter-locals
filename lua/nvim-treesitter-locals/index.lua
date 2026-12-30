@@ -30,6 +30,7 @@ local M = {}
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
 ---@field cpp? boolean its `.h` files are taken for C++; nil: not known yet
 ---@field unread table<string, integer> language without a usable parser -> number of its files
+---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 local VERSION = 10 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
@@ -647,8 +648,9 @@ end
 local function read(index, path)
   local seen = modules_of(index).read
   if not seen[path] then
-    seen[path] = { stamp = stamp(path) }
-    local f = seen[path].stamp ~= '' and io.open(path, 'rb')
+    local at = index.at and index.at(path) or path
+    seen[path] = { stamp = stamp(at) }
+    local f = seen[path].stamp ~= '' and io.open(at, 'rb')
     if f then
       seen[path].text = f:read('*a')
       f:close()
@@ -691,6 +693,7 @@ end
 local function absolute(dir, path)
   return vim.fs.normalize(path:sub(1, 1) == '/' and path or dir .. '/' .. path, { expand_env = false })
 end
+M.absolute = absolute
 
 --- The config that `extends` or `references` means with a path.
 local function config_at(index, path)
@@ -703,13 +706,15 @@ end
 ---@field pattern string as in `paths`, with at most one `*`
 ---@field targets string[] absolute, may hold one `*` too
 ---@field config string the config it holds for
+---@field source string the config it is written in
 
 ---@class tsl.PathConfig
 ---@field rules tsl.PathRule[] the ones to try first in front; `baseUrl` is the pattern `*`
 ---@field files string[] the config and those it extends
 ---@field paths? table<string, string[]>
----@field paths_dir? string directory of the config that wrote `paths`
+---@field paths_file? string the config that wrote `paths`
 ---@field base? string absolute `baseUrl`
+---@field base_file? string the config that wrote `baseUrl`
 ---@field references? string[] absolute
 
 --- What a tsconfig.json says about paths, with what it extends. A malformed one says nothing.
@@ -740,9 +745,11 @@ local function read_config(index, file)
       if found then
         -- (a package of the workspace is a link in node_modules)
         local base = read_config(index, uv.fs_realpath(found) or found)
-        config.base = base.base or config.base
+        if base.base then
+          config.base, config.base_file = base.base, base.base_file
+        end
         if base.paths then
-          config.paths, config.paths_dir = base.paths, base.paths_dir
+          config.paths, config.paths_file = base.paths, base.paths_file
         end
         vim.list_extend(config.files, base.files)
       end
@@ -750,26 +757,26 @@ local function read_config(index, file)
 
     local options = cfg.compilerOptions or {}
     if options.baseUrl ~= nil then
-      config.base = absolute(dir, options.baseUrl)
+      config.base, config.base_file = absolute(dir, options.baseUrl), file
     end
     if options.paths ~= nil then
-      config.paths, config.paths_dir = options.paths, dir
+      config.paths, config.paths_file = options.paths, file
     end
     for _, reference in ipairs(cfg.references or {}) do
       table.insert(config.references, absolute(dir, reference.path))
     end
 
     for pattern, targets in pairs(config.paths or {}) do
-      local rule = { pattern = pattern, targets = {}, config = file }
+      local rule = { pattern = pattern, targets = {}, config = file, source = config.paths_file }
       assert(not pattern:find('%*.*%*'))
       for i, target in ipairs(targets) do
         assert(not target:find('%*.*%*'))
-        rule.targets[i] = absolute(config.base or config.paths_dir, target)
+        rule.targets[i] = absolute(config.base or vim.fs.dirname(config.paths_file), target)
       end
       table.insert(config.rules, rule)
     end
     if config.base and not (config.paths and config.paths['*']) then
-      table.insert(config.rules, { pattern = '*', targets = { config.base .. '/*' }, config = file })
+      table.insert(config.rules, { pattern = '*', targets = { config.base .. '/*' }, config = file, source = config.base_file })
     end
     local function rank(rule)
       return rule.pattern:find('*', 1, true) or math.huge
@@ -810,6 +817,49 @@ function M.config_paths(index, dir)
     vim.list_extend(files, other.files)
   end
   return rules, files
+end
+
+--- What the `*` of a pattern stands for when it matches `text` ('' for a pattern without one).
+---@param pattern string
+---@param text string
+---@return string?
+function M.star(pattern, text)
+  local before, after = pattern:match('^(.*)%*(.*)$')
+  if text == pattern then
+    return ''
+  elseif before and #text >= #before + #after and vim.startswith(text, before) and vim.endswith(text, after) then
+    return text:sub(#before + 1, #text - #after)
+  end
+end
+
+--- `pattern` with `star` in the place of its `*`.
+---@param pattern string
+---@param star string
+---@return string
+function M.fill(pattern, star)
+  return (pattern:gsub('%*', function()
+    return star
+  end))
+end
+
+--- The rules that count for an import path written in `dir`, one of each config, with the absolute
+--- paths they map it to.
+---@param index tsl.Index
+---@param dir string
+---@param import_path string
+---@return { rule: tsl.PathRule, paths: string[] }[]
+function M.aliases(index, dir, import_path)
+  local out, matched = {}, {}
+  for _, rule in ipairs(M.config_paths(index, dir)) do
+    local star = not matched[rule.config] and M.star(rule.pattern, import_path)
+    if star then
+      matched[rule.config] = true
+      out[#out + 1] = { rule = rule, paths = vim.tbl_map(function(target)
+        return absolute('/', M.fill(target, star))
+      end, rule.targets) }
+    end
+  end
+  return out
 end
 
 --- Number of leading directories two directories share.
@@ -880,22 +930,13 @@ local function resolve(index, from, import_path)
   end
 
   if group == 'ecma' then
-    local found, matched = {}, {}
-    for _, rule in ipairs(M.config_paths(index, here)) do
-      local before, after = rule.pattern:match('^(.*)%*(.*)$')
-      local star = import_path == rule.pattern and ''
-        or before and #import_path >= #before + #after and vim.startswith(import_path, before)
-          and vim.endswith(import_path, after) and import_path:sub(#before + 1, #import_path - #after)
-      if star and not matched[rule.config] then
-        matched[rule.config] = true
-        for _, target in ipairs(rule.targets) do
-          local files = script(absolute('/', (target:gsub('%*', function()
-            return star
-          end))))
-          if files then
-            found = vim.tbl_extend('force', found, files) -- projects that disagree: all they mean
-            break
-          end
+    local found = {}
+    for _, alias in ipairs(M.aliases(index, here, import_path)) do
+      for _, path in ipairs(alias.paths) do
+        local files = script(path)
+        if files then
+          found = vim.tbl_extend('force', found, files) -- projects that disagree: all they mean
+          break
         end
       end
     end
