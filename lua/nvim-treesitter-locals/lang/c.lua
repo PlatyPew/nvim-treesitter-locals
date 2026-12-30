@@ -201,6 +201,15 @@ end
 vim.treesitter.query.add_predicate('tsl-after-include?', function(match, _, source, predicate)
   for _, node in ipairs(match[predicate[2]] or {}) do
     local row, col, byte = node:start()
+    if type(source) == 'string' then -- asked for every string of a file: most are told by one letter
+      local last = byte
+      while last > 0 and source:find('^%s', last) do
+        last = last - 1
+      end
+      if source:sub(last, last) ~= 'e' then
+        return false
+      end
+    end
     local before = type(source) == 'string' and source:sub(math.max(byte - 200, 0) + 1, byte):match('[^\n]*$')
       or type(source) == 'number' and vim.api.nvim_buf_get_text(source, row, 0, row, col, {})[1]
       or ''
