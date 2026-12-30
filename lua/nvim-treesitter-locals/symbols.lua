@@ -1845,7 +1845,7 @@ end
 ---@field col integer
 ---@field end_col integer
 
---- The import path under `pos` in a file of Python, JavaScript/TypeScript or Lua, or the name taken from
+--- The import path under `pos` in a file of a language that move.lua knows, or the name taken from
 --- one, which may be a module too (`from pkg import mod`).
 ---@param bufnr integer
 ---@param pos integer[]
@@ -1853,7 +1853,8 @@ end
 local function import_at(bufnr, pos)
   local occ, analysis = origin(bufnr, pos)
   local group = analysis and langs.group(analysis.lang)
-  if not analysis or not require('nvim-treesitter-locals.move').DIR_FILE[group] then
+  local move = require('nvim-treesitter-locals.move')
+  if not analysis or not move.DIR_FILE[group] then
     return nil
   end
   local out
@@ -1861,9 +1862,8 @@ local function import_at(bufnr, pos)
     local at = import.path_pos
     local on = at and at[1] == pos[1] and at[2] <= pos[2] and pos[2] <= at[3]
     if at and on and (not out or #import.path > #out.path) then -- `import a.b` is one of `a` as well
-      local quote = (at[3] - at[2] - #import.path) / 2
-      local path = group == 'ecma' and import.path:match('^[^?]*') or import.path
-      out = { group = group, path = path, last = at[2] + quote + #path }
+      local path, _, last = move.written(group, import)
+      out = path and { group = group, path = path, last = last } or nil
     end
   end
   local import = not out and group == 'python' and occ and analysis.imports[occ.imp]
@@ -1897,9 +1897,10 @@ local function module_of(idx, bufnr, pos)
     return nil
   end
 
-  local written = path:match(group == 'ecma' and '[^/]*$' or '[^./]*$')
-  local col = at.last - #written
   local move = require('nvim-treesitter-locals.move')
+  local by_file = move.DIR_FILE[group] == '' -- C, C++, Zig: the path has the extension
+  local written = path:match((by_file or group == 'ecma') and '[^/<]*$' or '[^./]*$')
+  local col = at.last - #written
   local file = move.target(idx, from, path)
   if pos[2] < col then
     return nil, ('Only the last part of "%s" can be renamed'):format(path)
@@ -1929,6 +1930,7 @@ end
 
 -- What the name of a module file may look like, where it need not be a name of the language.
 local MODULE_NAME = { lua = '^[%w_\128-\255][%w_\128-\255-]*$', ecma = '^[%w_$@\128-\255][%w_$@.\128-\255-]*$' }
+MODULE_NAME.c, MODULE_NAME.zig = '^[%w_\128-\255][%w_+.\128-\255-]*$', '^[%w_\128-\255][%w_.\128-\255-]*$'
 
 --- Whether a file was changed by another program since its buffer was read or written, and that until
 --- one of these is done again. An unmodified buffer may be read now ('autoread').
@@ -1982,7 +1984,8 @@ function M.rename_module(bufnr, pos, new_name, cb)
     if new_name == name then
       return cb('That is already its name')
     elseif not (MODULE_NAME[group] and new_name:find(MODULE_NAME[group]) or not MODULE_NAME[group] and langs.is_name(pack, new_name))
-      or group == 'ecma' and (new_name:find('%.$') or new_name:find('%.[cm]?[jt]sx?$')) then
+      or group == 'ecma' and (new_name:find('%.$') or new_name:find('%.[cm]?[jt]sx?$'))
+      or move.DIR_FILE[group] == '' and (new_name:find('%.$') or vim.endswith(new_name, old:match('%.[^.]*$'))) then
       return cb(('"%s" is not a valid module name'):format(new_name))
     elseif group == 'python' and langs.is_keyword(pack, new_name) then
       return cb(('"%s" is a reserved word'):format(new_name))

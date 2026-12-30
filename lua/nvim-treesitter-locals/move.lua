@@ -1,6 +1,6 @@
 -- The import edits that files and folders need when they get another path. Every import is resolved
 -- in the project as it was and as it is after the move, and gets a new spelling only when that one
--- leads to the moved file. Python, JavaScript/TypeScript and Lua.
+-- leads to the moved file. Python, JavaScript/TypeScript, Lua, C, C++ and Zig.
 
 local uv = vim.uv
 local index = require('nvim-treesitter-locals.index')
@@ -30,6 +30,8 @@ local M = {}
 ---@class tsl.MoveView: tsl.Index
 ---@field dirs table<string, true> folders with Python files somewhere below them
 ---@field packages table<string, true> see python_packages
+---@field found? table<string, table<string, true>> what `lookup` found
+---@field elsewhere? fun(path: string): string gives another path when nothing is at this one, whatever the disk says
 
 ---@class tsl.Mover
 ---@field before tsl.MoveView the project before the move
@@ -44,7 +46,8 @@ local M = {}
 ---@field sure? boolean no installed package can come first, as it can for a folder without `__init__.py`
 
 -- The file that stands for its directory, by language group: the groups imports are respelled in.
-local DIR_FILE = { python = '__init__', lua = 'init', ecma = 'index' }
+-- '' for those that import files by their whole name.
+local DIR_FILE = { python = '__init__', lua = 'init', ecma = 'index', c = '', zig = '' }
 M.DIR_FILE = DIR_FILE
 
 local dirname, basename = vim.fs.dirname, vim.fs.basename
@@ -162,7 +165,7 @@ end
 ---@param at fun(path: string): string see tsl.Index
 ---@return tsl.MoveView
 local function view(root, files, rename, at)
-  local out = { root = root, files = {}, names = {}, at = at }
+  local out = { root = root, files = {}, names = {}, at = at, found = {} }
   for path, entry in pairs(files) do
     local to = rename(path)
     if to then
@@ -235,14 +238,49 @@ local function mover(idx, moves, known)
   end, mapper(undone_undo))
   before.packages = python_packages(idx.root, before.files, map)
   after.packages = before.packages
+  before.elsewhere, after.elsewhere = origin, map
   return { before = before, after = after, map = map, moves = all }
+end
+
+--- `index.resolve`, but for C, C++ and Zig what certainly is there, known to the index or not: the file
+--- next to the importing one or, in C, at that path from the root. Otherwise every file of the project
+--- that an include directory could lead to.
+---@param project tsl.MoveView|tsl.Index
+---@param path string with its `<`, for an include in angle brackets
+---@return table<string, true>
+local function lookup(project, from, group, path)
+  if DIR_FILE[group] ~= '' then
+    return index.resolve(project, from, path)
+  end
+  local key = dirname(from) .. '\0' .. path
+  local cache = project.found or {}
+  if cache[key] then
+    return cache[key]
+  end
+  local system = path:find('^<[^/]*$') -- never looked for next to the file
+  path = path:gsub('^<', '')
+  for _, dir in ipairs(system and {} or { dirname(from), group == 'c' and project.root or nil }) do
+    local at = index.absolute(dir, path)
+    local gone = project.elsewhere and project.elsewhere(at) ~= at
+    local stat = not project.files[at] and not gone and uv.fs_stat(project.at and project.at(at) or at)
+    if project.files[at] or stat and stat.type == 'file' then
+      cache[key] = { [at] = true }
+      return cache[key]
+    end
+  end
+  cache[key] = group == 'c' and index.ending(project, path) or {}
+  return cache[key]
 end
 
 --- What a path that is only guessed resolves to, with the folder in place of files that were found
 --- only because they are in the one it names.
 ---@param project tsl.Index
+---@param group? string needed for C, C++ and Zig
 ---@return table<string, true>
-local function guess(project, from, path)
+local function guess(project, from, path, group)
+  if DIR_FILE[group] == '' then
+    return lookup(project, from, group, path)
+  end
   local last = not path:find('^%.') and path:gsub('%.[cm]?[jt]sx?$', ''):match('([^./]+)$')
   local out = {}
   local files, rest = index.resolve_path(project, from, path)
@@ -255,8 +293,8 @@ end
 
 --- Whether an import may mean something that moves.
 ---@param mv tsl.Mover
-local function may_move(mv, from, path)
-  return vim.iter(pairs(guess(mv.before, from, path))):any(function(thing)
+local function may_move(mv, from, path, group)
+  return vim.iter(pairs(guess(mv.before, from, path, group))):any(function(thing)
     return mv.map(thing) ~= thing
   end)
 end
@@ -537,7 +575,7 @@ local function restyle(group, at, file, new)
     return stem(new) .. (ext == file:match('%.[^./]*$') and js or ext:gsub('ts(x?)$', 'js%1'))
   end
   local name = DIR_FILE[group]
-  if at ~= stem(file) and at .. '/' .. name ~= stem(file) then
+  if name == '' or at ~= stem(file) and at .. '/' .. name ~= stem(file) then
     return nil
   end
   new = stem(new)
@@ -557,7 +595,37 @@ local function lua_dir(root, path)
   return last and path:sub(1, last - 1)
 end
 
---- What the path of a JavaScript or Lua import can mean exactly: a relative one, one that a config
+--- The same as `ways` for C, C++ and Zig, whose paths start next to the file, in the root or in an include
+--- directory. That of a bare `<x.h>` has to be called so: it may be a header of the system.
+---@return tsl.Way[]
+local function path_ways(mv, from, to, group, path)
+  local file, there = only(lookup(mv.before, from, group, path)), dirname(to)
+  local open, name = path:match('^(<?)(.*)$')
+  local function certain(at, text)
+    return open == '' or text:find('/') or basename(dirname(at)) == 'include'
+  end
+  local out = {}
+  for i, dir in ipairs(file and certain(file, name) and {
+    dirname(from),
+    mv.before.root,
+    vim.endswith(file, '/' .. name) and file:sub(1, -#name - 2) or nil,
+  } or {}) do
+    out[i] = {
+      at = index.absolute(dir, name),
+      write = function(at)
+        local text = inside(dir, at) and at:sub(#dir + 2) or nil
+        if i == 1 then
+          text = index.absolute(there, name) == at and name or relative(there, at)
+          text = name:find('^%./') and text or text:gsub('^%./', '')
+        end
+        return text and certain(at, text) and open .. text or nil
+      end,
+    }
+  end
+  return out
+end
+
+--- What the path of an import can mean exactly, but for Python: a relative one, one that a config
 --- maps, or one that starts at a folder known as the start of such paths. An empty list: whatever
 --- `index.resolve` finds for it is a guess.
 ---@param mv tsl.Mover
@@ -566,6 +634,9 @@ end
 ---@return tsl.Way[]
 local function ways(mv, from, to, group, path)
   local here, there, root = dirname(from), dirname(to), mv.before.root
+  if DIR_FILE[group] == '' then
+    return path_ways(mv, from, to, group, path)
+  end
   if path:find('^%.') then
     return { {
       at = index.absolute(here, path),
@@ -615,11 +686,11 @@ local function ways(mv, from, to, group, path)
   return out
 end
 
---- The path to write for a JavaScript or Lua import after the move; nil when it is not certain.
+--- The path to write for an import after the move, but for Python; nil when it is not certain.
 ---@param mv tsl.Mover
 ---@return string?
 local function respell(mv, from, to, group, path)
-  local list, files = ways(mv, from, to, group, path), index.resolve(mv.before, from, path)
+  local list, files = ways(mv, from, to, group, path), lookup(mv.before, from, group, path)
   local file, wanted = only(files), {}
   for old in pairs(files) do
     wanted[mv.map(old)] = true
@@ -629,7 +700,7 @@ local function respell(mv, from, to, group, path)
   local lost = unknown and vim.iter(list):any(function(way)
     return itself(mv, way.at)
   end)
-  local touched = lost or may_move(mv, from, path) or not file and vim.iter(list):any(function(way)
+  local touched = lost or may_move(mv, from, path, group) or not file and vim.iter(list):any(function(way)
     return mv.map(way.at) ~= way.at
   end)
   if not touched and dirname(from) == dirname(to) then
@@ -642,7 +713,7 @@ local function respell(mv, from, to, group, path)
   local function write(way, at)
     local text = way.write(at)
     local safe = text and (text == path or not text:find('["\'`\\%c]'))
-    return safe and vim.deep_equal(index.resolve(mv.after, to, text), wanted) and text or nil
+    return safe and vim.deep_equal(lookup(mv.after, to, group, text), wanted) and text or nil
   end
   local exact = false
   for _, way in ipairs(file and list or {}) do
@@ -680,8 +751,8 @@ function M.target(idx, from, path)
     local certain = found.at and idx.files[found.module or ''] and not doubtful(idx, from, path, found.module)
     return certain and found.module or nil
   end
-  local file = only(index.resolve(idx, from, path))
-  local certain = file and vim.iter(ways({ before = idx, after = idx, moves = {} }, from, from, group, path)):any(function(way)
+  local file = only(lookup(idx, from, group, path))
+  local certain = idx.files[file or ''] and vim.iter(ways({ before = idx, after = idx, moves = {} }, from, from, group, path)):any(function(way)
     return restyle(group, way.at, file, file) ~= nil
   end)
   return certain and file or nil
@@ -693,10 +764,10 @@ end
 ---@param items table<integer, tsl.Import> Python: what it takes out of the module
 local function captured(mv, from, to, group, path, items)
   local known = {}
-  for file in pairs(index.resolve(mv.before, from, path)) do
+  for file in pairs(lookup(mv.before, from, group, path)) do
     known[mv.map(file)] = true
   end
-  for file in pairs(guess(mv.after, to, path)) do
+  for file in pairs(guess(mv.after, to, path, group)) do
     local entry = mv.after.files[file]
     if entry and not known[file] and entry ~= mv.before.files[file] then
       return true
@@ -949,6 +1020,24 @@ local function stale_configs(mv, from, found)
   end
 end
 
+--- The path of an import as it is respelled, and the columns it is at. nil for one that names no file:
+--- `using` in C++, a package in Zig.
+---@param group string
+---@param import tsl.Import with a `path_pos`
+---@return string? path, integer? col, integer? end_col
+function M.written(group, import)
+  local pos, path = import.path_pos, import.path
+  local quote = (pos[3] - pos[2] - #path) / 2
+  if group == 'c' and quote == 0 or group == 'zig' and not path:find('%.[^./]+$') then
+    return nil
+  elseif import.angled then
+    path, quote = '<' .. path, 0
+  elseif group == 'ecma' then
+    path = path:match('^[^?]*') -- `./logo.svg?raw`: what follows the path is for the bundler
+  end
+  return path, pos[2] + quote, pos[2] + quote + #path
+end
+
 --- The import statements of a file, by the path they name.
 ---@param entry tsl.FileEntry
 ---@return tsl.MoveStatement[]
@@ -956,14 +1045,15 @@ local function statements_of(entry)
   local group, by_pos = langs.group(entry.lang), {}
   for i, import in ipairs(DIR_FILE[group] and entry.imports or {}) do
     local pos = import.path_pos
+    local path, col, end_col = nil, nil, nil
     if pos then
+      path, col, end_col = M.written(group, import)
+    end
+    if path then
       local key = pos[1] .. ':' .. pos[2]
       local s = by_pos[key]
-      -- `./logo.svg?raw`: what follows the path is for the bundler
-      local path = group == 'ecma' and import.path:match('^[^?]*') or import.path
       if not s or #path > #s.path then -- `import a.b` is one of `a` as well
-        local quote = (pos[3] - pos[2] - #import.path) / 2
-        s = { path = path, pos = { pos[1], pos[2] + quote, pos[2] + quote + #path }, imports = {} }
+        s = { path = path, pos = { pos[1], col, end_col }, imports = {} }
         by_pos[key] = s
       end
       if path == s.path then

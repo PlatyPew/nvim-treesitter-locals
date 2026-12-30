@@ -66,6 +66,7 @@ local M = {}
 ---@field as? string name it is exported under again
 ---@field pos? integer[] {row, col, end_col} of `name`
 ---@field path_pos? integer[] {row, col, end_col} of `path`
+---@field angled? true C: `path` is in angle brackets
 
 ---@class tsl.Bases as written, without type arguments, with `.` for `::`: `Base`, `ns.Base`, `.Base` of a call
 ---@field [integer] string
@@ -959,7 +960,7 @@ function M.analyze(root, source, lang)
   if import_query then
     local named = {} -- by position of the path: some statement binds a name to it
     for _, match, metadata in import_query:iter_matches(root, source) do
-      local path, item, names, seen, as = nil, nil, {}, nil, nil
+      local path, item, names, seen, as, angled = nil, nil, {}, nil, nil, nil
       for id, nodes in pairs(match) do
         local cap = import_query.captures[id]
         for _, node in ipairs(nodes) do
@@ -969,6 +970,7 @@ function M.analyze(root, source, lang)
           local at = { row, math.max(ecol - #text, col), ecol, s = s, e = e }
           if cap == 'import.path' then
             path, seen = text:gsub('^["\'<`]', ''):gsub('["\'>`]$', ''), at
+            angled = text:find('^<') and true or nil
           elseif cap == 'import.name' or cap == 'import.alias' then
             names[#names + 1] = { text = text, pos = at, alias = cap == 'import.alias' or nil }
           elseif cap == 'import.item' then
@@ -1004,6 +1006,7 @@ function M.analyze(root, source, lang)
           star = metadata['import.star'] and true or nil,
           pos = name and name.pos,
           path_pos = seen,
+          angled = angled,
           item_pos = item and item.pos,
         }
       end

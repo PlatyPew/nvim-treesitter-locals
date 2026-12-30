@@ -96,7 +96,8 @@ return {
       (#eq? @_f "@import"))
   ]],
   -- `const x = @import("x.zig");`, `const T = @import("m.zig").T;` (also `const U = ...T;`).
-  -- An import used in place (`@import("m.zig").f()`) goes by its own text, see `ref`.
+  -- An import used in place (`@import("m.zig").f()`, `_ = @import("m.zig");`) goes by its own
+  -- text, see `ref`.
   imports = [[
     (variable_declaration (identifier) @import.alias
       [(builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path)))
@@ -104,9 +105,8 @@ return {
          object: (builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path)))
          member: (identifier) @import.item)]
       (#eq? @_f "@import"))
-    (field_expression
-      object: (builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path))) @import.alias
-      (#eq? @_f "@import"))
+    ((builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path))) @import.alias
+      (#eq? @_f "@import") (#not-has-parent? @import.alias variable_declaration))
     ; `const Self = @This();`: the file is that struct
     (source_file (variable_declaration (identifier) @export . (builtin_function (builtin_identifier) @_f)
       (#eq? @_f "@This")))

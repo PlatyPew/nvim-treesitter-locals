@@ -1217,6 +1217,18 @@ function M.resolve(index, from, import_path)
   return (M.resolve_path(index, from, import_path))
 end
 
+--- The files of the project whose paths end in `path`.
+---@param index tsl.Index
+---@param path string with a file name at its end
+---@return table<string, true>
+function M.ending(index, path)
+  local out = {}
+  for _, file in ipairs(modules_of(index).base[vim.fs.basename(path)] or {}) do
+    out[file] = vim.endswith(file, '/' .. path) or nil
+  end
+  return out
+end
+
 --- Forget the index of `root`, or every index, in memory and on disk.
 ---@param root? string
 function M.clear(root)

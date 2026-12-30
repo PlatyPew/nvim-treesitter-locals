@@ -165,7 +165,7 @@ Renamed files                             *nvim-treesitter-locals-file-rename*
 
 With `cross_file` as well, renaming or moving a file or folder in a file
 explorer updates the imports of it, and the relative imports inside of it, in
-Python, JavaScript, TypeScript and Lua. The explorer has to tell language
+Python, JavaScript, TypeScript, Lua, C, C++ and Zig. The explorer has to tell language
 servers (`workspace/willRenameFiles`, `workspace/didRenameFiles`): snacks.nvim
 and oil.nvim do. Others can call `Snacks.rename.on_rename_file()` after the
 rename. It works in projects of which you have opened a supported file.
@@ -187,6 +187,15 @@ rename. It works in projects of which you have opened a supported file.
   own `alembic` does not have (`from alembic import context`).
 - In Lua only `require('a.b')` and `pcall(require, 'a.b')` are seen, not
   `xpcall`, another name for `require`, or a path put together by code.
+- In C and C++ an `#include` that is found next to the file or from the project
+  root is edited. One found through an include directory keeps that directory,
+  and is edited only when a single file of the project ends in its path. A bare
+  `<string.h>` may be a system header: it is left and counted, unless its file
+  is directly in a folder named `include`.
+- In Zig only paths (`@import("util.zig")`) are edited, never packages.
+- Not done for C, C++ and Zig: renaming `util.c` along with `util.h`, include
+  guards, build files (CMakeLists.txt, Makefile, build.zig), C++20 modules,
+  `@embedFile` and `@cImport`.
 - Edited buffers are left unsaved (|:wall|), unless the explorer saves them.
   When such a file is moved again its unsaved text is kept, or you are warned.
 - When another language server says it handles renames of the file, or wants to
@@ -199,7 +208,9 @@ Renaming a module from an import        *nvim-treesitter-locals-module-rename*
 With `cross_file`, rename (`smart_rename`, or grn with `lsp = true`) on the
 name of a module in an import renames its file too: `helper` in
 `import helper` or `from pkg import helper`, `util` in `from './lib/util'`,
-`b` in `require('a.b')`. Python, JavaScript, TypeScript and Lua.
+`b` in `require('a.b')`, `util` in `#include "lib/util.h"` or
+`@import("util.zig")`. Python, JavaScript, TypeScript, Lua, C, C++ and Zig.
+You type the name without its extension, which the file keeps.
 
 - You are asked first. Then the file is renamed on disk and saved, with the
   unsaved changes it had. The files that import it are edited as above and left

@@ -1211,6 +1211,58 @@ describe('imports', function()
         { ['p/b.py'] = 'p/z.py' },
         { ['p/a.py'] = 'from . import z as b\n' },
       },
+      {
+        'c: next to the file, from the root, and under an include directory',
+        {
+          ['src/dep.h'] = '',
+          ['src/util.h'] = '#include "dep.h"\n#include "gen.inc"\n#include <stdio.h>\n',
+          ['src/gen.inc'] = '',
+          ['src/a.c'] = '#include "util.h"\n#include "./util.h"\n#include <string.h>\n',
+          ['main.c'] = '#include "src/util.h"\n  #  include <src/util.h> // it\n',
+          ['include/lib/list.h'] = '',
+          ['include/top.h'] = '',
+          ['src/b.c'] = '#include "lib/list.h"\n#include <lib/list.h>\n#include <top.h>\n',
+        },
+        { ['src/util.h'] = 'src/in/tool.h', ['include/lib/list.h'] = 'include/lib/x/vec.h', ['include/top.h'] = 'include/up.h' },
+        {
+          ['src/util.h'] = '#include "../dep.h"\n#include "../gen.inc"\n#include <stdio.h>\n',
+          ['src/a.c'] = '#include "in/tool.h"\n#include "./in/tool.h"\n#include <string.h>\n',
+          ['main.c'] = '#include "src/in/tool.h"\n  #  include <src/in/tool.h> // it\n',
+          ['src/b.c'] = '#include "lib/x/vec.h"\n#include <lib/x/vec.h>\n#include <up.h>\n',
+        },
+      },
+      {
+        'cpp: a namespace called like the file, and a folder that moves',
+        {
+          ['main.hpp'] = '',
+          ['net/a.hpp'] = '#include "../main.hpp"\n#include "in.hpp"\n',
+          ['net/in.hpp'] = '',
+          ['util.hpp'] = 'namespace util { int f(); }\n',
+          ['a.cpp'] = '#include "net/a.hpp"\n#include "util.hpp"\nusing util::f;\nusing namespace util;\nnamespace u = util;\n',
+        },
+        { net = 'lib/web', ['util.hpp'] = 'tool.hpp' },
+        {
+          ['net/a.hpp'] = '#include "../../main.hpp"\n#include "in.hpp"\n',
+          ['a.cpp'] = '#include "lib/web/a.hpp"\n#include "tool.hpp"\nusing util::f;\nusing namespace util;\nnamespace u = util;\n',
+        },
+      },
+      {
+        'zig: paths, never packages, wherever the import stands',
+        {
+          ['src/zig/util.zig'] = 'const d = @import("../dep.zig");\nconst c = @import("conf.zon");\n',
+          ['src/zig/conf.zon'] = '',
+          ['src/dep.zig'] = '',
+          ['src/std.zig'] = '',
+          ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("util.zig").f;\nconst g = @import("./util.zig");\n',
+          ['src/b.zig'] = 'const T = if (x) @import("zig/util.zig") else @import("std");\ntest {\n    _ = @import("zig/util.zig");\n}\n',
+        },
+        { ['src/zig/util.zig'] = 'src/tool.zig', ['src/std.zig'] = 'src/my.zig' },
+        {
+          ['src/zig/util.zig'] = 'const d = @import("dep.zig");\nconst c = @import("zig/conf.zon");\n',
+          ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("../tool.zig").f;\nconst g = @import("../tool.zig");\n',
+          ['src/b.zig'] = 'const T = if (x) @import("tool.zig") else @import("std");\ntest {\n    _ = @import("tool.zig");\n}\n',
+        },
+      },
     }
     for _, case in ipairs(cases) do
       local name, files, moves, expected, skipped = unpack(case)
@@ -1329,6 +1381,23 @@ describe('imports', function()
     }, { logging = 'logs', ['p/_speed.so'] = 'p/_fast.so', ['lua/a'] = 'lua/z' })
     assert.same({ ['n.py'] = 'from logs.setup import run\n' }, out)
     assert.equals(6, move.skipped)
+
+    -- a system header, two files an include may mean, one that leaves its include directory
+    out, move = moved({
+      ['src/string.h'] = '',
+      ['src/a.c'] = '#include <string.h>\n#include "string.h"\n',
+      ['one/lib/list.h'] = '',
+      ['two/lib/list.h'] = '',
+      ['one/b.c'] = '#include "lib/list.h"\n',
+      ['src/c.c'] = '#include "lib/list.h"\n',
+      ['include/x/y.h'] = '',
+      ['src/d.c'] = '#include "x/y.h"\n',
+      ['src/e.c'] = '#include "z.h"\n#include <stdlib.h>\n',
+      ['include/z.h'] = '',
+    }, { ['src/string.h'] = 'src/text.h', ['two/lib/list.h'] = 'two/lib/vec.h', ['include/x/y.h'] = 'src/x.h', ['one/b.c'] = 'one/z.h' })
+    assert.same({ ['src/a.c'] = '#include <string.h>\n#include "text.h"\n' }, out)
+    assert.equals(3, move.skipped)
+    assert.same({ root .. '/src/e.c' }, move.captured)
   end)
 
   --- Our client, attached to a file of a project.
@@ -1422,6 +1491,25 @@ describe('imports', function()
     assert.is_true(ok, err)
     return table.concat(told, ' ')
   end
+
+  it('updates the includes of a C++ file and the imports of a Zig file an explorer moves', function()
+    local client = served({
+      ['src/util.h'] = '#include "dep.h"',
+      ['src/dep.h'] = '',
+      ['a.cpp'] = '#include "src/util.h"',
+      ['m.zig'] = 'const u = @import("src/util.zig");',
+      ['src/util.zig'] = 'const d = @import("dep.zig");',
+      ['src/dep.zig'] = '',
+    }, 'a.cpp')
+    explore(client, 'src/util.h', 'src/in/tool.h')
+    explore(client, 'src/util.zig', 'src/in/tool.zig')
+    assert.same({
+      '#include "src/in/tool.h"',
+      '#include "../dep.h"',
+      'const u = @import("src/in/tool.zig");',
+      'const d = @import("../dep.zig");',
+    }, { text('a.cpp'), text('src/in/tool.h'), text('m.zig'), text('src/in/tool.zig') })
+  end)
 
   it('edits a file at the positions its buffer has', function()
     local import = "import { u } from './util';"
@@ -1634,6 +1722,16 @@ describe('imports', function()
         { 'm.lua', 0, 21 }, 'c', { 'lua/a/b.lua', 'lua/a/c.lua' },
         { ['m.lua'] = "local b = require('a.c')" },
       },
+      {
+        { ['include/lib/util.h'] = 'int u;', ['src/a.c'] = '#include <lib/util.h>', ['b.cpp'] = '#include "include/lib/util.h"' },
+        { 'src/a.c', 0, 19 }, 'my-tool', { 'include/lib/util.h', 'include/lib/my-tool.h' }, -- on the extension
+        { ['src/a.c'] = '#include <lib/my-tool.h>', ['b.cpp'] = '#include "include/lib/my-tool.h"' },
+      },
+      {
+        { ['src/util.zig'] = 'pub const u = 1;', ['a.zig'] = 'const u = @import("src/util.zig").u;' },
+        { 'a.zig', 0, 23 }, 'tool', { 'src/util.zig', 'src/tool.zig' },
+        { ['a.zig'] = 'const u = @import("src/tool.zig").u;' },
+      },
     }
     for _, case in ipairs(cases) do
       local files, at, new, names, unsaved = unpack(case)
@@ -1731,6 +1829,11 @@ describe('imports', function()
       { { ['ui/index.ts'] = '', ['a.ts'] = "import './ui';" }, { 'a.ts', 0, 10 }, 'view', 'folder' },
       { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, '../v', 'not a valid' },
       { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, 'v.ts', 'not a valid' },
+      { { ['src/string.h'] = '', ['src/a.c'] = '#include <string.h>' }, { 'src/a.c', 0, 12 }, 'text', 'not certain' },
+      { { ['a/u.h'] = '', ['b/u.h'] = '', ['src/a.c'] = '#include "u.h"' }, { 'src/a.c', 0, 10 }, 'v', 'not certain' },
+      { { ['b/u.h'] = '', ['a.c'] = '#include "b/u.h"' }, { 'a.c', 0, 10 }, 'v', 'last part' },
+      { { ['u.h'] = '', ['a.c'] = '#include "u.h"' }, { 'a.c', 0, 10 }, 'v.h', 'not a valid' },
+      { { ['u.h'] = '', ['a.c'] = '#include "u.h"', ['b.c'] = '#include <math.h>' }, { 'a.c', 0, 10 }, 'math', 'b.c' },
     }
     for _, case in ipairs(cases) do
       local files, at, new, reason, prepare = unpack(case)

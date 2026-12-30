@@ -52,14 +52,14 @@ No keys are set by default. Give any of these a key in `keymaps`:
 
 A rename can change many files. It leaves the buffers unsaved, so review them and write with `:wall`.
 
-On a module name in an import (Python, JavaScript/TypeScript, Lua; needs `cross_file`), rename asks first, then renames the file and updates its imports.
+On a module name in an import (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`), rename asks first, then renames the file and updates its imports.
 
 ## In-process LSP server
 
 With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answers from Treesitter. Neovim's own LSP keys and functions, LSP pickers and completion plugins then work without a language server:
 
 - `K` hover, `grn` rename, `grr` references, `gri` implementations, `gra` extract or inline variable
-- Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua; needs `cross_file`)
+- Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`)
 - `vim.lsp.buf.typehierarchy()` lists the subtypes or supertypes of a type
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
 
