@@ -1062,15 +1062,15 @@ local function stale_configs(mv, from, found)
   end
 end
 
---- The path of an import as it is respelled, and the columns it is at. nil for one that names no file:
---- `using` in C++, a package in Zig.
+--- The path of an import as it is respelled, and the columns it is at. nil for one that names no file
+--- (`using` in C++, a package in Zig) or has no `path_pos`.
 ---@param group string
----@param import tsl.Import with a `path_pos`
+---@param import tsl.Import
 ---@return string? path, integer? col, integer? end_col
 function M.written(group, import)
   local pos, path = import.path_pos, import.path
-  local quote = (pos[3] - pos[2] - #path) / 2
-  if group == 'c' and quote == 0 or group == 'zig' and not path:find('%.[^./]+$') then
+  local quote = pos and (pos[3] - pos[2] - #path) / 2
+  if not pos or group == 'c' and quote == 0 or group == 'zig' and not path:find('%.[^./]+$') then
     return nil
   elseif import.angled then
     path, quote = '<' .. path, 0
@@ -1087,10 +1087,7 @@ local function statements_of(entry)
   local group, by_pos = langs.group(entry.lang), {}
   for i, import in ipairs(DIR_FILE[group] and entry.imports or {}) do
     local pos = import.path_pos
-    local path, col, end_col = nil, nil, nil
-    if pos then
-      path, col, end_col = M.written(group, import)
-    end
+    local path, col, end_col = M.written(group, import)
     if path then
       local key = pos[1] .. ':' .. pos[2]
       local s = by_pos[key]
