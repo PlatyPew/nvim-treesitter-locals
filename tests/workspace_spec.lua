@@ -1908,6 +1908,26 @@ describe('imports', function()
     assert.is_string((await(symbols.rename, buf, { 2, 34 }, 'Q')))
   end)
 
+  it('shows the comment above the prototype on hover when the body has none (C and C++)', function()
+    project({
+      ['a.h'] = '/* Opens\n   it. */\nint open_it(int fd);\n// Shuts.\nint shut(int fd);\nint one; // one\nint bare(int fd);\n',
+      ['a.c'] = '#include "a.h"\nint open_it(int fd) { return shut(fd); }\n// Body.\nint shut(int fd) { return bare(fd); }\nint bare(int fd) { return fd; }\n',
+      ['other.c'] = 'int bare(int fd);\n// Of another program.\nint open_it(int fd);\n',
+      ['d.hpp'] = 'struct D {\n  /// Barks.\n  void bark() const;\n  /// One.\n  void run(int a);\n  /// Two.\n  void run(int a, int b);\n};\n',
+      ['d.cpp'] = '#include "d.hpp"\nvoid D::bark() const {}\nvoid D::run(int a) {}\nvoid D::run(int a, int b) {}\n',
+    })
+    for _, case in ipairs({
+      { 'a.h', 2, 4, '/* Opens|   it. */|int open_it(int fd) { return shut(fd); }' },
+      { 'a.c', 1, 4, '/* Opens|   it. */|int open_it(int fd) { return shut(fd); }' },
+      { 'a.c', 1, 29, '// Body.|int shut(int fd) { return bare(fd); }' },
+      { 'a.c', 3, 26, 'int bare(int fd) { return fd; }' },
+      { 'd.hpp', 2, 7, '  /// Barks.|void D::bark() const {}' },
+      { 'd.cpp', 3, 8, 'void D::run(int a) {}' }, -- which prototype is not known
+    }) do
+      assert.equals(case[4], table.concat(await(symbols.hover, open(case[1]), { case[2], case[3] }).lines, '|'))
+    end
+  end)
+
   it('goes from a typedef without a body to the struct it names', function()
     for _, ext in ipairs({ 'c', 'cpp' }) do
       project({

@@ -1684,7 +1684,7 @@ end
 --- over imports. A call that creates an object leads to the constructor.
 ---@param bufnr integer
 ---@param pos integer[]
----@param cb fun(locs: tsl.Location[])
+---@param cb fun(locs: tsl.Location[], decls?: tsl.Location[], idx?: tsl.Index) `decls`: the declarations, next to definitions
 ---@param class? boolean for a constructor, or a call of one, its class
 function M.definition(bufnr, pos, cb, class)
   local at, count = construction(bufnr, pos)
@@ -1752,7 +1752,7 @@ function M.definition(bufnr, pos, cb, class)
     local own = vim.tbl_filter(function(loc) -- other files import it as well
       return loc.file == file
     end, imports)
-    cb(#defs > 0 and defs or #decls > 0 and decls or #own > 0 and own or imports)
+    cb(#defs > 0 and defs or #decls > 0 and decls or #own > 0 and own or imports, #defs > 0 and decls or nil, idx)
   end, true)
 end
 
@@ -3161,6 +3161,45 @@ function M.read_lines(file, bufnr, first, last)
   return ok and vim.list_slice(lines, first + 1, math.min(last + 1, #lines)) or {}
 end
 
+--- The comment that `lines` start with, in C and C++.
+local function comment_of(lines)
+  local out, open = {}, false
+  for _, line in ipairs(lines) do
+    if not open and not line:find('^%s*/[/*]') then
+      break
+    end
+    out[#out + 1] = line
+    open = (open or line:find('^%s*/%*') ~= nil) and not line:find('*/', 1, true)
+  end
+  return out
+end
+
+--- The comment above the prototype of the C or C++ function whose body is `defs[1]`.
+-- ponytail: none for overloads and constructors, where telling which prototype it is takes the parameter types
+---@param idx tsl.Index?
+---@param defs tsl.Location[]
+---@param decls tsl.Location[]?
+---@return string[]
+local function prototype_comment(idx, defs, decls)
+  local loc = defs[1]
+  local places = idx and decls and is_function(loc.kind) and pack_of(idx, loc.file).merge_exports and included(idx, loc.file, loc.name)
+  if not places then
+    return {}
+  end
+  local seen = { [loc.file] = true } -- another program may have a function of that name
+  for _, place in ipairs(places) do
+    seen[place.file] = true
+  end
+  local found = vim.tbl_filter(function(other)
+    return other ~= loc and seen[other.file]
+  end, vim.list_extend(vim.list_slice(defs), decls))
+  local decl = found[1]
+  if #found ~= 1 or not decl.decl or decl.recv ~= loc.recv or not decl.range or decl.range[1] == decl.row then
+    return {}
+  end
+  return comment_of(M.read_lines(decl.file, decl.bufnr, decl.range[1], decl.row - 1))
+end
+
 local HOVER_LINES = 16
 
 --- Source of the declaration of the symbol under `pos`, with the comment above it.
@@ -3168,7 +3207,7 @@ local HOVER_LINES = 16
 ---@param pos integer[]
 ---@param cb fun(hover: { lines: string[], filetype: string, loc: tsl.Location }?)
 function M.hover(bufnr, pos, cb)
-  M.definition(bufnr, pos, function(locs)
+  M.definition(bufnr, pos, function(locs, decls, idx)
     local loc = locs[1]
     if not loc or not loc.range then
       return cb(nil)
@@ -3180,6 +3219,9 @@ function M.hover(bufnr, pos, cb)
     end
     if last - first >= HOVER_LINES then
       lines[#lines + 1] = '…'
+    end
+    if #comment_of(lines) == 0 then
+      lines = vim.list_extend(prototype_comment(idx, locs, decls), lines)
     end
     local ft = loc.bufnr and vim.bo[loc.bufnr].filetype or vim.filetype.match({ filename = loc.file })
     cb({ lines = lines, filetype = ft or vim.bo[bufnr].filetype, loc = loc })
