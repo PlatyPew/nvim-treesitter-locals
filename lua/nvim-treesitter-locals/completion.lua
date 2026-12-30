@@ -62,6 +62,42 @@ local function context(bufnr, pos, lang)
   return prefix, sep, required or recv ~= '' and recv or nil, first
 end
 
+--- The module whose names can be typed at `pos`: that of `from m import |` or of `import { | } from 'm'`. '' where
+--- the import gives a name of its own (`first as |`).
+---@param bufnr integer
+---@param pos integer[] {row, col}, 0-based
+---@param prefix string
+---@param lang string
+---@return string?
+local function importing(bufnr, pos, prefix, lang)
+  local row, module, names = pos[1], nil, nil
+  local line = api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
+  local head, tail = line:sub(1, pos[2] - #prefix), line:sub(pos[2] + 1)
+  -- ponytail: a list of more lines than this is not known for one
+  local function lines(first, last, comment)
+    return (table.concat(api.nvim_buf_get_lines(bufnr, math.max(first, 0), last, false), '\n'):gsub(comment .. '[^\n]*', ''))
+  end
+  if lang == 'python' then
+    module, names = head:match('^%s*from%s+(%S+)%s+import%s*%(?([^()]*)$')
+    if not module and head:find('^[%w_,%s\128-\255]*$') then
+      local text = '\n' .. lines(row - 100, row, '#') .. '\n' .. head
+      module, names = text:match('^.*\n%s*from%s+(%S+)%s+import%s*%(([%w_,%s\128-\255]*)$')
+    end
+  elseif langs.group(lang) == 'ecma' and tail:find('^[%w_$,%s\128-\255]*%f[}/%z]') then
+    local text = tail:gsub('//.*', '') .. '\n' .. lines(row + 1, row + 101, '//')
+    module = text:match('^[%w_$,%s\128-\255]*}%s*from%s*["\']([^"\']+)["\']')
+    if module then
+      text, names = ('\n' .. lines(row - 100, row, '//') .. '\n' .. head):match('^(.*){([%w_$,%s\128-\255]*)$')
+      if not text or not text:find('%f[%w_$][ie][mx]port%f[^%w_$][%w_$%s,]*$') then
+        return nil
+      end
+      names = names:gsub('%f[%w_$]type%s+$', '')
+    end
+  end
+  local before = names and names:match('[^,]*$') or ''
+  return before:find('%sas%s+$') and '' or not before:find('%S') and module or nil
+end
+
 ---@class tsl.Typing the text a word was typed in, and what was found in it
 ---@field root TSNode
 ---@field analysis? tsl.Analysis
@@ -163,9 +199,10 @@ function M.complete(bufnr, pos, cb, dropped)
   if not prefix or in_text(bufnr, pos) then
     return cb({}, false)
   end
-  local typing = analyze(bufnr, pos, parser, prefix, sep)
+  local module = not sep and importing(bufnr, pos, prefix, parser:lang())
+  local typing = module and { col = pos[2], analysis = { lang = parser:lang() } } or analyze(bufnr, pos, parser, prefix, sep)
   local tree, analysis, source = typing.root, typing.analysis, typing.text
-  if not analysis then
+  if not analysis or module == '' then
     return cb({}, false)
   end
   local pack = langs.get(analysis.lang)
@@ -490,12 +527,68 @@ function M.complete(bufnr, pos, cb, dropped)
     end
   end
 
+  --- Offer what can be imported by name from the module `path`, as written in `from`.
+  -- ponytail: `export { a as b }` offers `a` as well, and `import { a } from 'm'; export { a }` nothing: the index
+  -- does not hold what such a list names.
+  local function exports(idx, from, path, seen)
+    local files, rest = index.resolve_path(idx, from, path)
+    local own = path:match('[^.]*$')
+    for at in pairs(#rest == 0 and files or {}) do
+      local entry, init = idx.files[at], vim.fs.basename(at):find('^__init__%.') ~= nil
+      -- (a Python folder without an __init__.py stands for all files in it)
+      local folder = analysis.lang == 'python' and (init or index.module_name(at) ~= own) and vim.fs.dirname(at) .. '/'
+      if not seen[at] and (init or not folder) then
+        seen[at] = true
+        local detail = at:sub(#idx.root + 2)
+        local function exported(row) -- what stands behind the `export` at the start of a line
+          return (symbols.read_lines(at, nil, row, row)[1] or ''):match('^%s*export%s*([%w*]+)')
+        end
+        local syms = starting(idx, at)
+        offer(syms, function(sym)
+          if group ~= 'ecma' then
+            return (sym.vis == 'export' or init and sym.imports) and 1
+          elseif sym.vis == 'member' then
+            return owned(sym, 'exports') and 1
+          elseif (entry.exports or {})[sym.name] and (exported(sym.defs[1].row) or 'default') == 'default' then
+            return nil
+          end
+          return sym.vis == 'export' and (sym.module or sym.ns == 'module') and 1
+        end, at, idx.root)
+        for _, sym in ipairs(syms) do -- `export { a } from './m'`
+          if sym.ns == 'module' and vim.iter(sym.imports or {}):any(function(i)
+            return not entry.imports[i].as
+          end) then
+            add(sym.name, sym.kind, 1, detail)
+          end
+        end
+        for _, import in ipairs(entry.imports) do
+          if not import.name and (group ~= 'ecma' or exported(import.path_pos[1]) == '*') then
+            exports(idx, at, import.path, seen)
+          end
+        end
+      end
+      if folder and from == file and not seen[folder] then
+        seen[folder] = true
+        for other in pairs(idx.files) do
+          local name = vim.startswith(other, folder) and other:sub(#folder + 1):gsub('/__init__%.', '.'):match('^([^/.]+)%.pyi?$')
+          if name and name ~= '__init__' then
+            add(name, 'namespace', 1, other:sub(#idx.root + 2))
+          end
+        end
+      end
+    end
+  end
+
   local function run(idx, stale)
     -- while the index is read, there is one of these for each key
     if dropped and dropped() then
       return
     end
-    if sep then
+    if module then
+      if idx then
+        exports(idx, file, module, {})
+      end
+    elseif sep then
       members(idx)
     else
       names(idx)
@@ -510,7 +603,7 @@ function M.complete(bufnr, pos, cb, dropped)
     cb(items, incomplete)
   end
 
-  local root = (sep or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
+  local root = (sep or module or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
   if root then
     -- (a partial analysis defines the same for others as the full one before it)
     local typed = not behind and bufnr or nil

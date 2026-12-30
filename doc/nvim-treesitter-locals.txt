@@ -408,6 +408,8 @@ overridden method), it leaves them alone and tells you how many.
 - Completion offers names visible at the cursor, exports of other files and
   keywords. After `a.` it offers the members of the module or class `a` names
   when that can be told, otherwise every member with the typed prefix.
+  In `from a import` and `import { } from './a'` (Python, JavaScript,
+  TypeScript) it offers only what that module exports.
 - Extract and inline variable only act when the result still parses, and
   refuse instead of guessing. A variable that is written again is not inlined,
   nor is a value with a call in it into several uses, a loop or a closure. An

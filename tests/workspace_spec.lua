@@ -1561,6 +1561,26 @@ describe('workspace', function()
     assert.equals('', offered('cc.cpp', cpp:format('', '', 'ot|')))
   end)
 
+  it('offers what the module exports, and nothing else, inside of an import', function()
+    local base = 'import os\nclass Base:\n    def load(self): pass\ndef first(): pass\ndef second(): pass\n'
+    assert.equals('Base first second', offered('pk/base.py', base, 'pk/child.py', 'from pk.base import |\nfake = 1\n'))
+    assert.equals('first', offered('pk/child.py', 'from .base import (\n    second, # a comment\n    fi|\n'))
+    assert.equals('', offered('pk/child.py', 'from pk.base import first as f|\nfake = 1\n'))
+    assert.equals('', offered('pk/child.py', 'from os import |\nfake = 1\n'))
+    assert.equals('fake', offered('pk/child.py', 'from pk.base import first\nfake = 1\nfa|'))
+    -- a package: what it imports, and the modules in it
+    assert.equals('Base base child', offered('pk/__init__.py', 'from .base import Base\n', 'top.py', 'from pk import |\n'))
+
+    vim.fn.writefile({ 'export function deep() {}', 'export type Deeper = string;' }, root .. '/deep.ts')
+    vim.fn.writefile({ 'export const side = 1' }, root .. '/side.ts')
+    local ts = "import './side';\nexport * from './deep';\nexport { orig, was as now } from './lib';\n"
+      .. 'export default class Main { run() {} }\nexport class Base { load() {} }\nfunction hidden() {}\n'
+    assert.equals('Base Deeper deep now orig', offered('tbase.ts', ts, 'tc.ts', "import { | } from './tbase';\nconst fake = 1;\n"))
+    assert.equals('deep', offered('tc.ts', "import Main, {\n  Base,\n  type de|,\n} from './tbase';\nconst fake = 1;\n"))
+    vim.fn.writefile({ 'function one() {}', 'module.exports = { one, two() {} };' }, root .. '/cj.js')
+    assert.equals('one two', offered('tc.js', "import { | } from './cj';\nconst fake = 1;\n"))
+  end)
+
   it('extracts and inlines a variable', function()
     local refactor = require('nvim-treesitter-locals.refactor')
     local function text(buf)
