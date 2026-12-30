@@ -593,6 +593,21 @@ describe('workspace', function()
     assert.equals(root, roots[1])
   end)
 
+  it('lets go of a buffer when no locals query fits its parser', function()
+    local locals = require('nvim-treesitter-locals.locals')
+    local supported = locals.supported
+    locals.supported = function()
+      return false
+    end
+    local b = open('b.lua')
+    vim.wait(1000, function()
+      return #vim.lsp.get_clients({ bufnr = b }) == 0
+    end)
+    locals.supported = supported
+    local left = { #vim.lsp.get_clients({ bufnr = b }), vim.bo.tagfunc, vim.fn.maparg('K', 'n') }
+    assert.same({ 0, '', '' }, left)
+  end)
+
   it('attaches to the first file after startup when that file is what loads the plugin', function()
     local init, out = root .. '/init.lua', root .. '/out'
     vim.fn.writefile({

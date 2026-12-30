@@ -85,6 +85,32 @@ local function own(buf)
   return ok and added
 end
 
+--- Take back what attach() did to a buffer that turns out to have no query that fits its parser.
+---@param buf integer
+local function detach(buf)
+  require('nvim-treesitter-locals.highlight').disable(buf)
+  local ours = vim.lsp.get_clients({ bufnr = buf, name = require('nvim-treesitter-locals.lsp').name })[1]
+  if ours then
+    vim.lsp.buf_detach_client(buf, ours.id)
+  end
+  if not ours or #vim.lsp.get_clients({ bufnr = buf }) > 0 then
+    return
+  end
+  -- Neovim resets its LSP defaults only when a server exits, and ours may have other buffers
+  for _, option in ipairs({ 'tagfunc', 'omnifunc' }) do
+    local value = vim.bo[buf][option]
+    if value == vim.lsp[option] or value == 'v:lua.vim.lsp.' .. option then -- (the text: before 0.13)
+      vim.bo[buf][option] = nil
+    end
+  end
+  api.nvim_buf_call(buf, function()
+    local map = vim.fn.maparg('K', 'n', false, true)
+    if map.buffer == 1 and map.desc == 'vim.lsp.buf.hover()' then
+      vim.keymap.del('n', 'K', { buffer = buf })
+    end
+  end)
+end
+
 --- Enable the configured features in a buffer whose language has a locals query.
 ---@param buf integer
 ---@param now? boolean do not wait for the first screen
@@ -128,8 +154,11 @@ local function attach(buf, now)
   -- deferred so the maps win over the ones filetype plugins set (`[[`, `]]`), and to have the queries
   -- parsed before the first request without holding up the file
   vim.schedule(function()
-    if not api.nvim_buf_is_loaded(buf) or not require('nvim-treesitter-locals.locals').supported(buf) then
+    if not api.nvim_buf_is_loaded(buf) then
       return
+    end
+    if not require('nvim-treesitter-locals.locals').supported(buf) then
+      return detach(buf)
     end
     for action, lhs in pairs(config.keymaps or {}) do
       local spec = keymap_actions[action]
