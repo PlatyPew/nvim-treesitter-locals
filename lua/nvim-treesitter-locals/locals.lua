@@ -1029,31 +1029,18 @@ function M.analyze(root, source, lang)
     end
   end
 
-  local paths = vim.tbl_filter(function(import)
-    return import.path_pos ~= nil
-  end, imports)
-  table.sort(paths, function(a, b)
-    return a.path_pos.s < b.path_pos.s
-  end)
-  --- The import written inside the expression `left`: `require('m').name`.
+  --- The last import written inside the expression `left`: `require('m').name`.
+  ---@param left integer[] start and end byte
+  ---@return integer? i, integer? rest bytes of `left` after the path
   local function in_place(left)
-    local lo, hi = 1, #paths
-    while lo <= hi do
-      local mid = math.floor((lo + hi) / 2)
-      if paths[mid].path_pos.s < left[2] then
-        lo = mid + 1
-      else
-        hi = mid - 1
+    local found, last
+    for i, import in ipairs(imports) do
+      local pos = import.path_pos
+      if pos and left[1] <= pos.s and pos.e <= left[2] and (not last or pos.s > last.s) then
+        found, last = i, pos
       end
     end
-    local import = paths[hi]
-    if import and left[1] <= import.path_pos.s and import.path_pos.e <= left[2] then
-      for i, other in ipairs(imports) do
-        if other == import then
-          return i, left[2] - import.path_pos.e
-        end
-      end
-    end
+    return found, last and left[2] - last.e
   end
 
   local function import_path(path) -- `super::name`: as if `super` had been imported
@@ -1078,7 +1065,7 @@ function M.analyze(root, source, lang)
       occ.via = whole or occ.head and occ.head.imports or nil
       if whole or occ.via and occ.recv and occ.at ~= 'own' then
         occ.at = 'imp'
-      elseif not occ.via and occ.left and occ.left[2] - occ.left[1] > 4 and #paths > 0 then
+      elseif not occ.via and occ.left and occ.left[2] - occ.left[1] > 4 then
         local i, rest = in_place(occ.left)
         if i then -- the path stands at the end of the call, or the call is the start of a chain
           occ.via = { i }
