@@ -2456,7 +2456,7 @@ function Links:join_overrides()
   local lang = idx.files[select(2, next(self.groups)).defs[1].file].lang
   local rust = lang == 'rust'
   local at = {} ---@type table<tsl.Type, table<tsl.Group, true>> the types that have the method
-  local unclear, declares, virtual = {}, {}, {}
+  local unclear, declares, virtual, static = {}, {}, {}, {}
   for _, group in pairs(self.groups) do
     local slots = {}
     for _, loc in ipairs(group.member and not group.private and (group.owner or '') ~= '' and group.defs or {}) do
@@ -2464,6 +2464,10 @@ function Links:join_overrides()
       local method = loc.occ.virtual
       if method == nil then -- in Java and C++ a field overrides nothing
         method = is_function(loc.kind) or lang ~= 'java' and not pack.merge_exports
+      end
+      -- JavaScript: `B.m()` is a static method, though `b.m()` may be another one (Java has one or the other)
+      for _, type in ipairs(method == false and pack.group == 'ecma' and resolve(loc.file, loc.recv) or {}) do
+        static[type] = true
       end
       for _, type in ipairs(method and (next(traits) and vim.tbl_keys(traits) or resolve(loc.file, loc.recv)) or {}) do
         slots[type] = true
@@ -2502,7 +2506,7 @@ function Links:join_overrides()
       end
     end
     for super in pairs(whole and chain or {}) do
-      whole.unsure = whole.unsure or unclear[super] or not rust and super.open
+      whole.unsure = whole.unsure or unclear[super] or at[type] and static[super] or not rust and super.open
     end
   end
   for group, whole in pairs(families) do

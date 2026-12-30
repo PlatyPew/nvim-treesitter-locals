@@ -366,7 +366,9 @@ leaves them alone and tells you how many.
   of the classes is also based on something outside the project, which may
   define the method too, or on something unclear, the others are left alone and
   counted. So are they in C++ when nothing says `virtual` or `override`, for
-  static methods in Java, and for the implicit interfaces of Go. Uses on
+  static methods in Java, JavaScript and TypeScript, where a class has or
+  inherits both a static method and another one of the name (JavaScript,
+  TypeScript), and for the implicit interfaces of Go. Uses on
   something of unknown type (`some_variable.name()`), which may well be of a
   type from outside the project, are left alone and counted as soon as there
   is more than one such method.

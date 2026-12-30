@@ -2030,6 +2030,22 @@ describe('imports', function()
         { ['A.java'] = 'class A { static int m() { return 1; } }\nclass B extends A { static int m() { return 1; } }\n' },
         'A.java', 0, 21, 'A.java:0:21', 1,
       },
+      { -- static methods stay with their class, `super` reaches that of the base
+        { ['a.js'] = 'class A { static of() {} }\nclass B extends A { static of() { super.of(); } }\nB.of();\n' },
+        'a.js', 0, 17, 'a.js:0:17 a.js:1:40', 1,
+      },
+      { -- also when they are assigned
+        { ['a.js'] = 'class A { of() {} }\nclass B extends A { static { this.of = 1; } }\nclass C extends A {}\nC.of = 1;\nclass D extends A { of() {} }\n' },
+        'a.js', 0, 10, 'a.js:0:10 a.js:4:20', 2,
+      },
+      {
+        { ['a.ts'] = 'interface S { make(): void }\nclass B implements S { static make() {} }\nB.make();\n' },
+        'a.ts', 0, 14, 'a.ts:0:14', 1,
+      },
+      { -- one class has both: `B.make()` is the static one
+        { ['a.ts'] = 'interface S { make(): void }\nclass B implements S { make() {} static make() {} }\nB.make();\n' },
+        'a.ts', 0, 14, 'a.ts:0:14', 2,
+      },
       { -- two classes of one name: which one is based on `A`?
         { ['a.py'] = 'class A:\n  def m(self): pass\ndef f():\n  class L(A):\n    pass\ndef g():\n  class L:\n    def m(self): pass\n' },
         'a.py', 1, 6, 'a.py:1:6', 0,

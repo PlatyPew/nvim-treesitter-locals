@@ -23,8 +23,8 @@
 ---@field range? TSNode node covering exactly the whole declaration (document symbols, hover)
 ---@field recv? string members: name of the owner (class, table), when the default is wrong
 ---@field loose? boolean members: set on an object of unknown type, so it may be the member of any class
----@field virtual? boolean members: false for a method that overrides nothing (`static` in Java), true for a
----  record component, which is a method too, and in C++ for what says `virtual` or `override`
+---@field virtual? boolean members: false for a method that overrides nothing (`static`, but not in Python), true
+---  for a record component, which is a method too, and in C++ for what says `virtual` or `override`
 
 ---@class tsl.RefRule
 ---@field member? boolean

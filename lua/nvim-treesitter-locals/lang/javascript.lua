@@ -274,6 +274,16 @@ local function super_class(node, source)
   return name and name:match('^[%w_$.\128-\255]+$') or nil
 end
 
+--- Whether the member `name` of a class belongs to the class itself: written with `static`, or set on `this`
+--- in something that is.
+local function is_static(name)
+  local node, body = name, name:parent()
+  while body and not BODY[body:type()] do
+    node, body = body, body:parent()
+  end
+  return body ~= nil and body:type() == 'class_body' and (node:type() == 'class_static_block' or langs.has(node, 'static'))
+end
+
 --- `a.b` for the expression `a.b`, with the owner of `this` in its place; nil when it is no path.
 local function path_of(node, source)
   local t = node:type()
@@ -469,15 +479,20 @@ return {
       end
       local enum = ptype == 'enum_assignment' and parent:parent() or ptype == 'enum_body' and parent
       local enum_name = enum and enum:parent():field('name')[1]
+      local static = false
       if enum_name then -- `enum E { A, B = A }`: visible by bare name in the body, reached as `E.A`
         rule.lexical, rule.recv = true, text(enum_name, source)
       elseif BODY[parent:parent():type()] then
-        rule.recv = owner(parent:parent(), source)
+        rule.recv, static = owner(parent:parent(), source), is_static(node)
       elseif ptype == 'nested_identifier' then -- `C` in `namespace A.B.C {}`
         rule.recv = last_name(parent:field('object')[1], source)
       elseif ptype == 'member_expression' then
         local this = parent:field('object')[1]:type() == 'this'
         rule.recv = this and this_owner(node, source) or prototype_owner(node, source) or nil
+        static = this and is_static(node) or not rule.recv -- `A.name = value`
+      end
+      if static then
+        rule.virtual = false
       end
       return rule
     elseif ptype == 'labeled_statement' then
