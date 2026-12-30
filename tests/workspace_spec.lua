@@ -512,7 +512,7 @@ end
 
 --- Attach a language server with these capabilities to the current buffer. It answers every other request with nothing.
 ---@param name string a client of the same name would be reused
----@param capabilities table
+---@param capabilities? table nil: it never finishes to start
 ---@param on_request? fun(method: string) told of each request
 ---@return integer? client id
 local function fake_server(name, capabilities, on_request)
@@ -525,7 +525,9 @@ local function fake_server(name, capabilities, on_request)
           if on_request then
             on_request(method)
           end
-          cb(nil, method == 'initialize' and { capabilities = capabilities } or nil)
+          if capabilities or method ~= 'initialize' then
+            cb(nil, method == 'initialize' and { capabilities = capabilities } or nil)
+          end
           return true, 1
         end,
         notify = function() end,
@@ -577,13 +579,14 @@ describe('workspace', function()
       roots[#roots + 1] = r
       return update(r, ...)
     end
-    local buf = open('b.lua')
-    local id = fake_server('real', { definitionProvider = true })
+    open('b.lua')
+    fake_server('real', { definitionProvider = true })
+    open('c.lua')
+    fake_server('starting')
     vim.wait(1500, function()
       return #roots > 0
     end)
     local with_server = #roots
-    vim.lsp.buf_detach_client(buf, id)
     open('a.lua')
     vim.wait(1500, function()
       return #roots > 0

@@ -314,8 +314,8 @@ adjust it: >lua
 <
 The index holds the symbols files share: top-level definitions, members, and
 names a file uses but does not define. It is built in the background when you
-open a file that no language server handles, otherwise on first use, refreshed
-when files change, follows unsaved buffers, and is stored in
+open a file that no language server handles or is starting for, otherwise on
+first use, refreshed when files change, follows unsaved buffers, and is stored in
 `stdpath('cache')/nvim-treesitter-locals/`, compressed with `zstd` or else
 `gzip` when one is installed. The stored index of a project you have not opened
 for 90 days is deleted. Ignored files, files over 1 MB and a project root equal

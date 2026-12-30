@@ -141,11 +141,18 @@ local function attach(buf, now)
     require('nvim-treesitter-locals.lsp').start(buf)
   end
   if config.cross_file then
-    -- Index ahead of the first request, unless a language server answers those.
-    -- ponytail: servers get a second to attach; a slower one costs an index nobody uses, an
-    -- LspAttach/filetype check of configured servers would avoid it.
+    -- Index ahead of the first request, unless a language server answers those or is about to: whoever
+    -- starts it, by now it is attached, even when it takes long to get ready.
+    -- ponytail: one that has not been started after a second costs an index nobody uses.
     vim.defer_fn(function()
-      if api.nvim_buf_is_valid(buf) and not require('nvim-treesitter-locals.lsp').has_server(buf, 'textDocument/definition') then
+      if not api.nvim_buf_is_valid(buf) or require('nvim-treesitter-locals.lsp').has_server(buf, 'textDocument/definition') then
+        return
+      end
+      -- (no public way to see these; without that filter they are left out, nothing fails)
+      local starting = vim.iter(vim.lsp.get_clients({ bufnr = buf, _uninitialized = true })):any(function(client)
+        return not client.initialized
+      end)
+      if not starting then
         local index = require('nvim-treesitter-locals.index')
         local root = index.root(buf)
         if root then
