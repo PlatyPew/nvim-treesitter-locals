@@ -59,9 +59,10 @@ local function goto_usage(bufnr, step)
   local locs = symbols.highlights(bufnr, pos)
   for i, loc in ipairs(locs) do
     if loc.row == pos[1] and loc.col <= pos[2] and pos[2] <= loc.end_col then
-      return ui.jump(locs[(i - 1 + step) % #locs + 1])
+      return ui.jump(locs[(i - 1 + step) % #locs + 1], #locs == 1)
     end
   end
+  ui.show({}, 'Usages')
 end
 
 --- Go to the next usage of the symbol under the cursor (wraps around).

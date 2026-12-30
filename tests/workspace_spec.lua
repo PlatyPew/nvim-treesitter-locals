@@ -814,6 +814,39 @@ describe('workspace', function()
     end
   end)
 
+  it('says so when there is nowhere to go', function()
+    local told, notify = {}, vim.notify
+    vim.notify = function(msg)
+      told[#told + 1] = msg:match(': (.*)')
+    end
+    project({ ['n.py'] = 'def once(): pass\n# note\nv = 1\nv\nv\nv\n' })
+    require('nvim-treesitter-locals').setup({ keymaps = { goto_next_usage = ']]', goto_previous_usage = '[[' } })
+    local buf = open('n.py')
+    vim.wait(1000, function()
+      return vim.fn.maparg('[[', 'n', false, true).desc == 'Previous usage'
+    end)
+    local function press(row, col, keys)
+      vim.api.nvim_win_set_cursor(0, { row, col })
+      if type(keys) == 'string' then
+        vim.api.nvim_feedkeys(keys, 'xt', false)
+      else
+        keys(buf)
+        vim.wait(1000, function()
+          return #told > 0
+        end)
+      end
+      local said = table.concat(told, ' ')
+      told = {}
+      return vim.api.nvim_win_get_cursor(0)[1] .. ' ' .. said
+    end
+    local got = {
+      press(1, 5, require('nvim-treesitter-locals.xref').find_references_ts),
+      press(1, 5, ']]'), press(2, 3, '[['),
+    }
+    vim.notify = notify
+    assert.same({ '1 already at the only result', '1 already at the only result', '2 nothing found' }, got)
+  end)
+
   it('says that it does not support what another server answers', function()
     local buf = open('b.lua')
     local ours = vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1]

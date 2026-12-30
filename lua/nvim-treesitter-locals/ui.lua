@@ -16,9 +16,13 @@ function M.short(path)
 end
 
 ---@param loc tsl.Location
-function M.jump(loc)
+---@param only? boolean it is the only result: say so when the cursor is on it
+function M.jump(loc, only)
+  local buf, cur = loc.bufnr or vim.fn.bufadd(loc.file), api.nvim_win_get_cursor(0)
+  if only and buf == api.nvim_get_current_buf() and cur[1] == loc.row + 1 and loc.col <= cur[2] and cur[2] <= loc.end_col then
+    return vim.notify('nvim-treesitter-locals: already at the only result', vim.log.levels.INFO)
+  end
   vim.cmd("normal! m'") -- so <C-o> comes back
-  local buf = loc.bufnr or vim.fn.bufadd(loc.file)
   vim.bo[buf].buflisted = true
   api.nvim_win_set_buf(0, buf)
   api.nvim_win_set_cursor(0, { loc.row + 1, loc.col })
@@ -32,7 +36,7 @@ function M.show(locs, title)
   if #locs == 0 then
     return vim.notify('nvim-treesitter-locals: nothing found', vim.log.levels.INFO)
   elseif #locs == 1 then
-    return M.jump(locs[1])
+    return M.jump(locs[1], true)
   end
   local items
   if locs[1].file == '' then -- an unnamed buffer: all of them are in it, and no URI leads back to it
