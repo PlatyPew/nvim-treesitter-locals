@@ -147,15 +147,17 @@ local function python_packages(root, files, map)
   end
   for path, entry in pairs(files) do
     local old, new = module_path(path), module_path(map(path))
-    while langs.group(entry.lang) == 'python' and inside(root, dirname(old)) do
-      local up, to = dirname(old), map(dirname(old))
-      if pairs_of[basename(up) .. '.' .. basename(old)]
-        or to == dirname(new) and pairs_of[basename(to) .. '.' .. basename(new)] then
+    while langs.group(entry.lang) == 'python' and inside(root, old) do
+      local up, to, there = dirname(old), map(dirname(old)), dirname(new)
+      local was, is = pairs_of[basename(up) .. '.' .. basename(old)], pairs_of[basename(there) .. '.' .. basename(new)]
+      if was or is and to == there then
         out[up], out[to] = true, true
       end
+      out[there] = out[there] or was or is -- (a file that goes to another folder makes that one a package)
       old, new = up, to
     end
   end
+  out[root] = nil
   return out
 end
 
@@ -314,6 +316,7 @@ local function on_disk(mv, at)
   return vim.iter({ at, (mv.map(at)) }):any(function(path)
     return vim.iter(vim.fs.dir(dirname(path))):any(function(name)
       return name == basename(path) or vim.startswith(name, basename(path) .. '.')
+        or vim.startswith(name, basename(path):gsub('%.[cm]?jsx?$', '') .. '.d.') -- `./a.js` for a.d.ts
     end)
   end)
 end
@@ -391,6 +394,27 @@ local function find(project, from, path)
     at = at .. '/' .. name
   end
   return { at = at, module = module_at(project, at) or project.dirs[at] and at or nil, start = start, sure = sure }
+end
+
+--- Add the folders that become packages by the edits: `import c` of a c.py that goes to x/ is `import x.c`
+--- in the files that do not go there with it.
+---@param mv tsl.Mover
+local function add_packages(mv)
+  local root, new = mv.before.root, {}
+  for path, entry in pairs(mv.before.files) do
+    local there = dirname(mv.map(path))
+    for _, import in ipairs(langs.group(entry.lang) == 'python' and entry.imports or {}) do
+      local first = import.path:match('^[^.]+')
+      local found = first and find(mv.before, path, first) or {}
+      local dir = found.at and dirname(module_path((mv.map(found.module or found.at))))
+      if dir and dir ~= dirname(found.at) and dir ~= there and inside(root, dir) then
+        new[dir] = true
+      end
+    end
+  end
+  for dir in pairs(new) do
+    mv.before.packages[dir] = true -- (`after` has the same table)
+  end
 end
 
 --- `path/to/module` with dots, if every part can be the name of a Python module.
@@ -1092,6 +1116,7 @@ end
 ---@return tsl.Move
 function M.edits(idx, moves, known)
   local mv = mover(idx, moves, known or {})
+  add_packages(mv)
   local before = mv.before
   local out = { edits = {}, skipped = 0, captured = {}, configs = {} }
   local configs, seen_dirs, skipped = {}, {}, {}

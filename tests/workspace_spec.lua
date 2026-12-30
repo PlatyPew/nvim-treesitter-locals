@@ -1135,6 +1135,24 @@ describe('imports', function()
         { ['pkg/m.py'] = 'import lib.util\nlib.util.z\n', ['main.py'] = 'import lib.m\nlib.m.z\n' },
       },
       {
+        'python: files that go to a folder together, which the edits make a package, or not',
+        {
+          ['main.py'] = 'from c import c\n',
+          ['a.py'] = 'g = 1\n',
+          ['c.py'] = 'from a import g\nc = g\n',
+          ['run.py'] = 'import dep\n',
+          ['dep.py'] = '',
+          ['app/logging.py'] = 'import logging\ndef setup(): pass\n',
+          ['app/main.py'] = 'from app.logging import setup\n',
+        },
+        { ['a.py'] = 'x/a.py', ['c.py'] = 'x/c.py', ['run.py'] = 'bin/run.py', ['dep.py'] = 'bin/dep.py', ['app/logging.py'] = 'lib/logging.py' },
+        {
+          ['main.py'] = 'from x.c import c\n',
+          ['c.py'] = 'from x.a import g\nc = g\n',
+          ['app/main.py'] = 'from lib.logging import setup\n',
+        },
+      },
+      {
         'python: imports in a class body, and in a function of the package',
         {
           ['p/__init__.py'] = 'def make():\n    from .auth import auth\n    return auth()\n',
@@ -1172,7 +1190,8 @@ describe('imports', function()
           ['tsconfig.json'] = '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }',
           ['src/dep.ts'] = 'export const d = 1;\n',
           ['src/style.css'] = '',
-          ['src/util.ts'] = "import { d } from './dep';\nimport './style.css';\nexport const u = d;\n",
+          ['src/types.d.ts'] = '',
+          ['src/util.ts'] = "import { d } from './dep';\nimport './style.css';\nimport './types.js';\nexport const u = d;\n",
           ['src/ui/index.ts'] = "import { d } from '../dep';\nexport const i = d;\n",
           ['src/a.ts'] = "import { u } from './util';\nexport * from \"./util.js\";\nimport { i } from './ui';\nimport('@/util');\n",
           ['src/ui/i.module.css'] = '',
@@ -1181,7 +1200,7 @@ describe('imports', function()
         { ['src/util.ts'] = 'src/lib/tool.ts', ['src/ui'] = 'src/view' },
         {
           ['src/a.ts'] = "import { u } from './lib/tool';\nexport * from \"./lib/tool.js\";\nimport { i } from './view';\nimport('@/lib/tool');\n",
-          ['src/util.ts'] = "import { d } from '../dep';\nimport '../style.css';\nexport const u = d;\n",
+          ['src/util.ts'] = "import { d } from '../dep';\nimport '../style.css';\nimport '../types.js';\nexport const u = d;\n",
           ['b.ts'] = "import { u } from '@/lib/tool';\nimport { i } from '@/view';\nimport s from '@/view/i.module.css?raw';\nimport W from './src/lib/tool?worker';\n",
         },
       },
@@ -1617,6 +1636,28 @@ describe('imports', function()
       return text('x/y/main.ts') == "import '../c';"
     end)
     assert.same({ "import './a';", "import '../c';" }, { text('x/c.ts'), text('x/y/main.ts') })
+  end)
+
+  it('follows Python files that move in one request', function() -- as oil.nvim does it
+    local client = served({ ['main.py'] = 'from c import c', ['a.py'] = 'g = 1', ['c.py'] = 'from a import g\nc = g' }, 'main.py')
+    local both, told, notify = renames('a.py', 'x/a.py'), {}, vim.notify
+    vim.list_extend(both.files, renames('c.py', 'x/c.py').files)
+    vim.notify = function(msg)
+      told[#told + 1] = msg
+    end
+    local reply = client:request_sync('workspace/willRenameFiles', both, 5000, 0)
+    vim.lsp.util.apply_workspace_edit(reply.result, 'utf-8')
+    vim.fn.mkdir(root .. '/x')
+    for _, name in ipairs({ 'a.py', 'c.py' }) do
+      assert.equals(0, vim.fn.rename(root .. '/' .. name, root .. '/x/' .. name))
+    end
+    client:notify('workspace/didRenameFiles', both)
+    vim.wait(5000, function()
+      return #told > 0
+    end)
+    vim.notify = notify
+    assert.same({ 'from x.c import c', 'from x.a import g\nc = g' }, { text('main.py'), text('x/c.py') })
+    assert.same({ 'Updated imports in 2 files (not saved: use :wall).' }, told)
   end)
 
   it('edits the imports of a file that moves out of the index', function()
