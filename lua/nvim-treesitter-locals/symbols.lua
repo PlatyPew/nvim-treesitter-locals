@@ -1397,13 +1397,11 @@ local function with_aliases(locs, idx, links, far)
     end
   end
 
-  -- the names it goes by so far, and those of the modules whose default export it is
-  local names, mods, done, group = { [links.name] = true }, {}, {}, nil
+  -- the names it goes by so far; whether it is a default export, which importers name as they like
+  local names, whole, done, group = { [links.name] = true }, false, {}, nil
   for target in pairs(far and links.targets or {}) do
     group = langs.group(idx.files[target.defs[1].file].lang)
-    if target.file and is_whole(idx, target.file, links.name) then
-      mods[module_name(target.file)], mods.index, mods[''] = true, true, true
-    end
+    whole = whole or target.file ~= nil and is_whole(idx, target.file, links.name)
   end
   local more = group ~= nil
   while more do
@@ -1411,17 +1409,13 @@ local function with_aliases(locs, idx, links, far)
     for file, entry in pairs(idx.files) do
       for i, import in ipairs(langs.group(entry.lang) == group and entry.imports or {}) do
         local want = import.item or not import.alias and import.name or 'default'
-        local maybe = names[want:match('[^.]*$')]
-          or want == 'default' and next(mods) and mods[vim.fs.basename(import.path):match('^[^.]*')]
+        local maybe = names[want:match('[^.]*$')] or want == 'default' and whole
         if maybe and not done[import] and links:leads(file, i) then
           done[import] = true
           add(file, nil, i)
           for _, name in pairs({ import.name, import.as }) do
             more = more or not names[name]
             names[name] = true
-          end
-          if (import.as or import.name) == 'default' then
-            mods[module_name(file)] = true
           end
         end
       end

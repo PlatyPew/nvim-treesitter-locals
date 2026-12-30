@@ -339,6 +339,19 @@ local IMPORTS = {
     "x.ts:0:16",
   },
   {
+    "typescript: a default export is found behind an alias that does not spell the file name",
+    {
+      ["tsconfig.json"] = '{ "compilerOptions": { "paths": { "@button": ["./src/Button"] } } }',
+      ["src/Button.tsx"] = "export default function Button() {}\n",
+      ["m.ts"] = "import Btn from '@button';\nBtn();\n",
+      ["src/other.ts"] = "export default function other() {}\n",
+      ["src/all.ts"] = "import Button from './Button';\nimport other from './other';\nexport { Button };\nexport default other;\n",
+      ["n.ts"] = "import All from './src/all';\nAll();\n",
+    },
+    "src/Button.tsx", 0, 25, "references",
+    "Button.tsx:0:24 all.ts:0:7 all.ts:2:9 m.ts:0:7 m.ts:1:0",
+  },
+  {
     "typescript: a malformed config counts as none",
     {
       ["tsconfig.json"] = '{ "compilerOptions": { "paths": 5 } }',
