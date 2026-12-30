@@ -747,12 +747,13 @@ function M.release()
     elseif index.updating or index.dirty or not index.stored or uv.now() - index.used < IDLE_MS or needed(index) then
       left = true
     else
-      -- a file read from its buffer is not stored: remember that it is there, for when its folder is renamed
-      local files = {}
+      -- Remember which files there are, for when their folder is renamed: those read from a buffer are not
+      -- stored, and another Neovim may have replaced or deleted the stored index.
+      local files, empty = {}, {}
       for path, entry in pairs(index.files) do
-        if not entry.sec then
-          files[path] = { lang = entry.lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
-        end
+        local lang = entry.lang
+        empty[lang] = empty[lang] or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
+        files[path] = empty[lang]
       end
       -- (a new table: a request may still read the old one)
       indexes[root] = { root = root, files = files, names = {}, owners = {}, unread = {}, waiters = {}, cpp = index.cpp, freed = true }

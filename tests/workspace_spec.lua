@@ -2383,7 +2383,12 @@ describe('imports', function()
 
   it('edits the imports in a folder that moves out of the index after that was freed', function()
     local index, now = require('nvim-treesitter-locals.index'), vim.uv.now
-    local client = served({ ['src/util.ts'] = "import '../dep';", ['dep.ts'] = '', ['.gitignore'] = 'local/' }, 'src/util.ts')
+    local client = served({
+      ['src/util.ts'] = "import '../dep';",
+      ['src/more.ts'] = "import '../dep';",
+      ['dep.ts'] = '',
+      ['.gitignore'] = 'local/',
+    }, 'src/util.ts')
     vim.fn.delete(root .. '/.git', 'rf')
     vim.system({ 'git', 'init', '-q', root }):wait()
     local idx = await(index.update, root) -- `src/util.ts` is known from its buffer only
@@ -2396,6 +2401,8 @@ describe('imports', function()
     end
     index.release()
     vim.uv.now = now
+    -- another Neovim stores the files it has open no more, or clears the cache
+    vim.fn.delete(vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx')
     vim.fn.mkdir(root .. '/local')
     assert.equals(0, vim.fn.rename(root .. '/src', root .. '/local/new'))
     client:notify('workspace/didRenameFiles', renames('src', 'local/new'))
@@ -2403,6 +2410,7 @@ describe('imports', function()
       return text('local/new/util.ts') ~= "import '../dep';"
     end)
     assert.equals("import '../../dep';", text('local/new/util.ts'))
+    assert.equals("import '../../dep';", text('local/new/more.ts'))
   end)
 
   it('hears of renamed files unless `rename_files` is off', function()
