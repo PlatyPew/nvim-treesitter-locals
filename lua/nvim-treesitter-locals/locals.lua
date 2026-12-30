@@ -356,11 +356,8 @@ function M.analyze(root, source, lang)
   local root_scope = { node = root, s = -1, e = math.huge, syms = {} }
   local scopes, scope_by_id = {}, { [root:id()] = root_scope }
   for nid, node in pairs(scope_nodes) do
-    local member = (pack.member_scopes or {})[node:type()]
     local verdict = pack.scope and pack.scope(node, source)
-    if verdict then
-      member = verdict
-    end
+    local member = verdict or (pack.member_scopes or {})[node:type()]
     if nid ~= root:id() and verdict ~= false then
       local _, _, s, _, _, e = node:range(true)
       local scope = { node = node, s = s, e = e, syms = {}, member = member }
@@ -674,16 +671,9 @@ function M.analyze(root, source, lang)
 
     -- a lifted name (`function f`) is declared by the whole scope node it names
     local def = { decl = rule.decl, kind = kind }
-    if rule.range then
-      def.range = decl_range(rule.range, true)
-    else
-      def.range = decl_range(lifted and item.scope.node or item.node)
-    end
+    def.range = decl_range(rule.range or lifted and item.scope.node or item.node, rule.range and true)
 
-    local is_member = rule.member
-    if is_member == nil then
-      is_member = MEMBER_NODES[item.node:type()] or false
-    end
+    local is_member = rule.member or rule.member == nil and MEMBER_NODES[item.node:type()]
     if is_member or (bind.member and rule.member ~= false) then
       local sym = member_symbol(name, kind, rule.ns)
       def.private = rule.private
@@ -716,11 +706,8 @@ function M.analyze(root, source, lang)
       return add_occ(sym, item, def, reach)
     end
 
-    local list = bind.syms[key]
-    if not list then
-      list = {}
-      bind.syms[key] = list
-    end
+    local list = bind.syms[key] or {}
+    bind.syms[key] = list
     local ordered = rule.ordered
     if ordered == nil then
       ordered = pack.ordered ~= nil and kind == 'var' and (bind ~= root_scope or pack.ordered_root == true)
@@ -767,10 +754,7 @@ function M.analyze(root, source, lang)
       -- the body of a constructor outside of its class; the `A` of `A::A` may have asked already
       item.scope.recv, item.scope.outside, item.scope.implicit = name, true, nil
     end
-    local is_member = rule.member
-    if is_member == nil then
-      is_member = MEMBER_NODES[item.node:type()] or false
-    end
+    local is_member = rule.member or rule.member == nil and MEMBER_NODES[item.node:type()]
     if is_member then
       -- with `fallback`: only when a member of the namespace is known, like a bare name
       local ns = rule.ns and (not rule.fallback or members[rule.ns .. ':' .. name]) and rule.ns or nil
