@@ -40,11 +40,9 @@ function M.smart_rename_ts(bufnr)
   end
 
   local function rename_module(new_name)
-    require('nvim-treesitter-locals.lsp').rename_module(bufnr, pos, new_name, function(err, edit)
+    require('nvim-treesitter-locals.lsp').rename_module(bufnr, pos, new_name, function(err)
       if err then
         warn(err)
-      elseif edit then
-        vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
       end
     end)
   end

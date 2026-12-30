@@ -147,8 +147,9 @@ handlers['textDocument/rename'] = function(bufnr, params, reply)
     if module_err then
       return reply(nil, module_err)
     elseif module then
-      return M.rename_module(bufnr, pos, params.newName, function(err, edit)
-        reply(not err and (edit or {}) or nil, err)
+      -- done here and not by the client: only then can we tell what became of it
+      return M.rename_module(bufnr, pos, params.newName, function(err)
+        reply(not err and {} or nil, err)
       end)
     end
     symbols.rename(bufnr, pos, params.newName, function(err, locs, skipped, unread)
@@ -325,36 +326,97 @@ local function editable(path)
   return vim.bo[buf].modifiable
 end
 
+local function short(path)
+  return vim.fn.fnamemodify(path, ':~:.')
+end
+
+--- Apply the edits of one file.
+---@param path string
+---@param edits tsl.MoveEdit[]
+---@return boolean ok, any err
+local function edit_file(path, edits)
+  return pcall(vim.lsp.util.apply_workspace_edit, M.move_edits({ [path] = edits }), 'utf-8')
+end
+
+--- Rename a file on disk, save it if it has a buffer, and edit the imports of it. Tells the user what
+--- was done.
+---@param move tsl.Move
+---@param old string
+---@param new string
+---@return string? err when nothing was changed
+local function move_file(move, old, new)
+  local own = move.edits[old] -- (its buffer is loaded then)
+  local buf = vim.fn.bufloaded(old) == 1 and vim.fn.bufadd(old) or nil
+  local lines, modified = buf and api.nvim_buf_get_lines(buf, 0, -1, false) or {}, buf and vim.bo[buf].modified
+  -- its own edits go first: the rename saves it, and a hook may move its text then
+  local ok, err = true, nil
+  if own then
+    ok, err = edit_file(old, own)
+  end
+  if ok then
+    ok, err = pcall(vim.lsp.util.rename, old, new)
+  end
+  err = not ok and tostring(err):match('^[^\n]*') or nil
+  if not uv.fs_lstat(new) or uv.fs_lstat(old) then
+    if own and buf then
+      api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.bo[buf].modified = modified
+    end
+    return ('%s was not renamed%s'):format(short(old), err and ': ' .. err or '')
+  end
+
+  -- the file has moved, whatever a hook did then: its importers have to follow
+  move.edits[old] = nil
+  local done, failed = {}, {}
+  for path, edits in pairs(move.edits) do
+    table.insert(edit_file(path, edits) and done or failed, path)
+  end
+  if err then
+    if vim.fn.bufexists(old) == 1 and vim.fn.bufloaded(old) == 0 then -- `:saveas` left the old name behind
+      api.nvim_buf_delete(vim.fn.bufadd(old), { force = true })
+    end
+    local unsaved = buf and vim.bo[buf].modified
+    vim.notify(('nvim-treesitter-locals: %s: %s'):format(unsaved and short(new) .. ' is not saved, use :w!' or 'an autocommand failed', err), vim.log.levels.ERROR)
+  end
+  if #failed > 0 then
+    vim.notify('nvim-treesitter-locals: imports not updated in: ' .. table.concat(vim.tbl_map(short, failed), ', '), vim.log.levels.ERROR)
+  end
+  require('nvim-treesitter-locals.ui').moved(done, move, ('Renamed %s to %s on disk, u does not undo that.'):format(short(old), short(new)))
+end
+
 --- Rename the module under `pos` and its file, when the user agrees.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param new_name string
----@param cb fun(err?: string, edit?: lsp.WorkspaceEdit) neither when the user does not agree
+---@param cb fun(err?: string) no error when it is done, or the user does not agree
 function M.rename_module(bufnr, pos, new_name, cb)
-  symbols.rename_module(bufnr, pos, new_name, function(err, move, old, new)
-    if err or not move or not old or not new then
+  symbols.rename_module(bufnr, pos, new_name, function(err, asked, old, new)
+    if err or not asked or not old or not new then
       return cb(err or 'rename failed')
-    end
-    local function short(path)
-      return vim.fn.fnamemodify(path, ':~:.')
     end
     if vim.fn.confirm(('Rename the file %s to %s?'):format(short(old), short(new)), '&Yes\n&No') ~= 1 then
       return cb()
     end
-    for path in pairs(move.edits) do
+    for path in pairs(asked.edits) do
       if not editable(path) then
         return cb(short(path) .. ' cannot be modified, rename cancelled')
       end
     end
-    local changes = { { kind = 'rename', oldUri = vim.uri_from_fname(old), newUri = vim.uri_from_fname(new) } }
-    for uri, edits in pairs(M.move_edits(move.edits).changes) do
-      -- the edits of the file itself go first: the rename saves it, and a hook may move its text then
-      -- (Neovim cannot do without a version, 0 stands for any)
-      table.insert(changes, uri == changes[1].oldUri and 1 or #changes + 1, { textDocument = { uri = uri, version = 0 }, edits = edits })
-    end
-    move.edits[old] = nil
-    require('nvim-treesitter-locals.ui').moved(vim.tbl_keys(move.edits), move, ('Renamed %s to %s on disk, u does not undo that.'):format(short(old), short(new)))
-    cb(nil, { documentChanges = changes })
+    -- files may have changed while the question was open; what is edited is loaded now, so the
+    -- positions are those of the buffers
+    symbols.rename_module(bufnr, pos, new_name, function(late, move, old_now, new_now)
+      if late or not move then
+        return cb(late or 'rename failed')
+      end
+      local same = old_now == old and new_now == new
+      for path in pairs(move.edits) do
+        same = same and asked.edits[path] ~= nil
+      end
+      if not same then
+        return cb('the project has changed, rename cancelled: try again')
+      end
+      cb(move_file(move, old, new))
+    end)
   end)
 end
 

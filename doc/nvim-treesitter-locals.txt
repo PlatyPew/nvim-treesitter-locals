@@ -196,9 +196,14 @@ name of a module in an import renames its file too: `helper` in
   changes; when the import may mean several files or none of the project
   (`import logging` with an `app/logging.py`); for a symbolic link; for a name
   in the middle of a path, and one that stands for a folder (`index`, `init`,
-  `__init__`). Also when another program changed the file since it was opened.
-- When a |BufWritePre| autocommand fails, the file has its new name but the
-  imports are not edited.
+  `__init__`); for a Python name that would hide a folder without `__init__.py`
+  that is imported. Also when another program changed the file since it was
+  opened, until you read it again (|:e!|) or write it (|:w!|).
+- All of this is checked again after you agreed: the rename is cancelled when
+  other files need an edit by then.
+- When the file cannot be renamed, nothing is changed. When it cannot be saved
+  (a |BufWritePre| autocommand fails), it has its new name, the imports are
+  edited, and you are told to write it with |:w!|.
 
 ==============================================================================
 5. Keymaps                                     *nvim-treesitter-locals-keymaps*

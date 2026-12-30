@@ -1205,7 +1205,8 @@ describe('imports', function()
   end
 
   --- Rename what is at a position with a rename key, answering its questions. Returns what we told the user.
-  local function press(rename, row, col, new, agree)
+  ---@param meanwhile? fun() what happens while the question is open
+  local function press(rename, row, col, new, agree, meanwhile)
     local told, asked, notify, input = {}, {}, vim.notify, vim.ui.input
     vim.notify = function(msg)
       told[#told + 1] = msg
@@ -1215,6 +1216,9 @@ describe('imports', function()
     end
     vim.fn.confirm = function(msg)
       asked[#asked + 1] = msg
+      if meanwhile then
+        meanwhile()
+      end
       return agree and 1 or 2
     end
     vim.api.nvim_win_set_cursor(0, { row + 1, col })
@@ -1328,6 +1332,12 @@ describe('imports', function()
       { python, { 'a.py', 0, 8 }, 'class', 'reserved' },
       { python, { 'a.py', 0, 8 }, '__init__', 'folder' },
       { with({ ['b.py'] = 'import random' }), { 'a.py', 0, 8 }, 'random', 'b.py' },
+      { with({ ['aid/x.py'] = '', ['c.py'] = 'import aid.x' }), { 'a.py', 0, 8 }, 'aid', 'c.py' }, -- a file hides that folder
+      { with({ ['aid/x.py'] = '', ['c.py'] = 'from aid.x import y' }), { 'a.py', 0, 8 }, 'aid', 'c.py' },
+      { with({ ['aid/x.py'] = '', ['c.py'] = 'from aid import x' }), { 'a.py', 0, 8 }, 'aid', 'c.py' },
+      { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['p/n/x.py'] = '', ['a.py'] = 'import p.m', ['c.py'] = 'import p.n.x' }, { 'a.py', 0, 9 }, 'n', 'c.py' },
+      { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['p/n/x.py'] = '', ['a.py'] = 'import p.m', ['p/c.py'] = 'from .n import x' }, { 'a.py', 0, 9 }, 'n', 'c.py' },
+      { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['p/n/x.py'] = '', ['a.py'] = 'import p.m', ['c.py'] = 'from p import n' }, { 'a.py', 0, 9 }, 'n', 'c.py' },
       { { ['main.py'] = 'import logging', ['app/logging.py'] = '' }, { 'main.py', 0, 8 }, 'log', 'not certain' },
       { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['a.py'] = 'import p.m' }, { 'a.py', 0, 7 }, 'q', 'last part' },
       { { ['p/__init__.py'] = '', ['a.py'] = 'import p' }, { 'a.py', 0, 7 }, 'q', 'folder' },
@@ -1343,12 +1353,95 @@ describe('imports', function()
           prepare()
         end
         local before = state()
-        local told, asked = press(rename, at[2], at[3], new, true)
-        assert.is_truthy(told:find(reason, 1, true), ('%s: %s'):format(new, told))
-        assert.equals('', asked)
-        assert.same(before, state(), new)
+        for _ = 1, 2 do -- trying again does not help
+          local told, asked = press(rename, at[2], at[3], new, true)
+          assert.is_truthy(told:find(reason, 1, true), ('%s: %s'):format(new, told))
+          assert.equals('', asked)
+          assert.same(before, state(), new)
+        end
         vim.cmd('silent! %bwipeout!')
       end
+    end
+  end)
+
+  it('looks again once the user has agreed to rename a module', function()
+    local files = { ['helper.py'] = 'x = 1', ['a.py'] = 'import helper\nhelper.x', ['b.py'] = 'from helper import x' }
+    local function write(name, line)
+      vim.fn.writefile({ line, 'from helper import x' }, root .. '/' .. name, 'b')
+    end
+    -- what happens meanwhile, what we say; no reason when the rename still works
+    local cases = {
+      { function()
+        write('helper.py', 'theirs')
+      end, 'changed on disk' },
+      { function()
+        write('b.py', '# new')
+      end },
+      { function()
+        write('c.py', '# new')
+      end, 'try again' },
+      { function()
+        write('aid.py', 'other')
+      end, 'exists' },
+      { function()
+        vim.fn.delete(root .. '/helper.py')
+      end, 'not on disk' },
+    }
+    for i, case in ipairs(cases) do
+      for _, rename in ipairs({ require('nvim-treesitter-locals.rename').smart_rename_ts, vim.lsp.buf.rename }) do
+        served(files, 'a.py')
+        local buf = vim.fn.bufadd(root .. '/helper.py')
+        vim.fn.bufload(buf)
+        vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'mine' })
+        local before
+        local told = press(rename, 0, 8, 'aid', true, function()
+          case[1]()
+          before = state()
+        end)
+        if case[2] then
+          assert.is_truthy(told:find(case[2], 1, true), i .. ': ' .. told)
+          assert.is_nil(told:find('Renamed', 1, true), told)
+          assert.same(before, state(), i)
+        else
+          assert.same({ ['a.py'] = 'import aid\naid.x', ['b.py'] = '# new\nfrom aid import x' }, state().unsaved)
+          assert.equals('x = 1\nmine', state().disk['aid.py'])
+        end
+        vim.cmd('silent! %bwipeout!')
+      end
+    end
+  end)
+
+  it('tells what became of a module rename that failed', function()
+    for _, rename in ipairs({ require('nvim-treesitter-locals.rename').smart_rename_ts, vim.lsp.buf.rename }) do
+      -- the file has moved but is not saved: the imports follow
+      served({ ['helper.py'] = 'x = 1', ['a.py'] = 'import helper' }, 'a.py')
+      local buf = vim.fn.bufadd(root .. '/helper.py')
+      vim.fn.bufload(buf)
+      vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'mine' })
+      local hook = vim.api.nvim_create_autocmd('BufWritePre', {
+        callback = function()
+          error('no saving')
+        end,
+      })
+      local told = press(rename, 0, 8, 'aid', true)
+      vim.api.nvim_del_autocmd(hook)
+      assert.same({
+        disk = { ['aid.py'] = 'x = 1', ['a.py'] = 'import helper' },
+        unsaved = { ['aid.py'] = 'x = 1\nmine', ['a.py'] = 'import aid' },
+      }, state())
+      assert.is_truthy(told:find('aid.py is not saved', 1, true) and told:find('no saving', 1, true), told)
+      vim.cmd('silent! %bwipeout!')
+
+      -- the file cannot move: nothing changes
+      served({ ['d/util.ts'] = "import * as me from './util';", ['a.ts'] = "import './d/util';" }, 'a.ts')
+      vim.uv.fs_chmod(root .. '/d', 365) -- r-xr-xr-x
+      local before = state()
+      told = press(rename, 0, 13, 'tool', true)
+      vim.uv.fs_chmod(root .. '/d', 493)
+      assert.same(before, state())
+      assert.is_truthy(told:find('not renamed', 1, true) and told:find('Permission denied', 1, true), told)
+      assert.is_nil(told:find('Renamed', 1, true), told)
+      vim.cmd('silent! %bwipeout!')
     end
   end)
 end)

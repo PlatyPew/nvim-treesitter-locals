@@ -1809,8 +1809,8 @@ end
 -- What the name of a module file may look like, where it need not be a name of the language.
 local MODULE_NAME = { lua = '^[%w_\128-\255][%w_\128-\255-]*$', ecma = '^[%w_$@\128-\255][%w_$@.\128-\255-]*$' }
 
---- Whether a file was changed by another program since its buffer was read. An unmodified buffer may
---- be read again on that occasion ('autoread').
+--- Whether a file was changed by another program since its buffer was read or written, and that until
+--- one of these is done again. An unmodified buffer may be read now ('autoread').
 ---@param path string
 ---@return boolean
 local function outdated(path)
@@ -1825,9 +1825,12 @@ local function outdated(path)
       changed = true
     end,
   })
-  vim.cmd.checktime(buf)
+  vim.cmd.checktime(buf) -- (finds a change once, see `note_version` in init.lua)
   api.nvim_del_autocmd(id)
-  return changed or api.nvim_buf_get_changedtick(buf) ~= tick
+  if changed then
+    vim.b[buf].ts_locals_version = ''
+  end
+  return (vim.b[buf].ts_locals_version or index.stamp(path)) ~= index.stamp(path) or api.nvim_buf_get_changedtick(buf) ~= tick
 end
 
 --- What to edit when the module under `pos` and its file get another name, or the reason they cannot.
@@ -1837,7 +1840,7 @@ end
 ---@param new_name string
 ---@param cb fun(err?: string, move?: tsl.Move, old?: string, new?: string) paths of the file
 function M.rename_module(bufnr, pos, new_name, cb)
-  local analysis = locals.get(bufnr)
+  local analysis = api.nvim_buf_is_valid(bufnr) and locals.get(bufnr)
   if not analysis then
     return cb('No module under the cursor')
   end
@@ -1865,7 +1868,7 @@ function M.rename_module(bufnr, pos, new_name, cb)
     elseif vim.uv.fs_lstat(new) or vim.fn.bufloaded(new) == 1 then
       return cb(('%s already exists'):format(vim.fn.fnamemodify(new, ':~:.')))
     elseif outdated(old) then -- the rename saves the buffer
-      return cb(('%s was changed on disk, look at it and try again'):format(vim.fn.fnamemodify(old, ':~:.')))
+      return cb(('%s was changed on disk since it was opened: read it again with :e! or keep your text with :w!, then try again'):format(vim.fn.fnamemodify(old, ':~:.')))
     end
 
     local res = move.edits(idx, { [old] = new })

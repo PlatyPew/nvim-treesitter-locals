@@ -79,7 +79,7 @@ end
 --- Report what a moved file or folder did to the imports of the project.
 ---@param files string[] files with edited imports
 ---@param move tsl.Move
----@param renamed? string what else was done, when the edits are about to be made
+---@param renamed? string what else was done
 function M.moved(files, move, renamed)
   local function names(paths)
     return table.concat(vim.tbl_map(function(path)
@@ -88,7 +88,7 @@ function M.moved(files, move, renamed)
   end
   local parts = { renamed }
   if #files > 0 then
-    local unsaved = renamed or vim.iter(files):any(function(file)
+    local unsaved = vim.iter(files):any(function(file)
       local buf = vim.fn.bufnr(file)
       return buf ~= -1 and vim.bo[buf].modified
     end)

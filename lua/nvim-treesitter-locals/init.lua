@@ -114,18 +114,43 @@ local function attach(buf)
   end)
 end
 
+--- Remember which version of its file a buffer holds: Neovim tells of a change by another program only
+--- once, and a module rename saves the buffer.
+---@param buf integer
+local function note_version(buf)
+  local name = api.nvim_buf_get_name(buf)
+  if api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == '' and name ~= '' then
+    vim.b[buf].ts_locals_version = require('nvim-treesitter-locals.index').stamp(name)
+  end
+end
+
 ---@param opts? NvimTreesitterLocalsOpts
 function M.setup(opts)
   config = vim.tbl_deep_extend('force', defaults, opts or {})
 
+  local group = api.nvim_create_augroup('NvimTreesitterLocalsSetup', { clear = true })
   api.nvim_create_autocmd('FileType', {
-    group = api.nvim_create_augroup('NvimTreesitterLocalsSetup', { clear = true }),
+    group = group,
     callback = function(args)
       attach(args.buf)
     end,
   })
+  if config.cross_file then
+    api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost' }, {
+      group = group,
+      callback = function(args)
+        -- (`:w other` leaves the buffer as far from its own file as it was)
+        if args.event == 'BufReadPost' or vim.uv.fs_realpath(args.match) == vim.uv.fs_realpath(api.nvim_buf_get_name(args.buf)) then
+          note_version(args.buf)
+        end
+      end,
+    })
+  end
   -- buffers opened before setup(), e.g. the one that triggered lazy-loading
   for _, buf in ipairs(api.nvim_list_bufs()) do
+    if config.cross_file and not vim.b[buf].ts_locals_version then
+      note_version(buf)
+    end
     attach(buf)
   end
 

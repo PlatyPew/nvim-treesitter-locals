@@ -646,6 +646,46 @@ local function captured(mv, from, to, group, path)
   return new ~= nil and new ~= old and new ~= (old and mv.map(old))
 end
 
+--- Python folders without `__init__.py` that a moved file hides: `import aid.x` finds no aid/x.py once
+--- there is an aid.py.
+---@param mv tsl.Mover
+---@return table<string, true>
+local function hidden_dirs(mv)
+  local out = {}
+  for file in pairs(mv.after.files) do
+    local dir = file:match('^(.*)%.py$')
+    if dir and mv.after.dirs[dir] and not mv.before.files[file] and not mv.after.files[dir .. '/__init__.py'] then
+      out[dir] = true
+    end
+  end
+  return out
+end
+
+--- Whether a Python import goes through one of these folders.
+---@param mv tsl.Mover
+---@param dirs table<string, true>
+---@param from string
+---@param to string
+---@param path string
+---@return boolean
+local function hidden(mv, dirs, from, to, path)
+  if not next(dirs) then
+    return false
+  elseif dirs[first_of(mv, mv.after, to, path) or ''] then -- (the index need not know what is in there)
+    return true
+  end
+  for file in pairs(index.resolve(mv.before, from, path)) do
+    local dir = dirname((mv.map(file)))
+    while inside(mv.after.root, dir) do
+      if dirs[dir] then
+        return true
+      end
+      dir = dirname(dir)
+    end
+  end
+  return false
+end
+
 ---@class tsl.MoveStatement
 ---@field path string
 ---@field text string the path to write
@@ -917,7 +957,7 @@ end
 ---@return tsl.Move
 function M.edits(idx, moves, known)
   local mv = mover(idx, moves, known or {})
-  local before = mv.before
+  local before, hides = mv.before, hidden_dirs(mv)
   local out = { edits = {}, skipped = 0, captured = {}, configs = {} }
   local python, users, configs, seen_dirs, skipped = {}, {}, {}, {}, {}
 
@@ -982,7 +1022,10 @@ function M.edits(idx, moves, known)
         skip(from, s.pos)
         s.text, names = s.path, {}
       elseif s.text == s.path then
-        taken = taken or captured(mv, from, to, group, s.path)
+        taken = taken or captured(mv, from, to, group, s.path) or group == 'python' and hidden(mv, hides, from, to, s.path)
+        for _, import in pairs(items) do
+          taken = taken or hidden(mv, hides, from, to, join(s.path, item_of(import)))
+        end
       end
       if next(names) then
         table.insert(job.froms, { statement = s, names = names })

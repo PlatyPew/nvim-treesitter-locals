@@ -72,12 +72,16 @@ Import to file (the usual rename keys and LSP rename, cursor on a module name in
 - Asks for confirmation, naming both files. Then renames on disk and edits importers, which stay
   unsaved. The renamed file is saved, unsaved edits included. The message says to `:wall` and that
   `u` does not undo the file rename.
-- Order in the workspace edit: the renamed file's own edits under its old URI, then the rename,
-  then the rest. The other way round a format-on-save hook corrupts the file. Send `version = 0`.
+- Order: the renamed file's own edits under its old name, then the rename, then the rest. The other
+  way round a format-on-save hook corrupts the file. The plugin applies them itself and answers the
+  LSP request with `{}`, so that it reports only what was done.
+- Everything is checked and computed again after the confirmation. A rename that fails changes
+  nothing; when only saving the file fails, the importers follow and the user is told.
 - Refuse when: the target exists on disk or as a buffer; the source is a symlink; the new name would
-  capture an import that did not point at the file; the name is invalid; the cursor is on a middle
-  part of a path or a name that means a folder (`init`, `index`, `__init__`); the module is
-  ambiguous or outside the project; only the letter case changes.
+  capture an import that did not point at the file, or hide a folder without `__init__.py` that is
+  imported; the file was changed on disk since its buffer was read; the name is invalid; the cursor
+  is on a middle part of a path or a name that means a folder (`init`, `index`, `__init__`); the
+  module is ambiguous or outside the project; only the letter case changes.
 
 ## 3. Type hierarchy and go to implementation
 
