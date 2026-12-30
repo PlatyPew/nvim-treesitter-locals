@@ -100,8 +100,7 @@ end
 --- While a word is typed they stay those of its first letters, together with the text and cursor of
 --- then. They tell the same as long as the tree has the same nodes and nothing else has that name.
 --- `require` is analyzed again: it makes the name of a variable that of an import.
--- ponytail: names a file imports from itself may be those of an earlier letter, until the next request.
----@return tsl.Typing typing, boolean? again what others see of the file is as it was in an earlier call
+---@return tsl.Typing
 local function analyze(bufnr, pos, parser, prefix, sep)
   local text = table.concat(api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
   local at = api.nvim_buf_get_offset(bufnr, pos[1]) + pos[2]
@@ -120,20 +119,19 @@ local function analyze(bufnr, pos, parser, prefix, sep)
   local alone = prefix ~= '' and prefix ~= 'require' and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
   if alone and last and last.bufnr == bufnr and last.lang == typing.lang and last.before == typing.before and last.after == typing.after
     and partial.same(last.root, typing.root, pos[1]) then
-    return last, true
+    return last
   end
   local nameless = sep and prefix == ''
   if nameless then
     typing.text, typing.root = with_name(tree, text, at, pos[1], pos[2], typing.lang)
   end
   typing.analysis = partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
-  local again = typing.analysis ~= nil
-  if not again then
+  if not typing.analysis then
     typing.analysis = nameless and locals.analyze(typing.root, typing.text, typing.lang) or not nameless and locals.get(bufnr) or nil
     partial.keep(bufnr, typing.root, typing.text, typing.analysis)
   end
   last = alone and typing or last
-  return typing, again
+  return typing
 end
 
 --- Whether the text before `pos` is prose: a comment or a string.
@@ -160,7 +158,7 @@ function M.complete(bufnr, pos, cb, dropped)
   if not prefix or in_text(bufnr, pos) then
     return cb({}, false)
   end
-  local typing, again = analyze(bufnr, pos, parser, prefix, sep)
+  local typing = analyze(bufnr, pos, parser, prefix, sep)
   local tree, analysis, source = typing.root, typing.analysis, typing.text
   if not analysis then
     return cb({}, false)
@@ -486,7 +484,9 @@ function M.complete(bufnr, pos, cb, dropped)
 
   local root = (sep or prefix ~= '') and index.root(bufnr)
   if root then
-    index.update(root, run, nil, again and bufnr or nil, true)
+    -- (this buffer is left out of the index as it is now)
+    -- ponytail: names a file imports from itself may be those of an earlier edit, until another request.
+    index.update(root, run, nil, bufnr, true)
   else
     run(nil)
   end

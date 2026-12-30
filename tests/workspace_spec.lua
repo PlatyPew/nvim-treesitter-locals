@@ -1359,6 +1359,33 @@ describe('workspace', function()
     assert.is_true(vim.tbl_contains(names, 'typed_ab'))
   end)
 
+  it('completes from the index as it is, and looks at the disk behind that', function()
+    local index, buf = require('nvim-treesitter-locals.index'), open('n.lua')
+    local complete = require('nvim-treesitter-locals.completion').complete
+    local idx = await(index.update, root)
+    vim.fn.writefile({ 'function Shown() end' }, root .. '/new.lua')
+    vim.api.nvim_buf_set_lines(buf, 4, 5, false, { '  Sho' })
+    idx.checked = idx.checked - 5000
+    local function labels()
+      local out
+      complete(buf, { 4, 5 }, function(items)
+        out = vim.tbl_map(function(item)
+          return item.label
+        end, items)
+      end)
+      return out -- nil when it waits
+    end
+    assert.same({ 'Shout' }, labels())
+    vim.wait(5000, function()
+      return idx.updating
+    end)
+    assert.is_table(labels())
+    vim.wait(5000, function()
+      return not idx.updating
+    end)
+    assert.same({ 'Shout', 'Shown' }, labels())
+  end)
+
   it('extracts and inlines a variable', function()
     local refactor = require('nvim-treesitter-locals.refactor')
     local function text(buf)

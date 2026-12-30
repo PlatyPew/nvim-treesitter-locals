@@ -913,9 +913,26 @@ end
 ---@param cb fun(index: tsl.Index)
 ---@param fresh? boolean look at the disk even when that was done a moment ago: positions become edits
 ---@param typing? integer a buffer whose entry `cb` does not need up to date
----@param unasked? boolean the user did not ask for it: `cb` can do without what is new in large buffers
+---@param unasked? boolean the user did not ask for it: `cb` can do without what is new in large buffers, and gets an
+---  index that was up to date once at once
 function M.update(root, cb, fresh, typing, unasked)
   local index = get(root)
+  if unasked and not fresh and index.checked and (index.updating or uv.now() - index.checked >= RECHECK_MS) then
+    if not index.updating then
+      overlay_buffers(index, {}, typing)
+      vim.schedule(function()
+        if not index.updating then
+          M.update(root, function() end, true, typing, true)
+        end
+      end)
+    end
+    local ok, err = pcall(cb, index)
+    if ok then
+      return
+    elseif err ~= DAMAGED then
+      error(err, 0)
+    end
+  end
   if fresh and index.updating then -- that scan may be past a file that changed since, or `cb` of another edit it
     index.waiters[#index.waiters + 1] = function()
       M.update(root, cb, true)
