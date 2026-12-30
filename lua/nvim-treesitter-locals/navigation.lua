@@ -52,14 +52,14 @@ function M.list_usages(bufnr)
   end)
 end
 
---- Jump `step` occurrences forward (or backward) in the buffer, wrapping around.
+--- Jump `step` occurrences forward (or backward) in the buffer, times the count, wrapping around.
 local function goto_usage(bufnr, step)
   bufnr = resolve(bufnr)
   local pos = symbols.cursor(bufnr)
   local locs = symbols.highlights(bufnr, pos)
   for i, loc in ipairs(locs) do
     if loc.row == pos[1] and loc.col <= pos[2] and pos[2] <= loc.end_col then
-      return ui.jump(locs[(i - 1 + step) % #locs + 1], #locs == 1)
+      return ui.jump(locs[(i - 1 + step * vim.v.count1) % #locs + 1], #locs == 1)
     end
   end
   ui.show({}, 'Usages')

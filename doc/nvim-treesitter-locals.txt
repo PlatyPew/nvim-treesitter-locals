@@ -461,7 +461,7 @@ navigation.goto_declaration_ts({bufnr})
 
 navigation.goto_next_usage({bufnr})
 navigation.goto_previous_usage({bufnr})
-    Next / previous usage in the buffer, wrapping around.
+    Next / previous usage in the buffer, wrapping around. Takes a count.
 
 navigation.goto_implementation({bufnr})
     Go to the subtypes of a type, or the methods that override one, and when

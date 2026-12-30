@@ -814,7 +814,7 @@ describe('workspace', function()
     end
   end)
 
-  it('says so when there is nowhere to go', function()
+  it('says so when there is nowhere to go, and takes a count to the next usage', function()
     local told, notify = {}, vim.notify
     vim.notify = function(msg)
       told[#told + 1] = msg:match(': (.*)')
@@ -841,10 +841,10 @@ describe('workspace', function()
     end
     local got = {
       press(1, 5, require('nvim-treesitter-locals.xref').find_references_ts),
-      press(1, 5, ']]'), press(2, 3, '[['),
+      press(1, 5, ']]'), press(2, 3, '[['), press(3, 0, '3]]'), press(3, 0, '6[['), press(3, 0, '4]]'),
     }
     vim.notify = notify
-    assert.same({ '1 already at the only result', '1 already at the only result', '2 nothing found' }, got)
+    assert.same({ '1 already at the only result', '1 already at the only result', '2 nothing found', '6 ', '5 ', '3 ' }, got)
   end)
 
   it('says that it does not support what another server answers', function()
