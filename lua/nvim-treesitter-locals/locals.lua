@@ -1173,7 +1173,9 @@ function M.get(bufnr, pos)
   end
   local key = ltree:lang() .. select(3, root:range(true))
   if entry[key] == nil then
-    entry[key] = M.analyze(root, bufnr, ltree:lang()) or false
+    -- the text, not the buffer: a name read from that costs more the longer its line is (minified files)
+    local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
+    entry[key] = M.analyze(root, text, ltree:lang()) or false
   end
   return entry[key] or nil
 end
