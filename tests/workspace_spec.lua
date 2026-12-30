@@ -744,7 +744,7 @@ describe('workspace', function()
 
   it('leaves nobody waiting when a file pattern is malformed or the project is gone', function()
     local index = require('nvim-treesitter-locals.index')
-    require('nvim-treesitter-locals').setup({ cross_file = { file_patterns = { '{' } } })
+    require('nvim-treesitter-locals').setup({ cross_file = { file_patterns = { true } } })
     assert.is_false(pcall(index.update, root, function() end))
     require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
     assert.equals(vim.tbl_count(FILES), vim.tbl_count(await(index.update, root).files))
@@ -810,6 +810,7 @@ describe('workspace', function()
     local index, analyze, here
     before_each(function()
       index, here = require('nvim-treesitter-locals.index'), 0
+      vim.v.errmsg = ''
       analyze = index.analyze_file
       index.analyze_file = function(...)
         here = here + 1
@@ -843,16 +844,20 @@ describe('workspace', function()
       assert.equals(0, here)
     end)
 
-    it('reads them itself when those processes fail', function()
-      local system = vim.system
-      vim.system = function(cmd, ...)
-        return system(vim.tbl_contains(cmd, '-l') and { 'false' } or cmd, ...)
-      end
-      local idx = await(index.update, root)
-      vim.system = system
-      check(idx)
-      assert.equals(9, here)
-    end)
+    for what, fails in pairs({ fail = { 'false' }, ['write something else'] = { 'echo', 'Hello! This is a line of more than the 40 bytes that an H stands for.' } }) do
+      it('reads them itself when those processes ' .. what, function()
+        local system = vim.system
+        vim.system = function(cmd, ...)
+          return system(vim.tbl_contains(cmd, '-l') and fails or cmd, ...)
+        end
+        local ok, idx = pcall(await, index.update, root)
+        vim.system = system
+        assert(ok, idx)
+        check(idx)
+        assert.equals(9, here)
+        assert.equals('', vim.v.errmsg)
+      end)
+    end
   end)
 
   it('renames at the positions files have on disk now', function()
@@ -1901,6 +1906,9 @@ describe('imports', function()
       return vim.deep_equal(expected, result())
     end)
     vim.api.nvim_del_autocmd(id)
+    await(function(cb) -- the message of the second rename belongs to this test
+      require('nvim-treesitter-locals.index').update(root, cb, true)
+    end)
     assert.is_true(turns[2])
     assert.same(expected, result())
   end)

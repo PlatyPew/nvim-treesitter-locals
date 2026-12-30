@@ -41,6 +41,7 @@ local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
 local BUDGET_NS = 10e6 -- working time per event-loop turn
 local MAX_WORKERS = 4
 local WORKER_SIZE = 256 * 1024 -- text that is worth a process of its own
+local WORKER_MS = 5 * 60 * 1000 -- by then it hangs
 
 -- What JSON does not know and tsconfig.json may have: a BOM, comments, commas before a closing
 -- bracket. Strings are matched whole, `"@/*"` opens no comment.
@@ -122,11 +123,11 @@ local function usable(lang)
   return ok and res
 end
 
---- Filetype of a file by its name. Neovim 0.11.0 to 0.11.4 finds none for `.ts` without the text.
+--- Filetype of a file by its name. Early versions of Neovim 0.11 find none for `.ts` and `.h` without the text.
 ---@param path string
 ---@return string?
 function M.filetype(path)
-  return vim.filetype.match({ filename = path }) or path:find('%.ts$') and 'typescript' or nil
+  return vim.filetype.match({ filename = path }) or path:find('%.ts$') and 'typescript' or path:find('%.h$') and 'c' or nil
 end
 
 --- Treesitter language of a file, when it has a parser and a locals query.
@@ -592,6 +593,7 @@ end
 
 --- Have other processes analyze files, when there is enough to do. What they leave out, or all of it when
 --- they fail, is up to the caller.
+-- ponytail: they know the queries in files, not one given to `vim.treesitter.query.set()`.
 ---@param queue { [1]: string, [2]: string, [3]: uv.fs_stat.result }[] path, language; gets sorted
 ---@param cb fun(outputs: string.buffer[]) of `{ number in the queue, entry }`
 local function delegate(queue, cb)
@@ -599,7 +601,7 @@ local function delegate(queue, cb)
   for _, file in ipairs(queue) do
     size = size + file[3].size
   end
-  local count = has_buffer and math.min(MAX_WORKERS, uv.available_parallelism() - 1, math.floor(size / WORKER_SIZE)) or 0
+  local count = has_buffer and math.min(MAX_WORKERS, #queue, uv.available_parallelism() - 1, math.floor(size / WORKER_SIZE)) or 0
   if count < 1 then
     return cb({})
   end
@@ -622,11 +624,13 @@ local function delegate(queue, cb)
     end
     local job = {
       files = files,
+      parent = uv.os_getpid(),
       runtimepath = vim.o.runtimepath,
+      packpath = vim.o.packpath, -- queries are looked for there, too
       fileencodings = vim.o.fileencodings,
       parsers = require('nvim-treesitter-locals').get_config().parsers and true,
     }
-    if not pcall(vim.system, { vim.v.progpath, '-l', script }, { stdin = strbuf.encode(job) }, vim.schedule_wrap(done)) then
+    if not pcall(vim.system, { vim.v.progpath, '-l', script }, { stdin = strbuf.encode(job), timeout = WORKER_MS }, vim.schedule_wrap(done)) then
       done({})
     end
   end
@@ -771,9 +775,9 @@ function M.update(root, cb, fresh, typing)
       local function analyze()
         if outputs[1] then
           local ok, res = pcall(outputs[1].decode, outputs[1])
-          if ok then
+          if ok and type(res) == 'table' and queue[res[1]] then
             store(queue[res[1]], res[2])
-          else -- at its end
+          else -- at its end, or something else wrote there
             table.remove(outputs, 1)
           end
           return true

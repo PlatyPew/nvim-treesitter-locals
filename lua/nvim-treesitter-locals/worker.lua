@@ -4,6 +4,7 @@
 local uv = vim.uv
 local job = require('string.buffer').decode(io.read('*a'))
 vim.o.runtimepath = job.runtimepath
+vim.o.packpath = job.packpath
 vim.o.fileencodings = job.fileencodings
 local index = require('nvim-treesitter-locals.index')
 
@@ -21,14 +22,13 @@ vim.wait(10000, function()
   return ready
 end, 5)
 
-local parent = uv.os_getppid()
 for n, file in pairs(job.files) do
   local path, lang = unpack(file)
   local ok, analysis = pcall(index.analyze_file, path, lang)
   if ok and analysis then
     io.write(index.encode({ n, index.entry(analysis, path) }))
   end
-  if uv.os_getppid() ~= parent then -- Neovim was closed
+  if uv.os_getppid() ~= job.parent then -- Neovim was closed
     return
   end
 end
