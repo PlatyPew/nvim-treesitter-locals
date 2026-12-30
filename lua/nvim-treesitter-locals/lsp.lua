@@ -653,7 +653,7 @@ local function server(dispatchers)
 
   function srv.notify(method, params)
     if method == 'exit' then
-      dispatchers.on_exit(0, 15)
+      srv.terminate()
     elseif method == 'workspace/didRenameFiles' then
       did_rename(params)
     end
@@ -665,7 +665,10 @@ local function server(dispatchers)
   end
 
   function srv.terminate()
-    closing = true
+    if not closing then
+      closing = true
+      dispatchers.on_exit(0, 15) -- or Neovim keeps the client, and gives it to the next buffer
+    end
   end
 
   return srv
