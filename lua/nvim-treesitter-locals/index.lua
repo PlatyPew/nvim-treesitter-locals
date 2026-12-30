@@ -32,7 +32,7 @@ local M = {}
 ---@field unread table<string, integer> language without a usable parser -> number of its files
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 10 -- bump when the stored shape or the analysis changes
+local VERSION = 11 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -224,6 +224,7 @@ function M.entry(analysis, path)
         vis = s.vis,
         ns = s.ns,
         module = s.module,
+        scope = s.scope,
         imports = s.imports,
         defs = strip(s.defs),
         refs = strip(vim.list_extend(vim.list_slice(s.refs), s.keys or {})),

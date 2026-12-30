@@ -49,7 +49,8 @@ local M = {}
 ---@field ns? string see tsl.DefRule
 ---@field module? true other files reach it through an import only
 ---@field imports? integer[] the imports that bind it
----@field scope? integer[] local symbols: {start_row, start_col, end_row, end_col} they are visible in
+---@field scope? integer[] symbols of a function or block, imports too: {start_row, start_col, end_row,
+---  end_col} they are visible in
 ---@field defs tsl.Occ[]
 ---@field refs tsl.Occ[]
 ---@field keys? tsl.Occ[] members: shorthand uses, where the position belongs to the variable (`{ x }`)

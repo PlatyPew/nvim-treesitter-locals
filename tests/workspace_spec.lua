@@ -838,6 +838,36 @@ describe('imports', function()
         { ['pkg/m.py'] = 'import lib.util\nlib.util.z\n', ['main.py'] = 'import lib.m\nlib.m.z\n' },
       },
       {
+        'python: imports in a class body, and in a function of the package',
+        {
+          ['p/__init__.py'] = 'def make():\n    from .auth import auth\n    return auth()\n',
+          ['p/auth.py'] = 'def auth(): pass\nkey = 1\n',
+          ['helper.py'] = '',
+          ['c.py'] = 'class C:\n    from p import auth\n    import helper\nx.helper(C.auth.key)\n',
+          ['m.py'] = 'from p import make, auth\nauth.key\n',
+        },
+        { ['p/auth.py'] = 'p/login.py', ['helper.py'] = 'aid.py' },
+        {
+          ['p/__init__.py'] = 'def make():\n    from .login import auth\n    return auth()\n',
+          ['c.py'] = 'class C:\n    from p import login as auth\n    import aid as helper\nx.helper(C.auth.key)\n',
+          ['m.py'] = 'from p import make, login\nlogin.key\n',
+        },
+      },
+      {
+        'python: a module the index does not know, in a folder that moves',
+        {
+          ['p/__init__.py'] = 'from p._version import version\nimport os.path\n',
+          ['n/a.py'] = '',
+          ['m.py'] = 'import p._speed\np._speed.f\nfrom n._speed import f\n',
+        },
+        { p = 'q', n = 'o' },
+        {
+          ['p/__init__.py'] = 'from q._version import version\nimport os.path\n',
+          ['m.py'] = 'import q._speed\nq._speed.f\nfrom n._speed import f\n',
+        },
+        1, -- `n` has no `__init__.py`: the rest of it may be elsewhere
+      },
+      {
         'typescript: extension, alias, index and quotes as they were written',
         {
           ['tsconfig.json'] = '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }',
@@ -847,13 +877,13 @@ describe('imports', function()
           ['src/ui/index.ts'] = "import { d } from '../dep';\nexport const i = d;\n",
           ['src/a.ts'] = "import { u } from './util';\nexport * from \"./util.js\";\nimport { i } from './ui';\nimport('@/util');\n",
           ['src/ui/i.module.css'] = '',
-          ['b.ts'] = "import { u } from '@/util';\nimport { i } from '@/ui';\nimport s from '@/ui/i.module.css';\n",
+          ['b.ts'] = "import { u } from '@/util';\nimport { i } from '@/ui';\nimport s from '@/ui/i.module.css?raw';\nimport W from './src/util?worker';\n",
         },
         { ['src/util.ts'] = 'src/lib/tool.ts', ['src/ui'] = 'src/view' },
         {
           ['src/a.ts'] = "import { u } from './lib/tool';\nexport * from \"./lib/tool.js\";\nimport { i } from './view';\nimport('@/lib/tool');\n",
           ['src/util.ts'] = "import { d } from '../dep';\nimport '../style.css';\nexport const u = d;\n",
-          ['b.ts'] = "import { u } from '@/lib/tool';\nimport { i } from '@/view';\nimport s from '@/view/i.module.css';\n",
+          ['b.ts'] = "import { u } from '@/lib/tool';\nimport { i } from '@/view';\nimport s from '@/view/i.module.css?raw';\nimport W from './src/lib/tool?worker';\n",
         },
       },
       {
@@ -913,6 +943,17 @@ describe('imports', function()
     }, { ['pkg/util.py'] = 'pkg/tool.py' })
     assert.same({ ['pkg/__init__.py'] = 'from .tool import *\n' }, out)
     assert.equals(4, move.skipped)
+
+    -- a name that importing the submodule binds in the package; a package that is another one now
+    out, move = moved({
+      ['pkg/__init__.py'] = 'from .events import *\n__all__ = events.__all__\n',
+      ['pkg/events.py'] = '__all__ = ()\n',
+      ['helper.py'] = '',
+      ['m.py'] = 'from logging.handlers import SysLogHandler\nimport os.path\n',
+    }, { ['pkg/events.py'] = 'pkg/loop.py', ['helper.py'] = 'logging.py' })
+    assert.same({ ['pkg/__init__.py'] = 'from .loop import *\n__all__ = events.__all__\n' }, out)
+    assert.equals(1, move.skipped)
+    assert.same({ root .. '/m.py' }, move.captured)
 
     -- a statement that would have to be split, and a config that names the file
     out, move = moved({
