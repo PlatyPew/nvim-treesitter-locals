@@ -87,9 +87,17 @@ end
 
 --- Enable the configured features in a buffer whose language has a locals query.
 ---@param buf integer
-local function attach(buf)
+---@param now? boolean do not wait for the first screen
+local function attach(buf, now)
   if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= '' or vim.bo[buf].filetype == '' then
     return
+  end
+  if not now and vim.v.vim_did_enter == 0 and #api.nvim_list_uis() > 0 then
+    -- Neovim starts: show the file first. Later on, a request sent right after a file is opened has to
+    -- find our server.
+    return vim.schedule(function()
+      attach(buf, true) -- (whatever the time: a vim.wait() in the user's config runs this, too)
+    end)
   end
   if not own(buf) and not require('nvim-treesitter-locals.locals').supported(buf) then
     if config.parsers then
@@ -154,15 +162,7 @@ function M.setup(opts)
   api.nvim_create_autocmd('FileType', {
     group = group,
     callback = function(args)
-      if vim.v.vim_did_enter == 0 and #api.nvim_list_uis() > 0 then
-        -- Neovim starts: show the file first. Later on, a request sent right after a file is opened has
-        -- to find our server.
-        vim.schedule(function()
-          attach(args.buf)
-        end)
-      else
-        attach(args.buf)
-      end
+      attach(args.buf)
     end,
   })
   if config.cross_file then

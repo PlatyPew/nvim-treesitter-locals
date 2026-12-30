@@ -593,6 +593,25 @@ describe('workspace', function()
     assert.equals(root, roots[1])
   end)
 
+  it('attaches to the first file after startup when that file is what loads the plugin', function()
+    local init, out = root .. '/init.lua', root .. '/out'
+    vim.fn.writefile({
+      ('vim.opt.runtimepath:append(%q)'):format(vim.fn.getcwd()),
+      "vim.api.nvim_create_autocmd('BufReadPost', { once = true, callback = function()",
+      "  vim.bo.filetype = 'lua'",
+      "  require('nvim-treesitter-locals').setup({ lsp = true })",
+      'end })',
+      "vim.api.nvim_create_autocmd('LspAttach', { callback = function()",
+      ("  vim.fn.writefile({ 'entered: ' .. vim.v.vim_did_enter }, %q)"):format(out),
+      "  vim.cmd('qa!')",
+      'end })',
+    }, init)
+    local job = vim.fn.jobstart({ vim.v.progpath, '--clean', '-n', '-u', init, root .. '/a.lua' }, { pty = true })
+    vim.fn.jobwait({ job }, 5000)
+    vim.fn.jobstop(job)
+    assert.same({ 'entered: 1' }, vim.fn.readfile(out))
+  end)
+
   it('asks a language server first, and treesitter when none is attached', function()
     local actions = {
       ['textDocument/declaration'] = { 'navigation', 'goto_declaration' },
