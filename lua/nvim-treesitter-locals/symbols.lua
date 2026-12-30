@@ -600,7 +600,7 @@ function Links.new(idx, name, all, pack)
     local weak, exports = self:resolve(loc) == 'weak', idx.files[loc.file].exports or {}
     define(loc)
     local group = loc.group
-    group.set = group.set ~= false and loc.kind ~= 'function' and not exports[loc.recv or ''] and (group.set or weak)
+    group.set = group.set ~= false and not is_function(loc.kind) and not exports[loc.recv or ''] and (group.set or weak)
   end
   for _, loc in ipairs(imported) do -- `module.name = v` in another file: a use, when the module has the name
     local how = self:resolve(loc)

@@ -75,6 +75,16 @@ local IMPORTS = {
     "base.lua:1:5",
   },
   {
+    "lua: a method of an object of unknown type is no use of the methods of the same name in other tables",
+    {
+      ["item.lua"] = "local Item = {}\nfunction Item:cost() return 1 end\nlocal Sale = setmetatable({}, { __index = Item })\n"
+        .. "function Sale:cost() return Item.cost(self) end\nSale:cost()\n",
+      ["other.lua"] = "local Other = {}\nfunction Other:cost() return self:cost() end\nreturn Other\n",
+    },
+    "item.lua", 3, 14, "references",
+    "item.lua:3:14 item.lua:4:5",
+  },
+  {
     "lua: a table reached through a field that is called like a required module keeps its methods",
     {
       ["a.lua"] = "local config = require('conf')\nlocal git = require('git')\nprint(config.title, git.config.get('x'))\n",
