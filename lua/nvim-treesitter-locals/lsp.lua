@@ -296,9 +296,23 @@ local function moves_of(params)
 end
 
 ---@param by_root table<string, table<string, string>>
+---@param answer table<string, tsl.Move> what `willRenameFiles` made of the same moves
 ---@param cb fun(root: string, moves: table<string, string>, move: tsl.Move) once per project, with the index just updated
 ---@param done fun()
-local function each_move(by_root, cb, done)
+local function each_move(by_root, answer, cb, done)
+  local known = {} -- by project; collected now, the update forgets files that went out of its sight
+  local function look(root, moves)
+    local map = require('nvim-treesitter-locals.move').mapper(moves)
+    for path in pairs(index.files(root)) do
+      if map(path) ~= path then
+        known[root][path] = true
+      end
+    end
+  end
+  for root, moves in pairs(by_root) do
+    known[root] = vim.tbl_extend('force', {}, answer[root] and answer[root].known or {})
+    look(root, moves)
+  end
   local function step(last)
     local root, moves = next(by_root, last)
     if not root then
@@ -306,7 +320,10 @@ local function each_move(by_root, cb, done)
     end
     index.update(root, function(idx)
       local ok, err = pcall(function()
-        cb(root, moves, require('nvim-treesitter-locals.move').edits(idx, moves))
+        look(root, moves)
+        local move = require('nvim-treesitter-locals.move').edits(idx, moves, known[root])
+        move.known = known[root]
+        cb(root, moves, move)
       end)
       if not ok then
         vim.notify('nvim-treesitter-locals: imports not updated: ' .. tostring(err), vim.log.levels.ERROR)
@@ -322,17 +339,80 @@ end
 local asked = {} ---@type table<string, true|table<string, tsl.Move>>
 local left = {} ---@type table<string, table<string, string>>
 
+-- Files whose import edits were not saved yet: the buffer, `index.stamp` of the file without them and,
+-- once it is about to move, the text of the buffer. Explorers throw that buffer away.
+local pending = {} ---@type table<string, { buf: integer, stamp: string, lines?: string[] }>
+
+--- The pending files that a rename moves.
+---@param by_root table<string, table<string, string>>
+local function pending_in(by_root)
+  local out = {}
+  for root, moves in pairs(by_root) do
+    local map = require('nvim-treesitter-locals.move').mapper(moves)
+    for path, was in pairs(pending) do
+      if map(path) ~= path then
+        out[path] = { root = root, new = map(path), was = was }
+      end
+    end
+  end
+  return out
+end
+
+local function note_pending(path)
+  local buf = vim.fn.bufadd(path)
+  pending[path] = vim.bo[buf].modified and { buf = buf, stamp = index.stamp(path) } or nil
+end
+
+--- Put unsaved import edits back that were lost with the buffer of a moved file.
+---@param by_root table<string, table<string, string>>
+---@return table<string, string[]> restored paths by project
+---@return table<string, integer> lost files by project where that is not safe
+local function restore(by_root)
+  local restored, lost = vim.defaulttable(), {}
+  local moved = pending_in(by_root)
+  for path in pairs(moved) do
+    pending[path] = nil
+  end
+  for _, file in pairs(moved) do
+    local root, new, was = file.root, file.new, file.was
+    local buf = vim.fn.bufadd(new)
+    pcall(vim.fn.bufload, buf) -- (a swap file)
+    local free = api.nvim_buf_is_loaded(buf) and vim.bo[buf].modifiable and not api.nvim_buf_is_loaded(was.buf)
+    local same = index.stamp(new) == was.stamp -- never saved, nor changed by others
+    if not vim.bo[buf].modified and not vim.deep_equal(was.lines, api.nvim_buf_get_lines(buf, 0, -1, false)) then
+      if was.lines and same and free then
+        api.nvim_buf_set_lines(buf, 0, -1, false, was.lines)
+        vim.bo[buf].buflisted = true
+        table.insert(restored[root], new)
+      elseif was.lines or same then
+        lost[root] = (lost[root] or 0) + 1
+      end
+    end
+    note_pending(new)
+  end
+  return restored, lost
+end
+
 -- Always a table: oil.nvim takes nil for an error and asks no other server.
 handlers['workspace/willRenameFiles'] = function(_, params, reply)
   local by_root, key = moves_of(params)
   local answer, edits = {}, {}
   asked[key] = next(by_root) and true or nil
-  each_move(by_root, function(root, moves, move)
+  for _, file in pairs(pending_in(by_root)) do
+    local was = file.was
+    was.lines = api.nvim_buf_is_loaded(was.buf) and vim.bo[was.buf].modified and api.nvim_buf_get_lines(was.buf, 0, -1, false) or nil
+  end
+  each_move(by_root, {}, function(root, moves, move)
     local map = require('nvim-treesitter-locals.move').mapper(moves)
     answer[root] = move
     for path, list in pairs(move.edits) do
-      -- explorers throw the buffer of a moved file away: its own imports have to wait
-      edits[path] = map(path) == path and list or nil
+      if map(path) ~= path then
+        -- explorers throw the buffer of a moved file away: its own imports have to wait
+      elseif vim.bo[vim.fn.bufadd(path)].modifiable then
+        edits[path] = list
+      else -- an error in the explorer would stop the rename; `did_rename` counts it
+        move.edits[path] = nil
+      end
     end
   end, function()
     if not asked[key] then -- too late, the files have moved and `did_rename` does it all
@@ -363,8 +443,9 @@ local function did_rename(params)
   end
   local again = left[key] ~= nil
   left[key] = left[key] or {}
+  local restored, lost = restore(by_root)
 
-  each_move(by_root, function(root, moves, move)
+  each_move(by_root, answer, function(root, moves, move)
     local map = require('nvim-treesitter-locals.move').mapper(moves)
     local told, files, edits = answer[root] or move, {}, {}
     local function text(path)
@@ -373,6 +454,10 @@ local function did_rename(params)
     for path in pairs(answer[root] and answer[root].edits or {}) do
       files[path] = map(path) == path or nil
     end
+    for _, path in ipairs(restored[root]) do
+      files[path] = true
+    end
+    told.skipped = told.skipped + (lost[root] or 0)
     for path, list in pairs(move.edits) do
       local at = map(path)
       local buf = vim.fn.bufadd(at)
@@ -389,7 +474,10 @@ local function did_rename(params)
     for at in pairs(edits) do
       left[key][at] = vim.fn.sha256(table.concat(text(at), '\n'))
     end
-    if not again or next(edits) then
+    for path in pairs(files) do
+      note_pending(path)
+    end
+    if not again or next(edits) or #restored[root] > 0 or lost[root] then
       require('nvim-treesitter-locals.ui').moved(vim.tbl_keys(files), told)
     end
   end, function() end)

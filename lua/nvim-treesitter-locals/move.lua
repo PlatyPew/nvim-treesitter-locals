@@ -14,6 +14,7 @@ local M = {}
 ---@field skipped integer import statements left alone that may need an edit
 ---@field captured string[] files (paths before the move) with an import that would newly mean a moved file
 ---@field configs string[] tsconfig.json files that name a moved file or folder
+---@field known? table<string, true> see M.edits
 
 ---@class tsl.MoveEdit
 ---@field row integer 0-based
@@ -81,11 +82,12 @@ end
 ---@param idx tsl.Index
 ---@param rename fun(path: string): string? nil: leave the file out
 ---@param at fun(path: string): string see tsl.Index
+---@param more? table<string, tsl.FileEntry> files that `idx` does not list
 ---@return tsl.MoveView
-local function view(idx, rename, at)
+local function view(idx, rename, at, more)
   local out = { root = idx.root, files = {}, names = {}, dirs = {}, at = at }
   local new = {}
-  for path, entry in pairs(idx.files) do
+  for path, entry in pairs(vim.tbl_extend('keep', idx.files, more or {})) do
     local to = rename(path)
     if to then
       new[path], out.files[to] = to, entry
@@ -104,13 +106,21 @@ local function view(idx, rename, at)
       end
     end
   end
+  for path, entry in pairs(more or {}) do
+    for _, sym in ipairs(new[path] and entry.syms or {}) do
+      local by_path = out.names[sym.name] or {}
+      out.names[sym.name] = by_path
+      by_path[new[path]] = vim.list_extend({ sym }, by_path[new[path]] or {})
+    end
+  end
   return out
 end
 
 ---@param idx tsl.Index
 ---@param moves table<string, string>
+---@param known table<string, true>
 ---@return tsl.Mover
-local function mover(idx, moves)
+local function mover(idx, moves, known)
   local all, undo, done, undone = {}, {}, {}, {}
   for old, new in pairs(moves) do
     old, new = index.absolute('/', old), index.absolute('/', new)
@@ -127,16 +137,20 @@ local function mover(idx, moves)
   end
   local back = mapper(done_back)
 
+  local gone, now = {}, mapper(done) -- to where the index does not look
+  for old in pairs(vim.tbl_extend('keep', done, known)) do
+    local new = now(old)
+    local lang = new ~= old and not idx.files[old] and not idx.files[new] and uv.fs_lstat(new) and language(old)
+    if lang and DIR_FILE[langs.group(lang)] then
+      local ok, analysis = pcall(index.analyze_text, table.concat(symbols.read_lines(new, nil, 0, 1e7), '\n'), lang)
+      gone[old] = known[old] and ok and analysis and index.entry(analysis, old)
+        or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} }
+    end
+  end
   local before = view(idx, function(path)
     local old = back(path)
     return (old == path or not idx.files[old]) and old or nil -- a buffer still has the old name
-  end, mapper(done))
-  for old in pairs(done) do -- gone to where the index does not look
-    local lang = not before.files[old] and language(old)
-    if lang and DIR_FILE[langs.group(lang)] then
-      before.files[old] = { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} }
-    end
-  end
+  end, now, gone)
   local after = view(before, function(path)
     local new = map(path)
     if new == path then
@@ -877,9 +891,11 @@ end
 -- ponytail: `pkg.util.x` with nothing but `import pkg` is counted, not edited.
 ---@param idx tsl.Index up to date with the disk
 ---@param moves table<string, string> old to new absolute paths
+---@param known? table<string, true> files the index listed before the move: their own imports are
+--- edited even where it does not look now (ignored by git, outside of the project)
 ---@return tsl.Move
-function M.edits(idx, moves)
-  local mv = mover(idx, moves)
+function M.edits(idx, moves, known)
+  local mv = mover(idx, moves, known or {})
   local before = mv.before
   local out = { edits = {}, skipped = 0, captured = {}, configs = {} }
   local python, users, configs, seen_dirs, skipped = {}, {}, {}, {}, {}

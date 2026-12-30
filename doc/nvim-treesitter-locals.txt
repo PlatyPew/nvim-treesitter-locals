@@ -175,6 +175,7 @@ rename. It works in projects of which you have opened a supported file.
   others were left, which files have an import that now means the moved file by
   accident, and which `tsconfig.json` still names the old path.
 - Edited buffers are left unsaved (|:wall|), unless the explorer saves them.
+  When such a file is moved again its unsaved text is kept, or you are warned.
 - When another language server says it handles renames of the file, or wants to
   hear of them, this plugin leaves all of it to that server.
 - When files trade names (`a` to `b` and `c` to `a`), the file whose old name is

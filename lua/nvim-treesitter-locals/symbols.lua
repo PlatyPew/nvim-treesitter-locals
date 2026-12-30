@@ -1881,6 +1881,11 @@ function M.read_lines(file, bufnr, first, last)
     return api.nvim_buf_get_lines(bufnr, first, last + 1, false)
   end
   local ok, lines = pcall(vim.fn.readfile, file, '', last + 1)
+  if ok then
+    local raw = table.concat(lines, '\n')
+    local decoded, text = pcall(index.decode, file, raw)
+    lines = decoded and text ~= raw and vim.split(text, '\n', { plain = true }) or lines
+  end
   return ok and vim.list_slice(lines, first + 1, math.min(last + 1, #lines)) or {}
 end
 

@@ -22,6 +22,7 @@ local M = {}
 ---@field nsec? integer
 ---@field size? integer
 ---@field tick? integer changedtick, when built from a loaded buffer
+---@field buf? integer that buffer: another one of the same file may be at the same tick
 
 ---@class tsl.Index
 ---@field root string
@@ -32,7 +33,7 @@ local M = {}
 ---@field unread table<string, integer> language without a usable parser -> number of its files
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 11 -- bump when the stored shape or the analysis changes
+local VERSION = 12 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -301,6 +302,7 @@ local function stamp(path)
   local st = uv.fs_stat(path)
   return st and st.type == 'file' and ('%d.%d.%d'):format(st.mtime.sec, st.mtime.nsec, st.size) or ''
 end
+M.stamp = stamp
 
 local function cache_file(root)
   return vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
@@ -411,11 +413,11 @@ local function overlay_buffers(index)
     if vim.startswith(path, index.root .. '/') then
       local tick = api.nvim_buf_get_changedtick(buf)
       local entry = index.files[path]
-      if not entry or entry.tick ~= tick or entry.lang ~= (M.header_lang(buf) or entry.lang) then
+      if not entry or entry.buf ~= buf or entry.tick ~= tick or entry.lang ~= (M.header_lang(buf) or entry.lang) then
         local ok, analysis = pcall(locals.get, buf) -- a buffer that cannot be analyzed is left out
         if ok and analysis then
           entry = M.entry(analysis, path)
-          entry.tick = tick
+          entry.buf, entry.tick = buf, tick
           local st = not vim.bo[buf].modified and uv.fs_stat(path)
           if st then
             entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
@@ -428,6 +430,41 @@ local function overlay_buffers(index)
   end
 end
 
+-- (over-long forms pass, as they do in Neovim)
+local UTF8
+do
+  local R = vim.lpeg.R
+  local rest = R('\128\191')
+  UTF8 = (R('\0\127') + R('\194\223') * rest + R('\224\239') * rest * rest + R('\240\244') * rest * rest * rest) ^ 0 * -1
+end
+
+--- The text of a file as a buffer would hold it, without BOM and in UTF-8: positions in it become edits.
+---@param path string
+---@param text string what is on disk
+---@return string
+function M.decode(path, text)
+  if not text:find('[\128-\255]') then
+    return text
+  elseif UTF8:match(text) then
+    return (text:gsub('^\239\187\191', ''))
+  end
+  -- which encoding it is depends on 'fileencodings': let Neovim read it
+  local buf = api.nvim_create_buf(false, true)
+  local ok, lines = pcall(api.nvim_buf_call, buf, function()
+    vim.cmd('silent noautocmd keepalt keepjumps read ' .. vim.fn.fnameescape(path))
+    return api.nvim_buf_get_lines(buf, 1, -1, false)
+  end)
+  api.nvim_buf_delete(buf, { force = true })
+  return ok and table.concat(lines, '\n') .. '\n' or error(lines, 0)
+end
+
+--- The files known of a project, without a look at the disk.
+---@param root string
+---@return table<string, tsl.FileEntry>
+function M.files(root)
+  return get(root).files
+end
+
 ---@param path string
 ---@param lang string
 ---@return tsl.Analysis?
@@ -435,7 +472,7 @@ function M.analyze_file(path, lang)
   local f = assert(io.open(path, 'rb'))
   local text = f:read('*a')
   f:close()
-  return M.analyze_text(text, lang)
+  return M.analyze_text(M.decode(path, text), lang)
 end
 
 ---@param text string
