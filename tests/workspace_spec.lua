@@ -863,6 +863,41 @@ describe('workspace', function()
     end)
   end
 
+  it('deletes stored indexes that were not used for long', function()
+    local dir = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/'
+    local outside = root .. '/' .. ('d'):rep(64) .. '.idx'
+    local now = os.time()
+    local function put(name, days)
+      local file = name:find('/') and name or dir .. name
+      vim.fn.writefile({ 'x' }, file)
+      assert(vim.uv.fs_utime(file, now - days * 86400, now - days * 86400))
+      return file
+    end
+    vim.fn.mkdir(dir, 'p')
+    local a = ('a'):rep(64) .. '.idx'
+    local gone = { put(a, 91), put(a .. '.123.part', 91) }
+    local own = put(vim.fn.sha256(root) .. '.idx', 91) -- opened now, whether or not it changes
+    local kept = { own, put(('b'):rep(64) .. '.idx', 89), put(a .. '.456.part', 0), put('notes.idx', 91), put(a .. '.bak', 91), put(outside, 91) }
+    kept[#kept + 1] = dir .. ('c'):rep(64) .. '.idx'
+    assert(vim.uv.fs_symlink(outside, kept[#kept]))
+
+    local index = require('nvim-treesitter-locals.index')
+    package.loaded['nvim-treesitter-locals.index'] = nil
+    require('nvim-treesitter-locals.index').files(root)
+    package.loaded['nvim-treesitter-locals.index'] = index
+    vim.wait(2000, function()
+      return not vim.uv.fs_stat(gone[1]) and not vim.uv.fs_stat(gone[2])
+    end)
+    vim.wait(50)
+    for _, file in ipairs(gone) do
+      assert.is_nil(vim.uv.fs_stat(file), file)
+    end
+    for _, file in ipairs(kept) do
+      assert.is_truthy(vim.uv.fs_lstat(file), file)
+    end
+    assert.is_true(vim.uv.fs_stat(own).mtime.sec >= now)
+  end)
+
   it('keeps symbols packed until they are asked for, and then the same tables', function()
     local index = require('nvim-treesitter-locals.index')
     local idx = await(index.update, root)

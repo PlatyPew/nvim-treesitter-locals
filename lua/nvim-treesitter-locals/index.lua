@@ -42,6 +42,7 @@ local VERSION = 26 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
+local MAX_AGE = 90 * 24 * 60 * 60 -- seconds a stored index is kept without being used
 local BUDGET_NS = 10e6 -- working time per event-loop turn
 local MAX_WORKERS = 4
 local WORKER_SIZE = 256 * 1024 -- text that is worth a process of its own
@@ -350,6 +351,40 @@ local function cache_file(root)
   return vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
 end
 
+local swept = false -- once per session
+
+--- Delete the stored indexes nobody has used for long, and what is left of writes that were cut short.
+---@param dir string
+local function sweep(dir)
+  uv.fs_scandir(dir, function(_, entries)
+    local name = entries and uv.fs_scandir_next(entries)
+    while name do
+      local path, hash, rest = dir .. '/' .. name, name:match('^([%da-f]+)%.idx(.*)$')
+      if hash and #hash == 64 and (rest == '' or rest:find('^%.%d+%.part$')) then
+        uv.fs_lstat(path, function(_, st) -- (a link is not ours)
+          if st and st.type == 'file' and os.time() - st.mtime.sec > MAX_AGE then
+            -- (when another Neovim takes it up right now, that one has read it, or reads the project again)
+            uv.fs_unlink(path, function() end)
+          end
+        end)
+      end
+      name = uv.fs_scandir_next(entries)
+    end
+  end)
+end
+
+--- Note that a stored index is in use: it may never change, and so not be written again.
+---@param file string
+local function touch(file)
+  local dir, now = vim.fs.dirname(file), os.time()
+  uv.fs_utime(file, now, now, function() -- (or there is none yet)
+    if not swept then
+      swept = true
+      sweep(dir)
+    end
+  end)
+end
+
 -- ponytail: the disk cache needs LuaJIT's string.buffer; without it every session re-indexes.
 local has_buffer, strbuf = pcall(require, 'string.buffer')
 
@@ -484,7 +519,7 @@ local function save(index)
       end
       local text = res.code == 0 and res.signal == 0 and res.stdout or plain -- (killed, it has code 0, too)
       local file = cache_file(index.root)
-      -- ponytail: quitting during this write leaves the file behind; sweep old ones if that adds up.
+      -- (quitting during this write leaves the file behind, until `sweep` finds it)
       local part = ('%s.%d.part'):format(file, uv.os_getpid())
       vim.fn.mkdir(vim.fs.dirname(file), 'p')
       local fd = uv.fs_open(part, 'w', 420) -- 0644
@@ -573,8 +608,10 @@ local function get(root)
   end
   index = { root = root, files = {}, names = {}, owners = {}, unread = {}, waiters = {} }
   indexes[root] = index
-  local f = has_buffer and io.open(cache_file(root), 'rb')
+  local file = cache_file(root)
+  local f = has_buffer and io.open(file, 'rb')
   local text = f and f:read('*a')
+  touch(file)
   if f then
     f:close()
   end
