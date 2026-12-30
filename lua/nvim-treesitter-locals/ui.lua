@@ -41,12 +41,9 @@ function M.show(locs, title)
       return { bufnr = loc.bufnr, lnum = loc.row + 1, col = loc.col + 1, end_col = loc.end_col + 1, text = line }
     end, locs)
   else
-    items = vim.lsp.util.locations_to_items(vim.tbl_map(function(loc)
-      return {
-        uri = loc.bufnr and vim.uri_from_bufnr(loc.bufnr) or vim.uri_from_fname(loc.file),
-        range = { start = { line = loc.row, character = loc.col }, ['end'] = { line = loc.row, character = loc.end_col } },
-      }
-    end, locs), 'utf-8')
+    -- (required here: lsp.lua requires this module when it loads)
+    local location = require('nvim-treesitter-locals.lsp').location
+    items = vim.lsp.util.locations_to_items(vim.tbl_map(location, locs), 'utf-8')
   end
 
   local snacks = rawget(_G, 'Snacks')

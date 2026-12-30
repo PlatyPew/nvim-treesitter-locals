@@ -43,8 +43,10 @@ local function range_of(loc)
   return { start = { line = loc.row, character = loc.col }, ['end'] = { line = loc.row, character = loc.end_col } }
 end
 
+--- A location as the protocol has it.
 ---@param loc tsl.Location
-local function lsp_location(loc)
+---@return lsp.Location
+function M.location(loc)
   return { uri = uri_of(loc), range = range_of(loc) }
 end
 
@@ -114,7 +116,7 @@ local handlers = {}
 for _, kind in ipairs({ 'definition', 'declaration', 'implementation' }) do
   handlers['textDocument/' .. kind] = function(bufnr, params, reply)
     symbols[kind](bufnr, { params.position.line, params.position.character }, function(locs)
-      reply(vim.tbl_map(lsp_location, locs))
+      reply(vim.tbl_map(M.location, locs))
     end)
   end
 end
@@ -126,7 +128,7 @@ handlers['textDocument/references'] = function(bufnr, params, reply)
         return not loc.def
       end, locs)
     end
-    reply(vim.tbl_map(lsp_location, locs))
+    reply(vim.tbl_map(M.location, locs))
   end)
 end
 
@@ -183,7 +185,7 @@ end
 handlers['workspace/symbol'] = function(bufnr, params, reply)
   symbols.workspace(bufnr, params.query or '', function(locs)
     reply(vim.tbl_map(function(loc)
-      return { name = loc.name, kind = KINDS[loc.kind] or 13, location = lsp_location(loc) }
+      return { name = loc.name, kind = KINDS[loc.kind] or 13, location = M.location(loc) }
     end, locs))
   end)
 end
