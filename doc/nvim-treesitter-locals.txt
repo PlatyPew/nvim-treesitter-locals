@@ -2,6 +2,7 @@
 
 ==============================================================================
 CONTENTS                                      *nvim-treesitter-locals-contents*
+                                                       *nvim-treesitter-locals*
 
   1. Introduction ........................ |nvim-treesitter-locals-introduction|
   2. Requirements ........................ |nvim-treesitter-locals-requirements|
@@ -26,7 +27,8 @@ would, from Treesitter alone:
 - hover, signature help, completion of names in scope
 - document and workspace symbols, highlighting of the symbol under the cursor
 
-It works in the current buffer and across every file of the project.
+It works in the current buffer and, with `cross_file`, across every file of the
+project.
 
 No default keybinds are set. Every feature is a plain Lua function; |setup()|
 is only needed for options, keymaps and the LSP server.
@@ -101,7 +103,8 @@ Prebuilt parsers                              *nvim-treesitter-locals-parsers*
 With `parsers = true`, opening a C++, Go, Java, JavaScript, Python, Rust, TSX,
 TypeScript or Zig file for which no parser is installed downloads one, in the
 background, from the releases of
-https://github.com/PlatyPew/nvim-treesitter-locals. It needs `curl`.
+https://github.com/PlatyPew/nvim-treesitter-locals. It needs `curl`, and
+`sha256sum` or `shasum`.
 
 - Platforms: macOS arm64, Linux arm64 and Linux x86_64 (glibc; musl systems
   such as Alpine are not supported).
@@ -143,7 +146,7 @@ language server:
   Declaration         |vim.lsp.buf.declaration()|
   References          |vim.lsp.buf.references()|, grr
   Call hierarchy      |vim.lsp.buf.incoming_calls()|, |vim.lsp.buf.outgoing_calls()|
-  Rename              |vim.lsp.buf.rename()|, grn (whole project)
+  Rename              |vim.lsp.buf.rename()|, grn (whole project with `cross_file`)
   Code actions        |vim.lsp.buf.code_action()|, gra (extract / inline variable)
   Hover               |vim.lsp.buf.hover()|, K
   Signature help      |vim.lsp.buf.signature_help()|, insert-mode CTRL-S
@@ -233,8 +236,9 @@ overridden method), it leaves them alone and tells you how many.
 
 - Declaration is a prototype or forward declaration where the language has
   them, otherwise the import that brings the name into the file.
-- Imports are followed to the file they name, so an alias or imported name
-  finds the right file even when several files define the name.
+- Imports are followed to the file they name (`require('a.b')`,
+  `from a import b`, `import { b } from './a'`, `use a::b`), so an alias or
+  imported name finds the right file even when several files define the name.
   References include the uses of an alias (`say` in
   `import { notify as say }`), a rename leaves the alias as it is.
   `tsconfig.json` is not read: `@/lib/x` and `~/lib/x` match files whose
@@ -244,13 +248,14 @@ overridden method), it leaves them alone and tells you how many.
 - Signature help shows the text of the declaration. Among overloads it
   picks the one that takes as many arguments as are written; types are not
   compared. A call that creates an object shows the constructor. Calls through
-  values give nothing.
+  values (function pointers, lambdas) give nothing.
 - Completion offers names visible at the cursor, exports of other files and
   keywords. After `a.` it offers the members of the module or class `a` names
   when that can be told, otherwise every member with the typed prefix.
 - Extract and inline variable only act when the result still parses, and
-  refuse instead of guessing. A value with a call in it is not inlined into
-  several uses, a loop or a closure.
+  refuse instead of guessing. A variable that is written again is not inlined,
+  nor is a value with a call in it into several uses, a loop or a closure. An
+  expression in a loop header is not extracted.
 
 Language-specific rules exist for C, C++, Go, Java, JavaScript, Lua, Python,
 Rust, TSX, TypeScript and Zig. Other languages work from their `locals` query
@@ -261,7 +266,8 @@ alone, which is usually less precise.
 
 Modules live under `require('nvim-treesitter-locals.<module>')`. `bufnr`
 defaults to the current buffer. One result jumps directly; several open a
-picker. A rename edits every affected buffer and leaves them unsaved.
+picker. A rename edits every affected buffer and leaves them unsaved (|:wall|
+to write).
 
 navigation.goto_definition({bufnr})     *nvim-treesitter-locals.goto_definition()*
     Go to definition: a language server when one is attached, treesitter
