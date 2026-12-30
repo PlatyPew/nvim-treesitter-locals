@@ -184,6 +184,23 @@ local BASES = {
   { 'rust', 'mod t { trait S: self::A + super::B + super::super::c::D + self::super::super::E {} }', 'S@0:14: A B super.c.D super.E, t@0:4: ' }, -- as seen from the top
 }
 
+it('gives each member of an object literal, object type or table its own range', function()
+  local js = 'const h = {\n  open() {\n    a();\n  }, // note\n  // about close\n  close: () => {\n    b();\n  },\n};\n'
+  for lang, src in pairs({
+    javascript = js,
+    typescript = js .. 'type T = {\n  one(): void;\n  two(): void;\n};\n',
+    tsx = js,
+    lua = 'local h = {\n  open = function()\n    a()\n  end, -- note\n  -- about close\n  close = function()\n    b()\n  end,\n}\n',
+  }) do
+    local a = locals.analyze(vim.treesitter.get_string_parser(src, lang):parse()[1]:root(), src, lang)
+    local ranges = {}
+    for _, occ in ipairs(a.occs) do
+      ranges[occ.sym.name] = occ.sym.vis == 'member' and occ.range or nil
+    end
+    assert.same({ open = { 1, 3 }, close = { 4, 7 }, one = lang == 'typescript' and { 10, 10 } or nil, two = lang == 'typescript' and { 11, 11 } or nil }, ranges)
+  end
+end)
+
 it('names the base classes of a declaration', function()
   for _, case in ipairs(BASES) do
     local lang, src, expected = unpack(case)

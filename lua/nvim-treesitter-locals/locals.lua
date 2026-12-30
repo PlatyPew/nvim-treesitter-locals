@@ -128,7 +128,7 @@ local NO_BASE = {
   '^keyword_argument$', '^virtual_specifier$', '^removed_trait_bound$', '^lifetime$', '^string', '^object$', '^where_clause$',
 }
 -- Node types a declaration never grows beyond when looking for its full extent.
-local CONTAINER = '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$|^preproc_if|^preproc_el'
+local CONTAINER = '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$|^preproc_if|^preproc_el|^object$|^object_type$|^table_constructor$'
 local containers = vim.split(CONTAINER, '|', { plain = true })
 
 local known = {} ---@type table<string, boolean>
@@ -160,8 +160,12 @@ local function decl_range(node, exact)
   local sr, _, er = node:range()
   local prev = node:prev_sibling()
   while prev and prev:type():find('comment') and select(3, prev:range()) >= sr - 1 do
-    sr = prev:range()
-    prev = prev:prev_sibling()
+    local before, start = prev:prev_sibling(), prev:range()
+    local row, col = (before or prev):end_()
+    if before and row == start and col > 0 then
+      break -- behind other code: `a = 1, -- about a`
+    end
+    sr, prev = start, before
   end
   return { sr, er }
 end
