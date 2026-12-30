@@ -253,6 +253,27 @@ local function this_owner(node, source)
   end
 end
 
+--- The base class whose members `super` at `node` reaches; nil when it is no plain name.
+local function super_class(node, source)
+  local child
+  repeat
+    child, node = node, node:parent()
+    if node and node:type() == 'object' and child:type() == 'method_definition' then
+      return nil -- the prototype of the object
+    end
+  until not node or node:type() == 'class_body'
+  local base ---@type TSNode?
+  for part in (node and node:parent() or child):iter_children() do
+    base = part:type() == 'class_heritage' and part:named_child(0) or base
+  end
+  base = base and base:type() == 'extends_clause' and base:field('value')[1] or base
+  if not base or base:type() == 'implements_clause' then
+    return 'Object'
+  end
+  local name = (base:type() == 'identifier' or base:type() == 'member_expression') and text(base, source)
+  return name and name:match('^[%w_$.\128-\255]+$') or nil
+end
+
 --- `a.b` for the expression `a.b`, with the owner of `this` in its place; nil when it is no path.
 local function path_of(node, source)
   local t = node:type()
@@ -432,7 +453,8 @@ return {
     local parent = node:parent()
     local ptype = parent:type()
     if MEMBER[node:type()] then
-      if ptype == 'member_expression' and parent:field('object')[1]:type() == 'identifier' and not adds_member(parent, name, source) then
+      local object = ptype == 'member_expression' and parent:field('object')[1]:type()
+      if object == 'super' or object == 'identifier' and not adds_member(parent, name, source) then
         return false
       end
       -- `key: () => {}`, `field = function () {}`, `exports.name = function () {}`
@@ -582,6 +604,8 @@ return {
         local paths = tree_info(node).paths
         local path = next(paths) and path_of(object, source)
         class = path and paths[path] and path
+      elseif object and object:type() == 'super' then
+        class = super_class(object, source)
       end
       return class and { member = true, recv = class } or nil
     end

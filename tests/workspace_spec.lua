@@ -85,6 +85,34 @@ local IMPORTS = {
     "a.lua:2:31 gitconf.lua:1:11",
   },
   {
+    "javascript: super.m() is the method of the base class, never the one that overrides it",
+    {
+      ["a.js"] = "class A { m() {} }\nclass B extends A { m() { super.m(); const f = () => super.m(); super.x.m(); } }\nclass C /* no base */ { m() { super.m(); } }\n",
+    },
+    "a.js", 1, 32, "references",
+    "a.js:0:10 a.js:1:32 a.js:1:59 a.js:1:72",
+  },
+  {
+    "tsx: super.m() reaches an imported base class, also through a namespace and from an assignment",
+    {
+      ["a.ts"] = "class Root { m() {} }\nexport class A<T> extends Root {}\n",
+      ["b.tsx"] = "import { A } from './a';\nimport * as ns from './a';\nclass B extends A<X> { m() { super.m(); } }\nclass C extends ns.A<X> { n() { super.m = 1; } }\n",
+    },
+    "b.tsx", 2, 35, "references",
+    "a.ts:0:13 b.tsx:2:35 b.tsx:3:38",
+  },
+  {
+    "java: super.f and super.f() are members of the base class, X.super.f() of an interface or of the class around",
+    {
+      ["p/A.java"] = "package p;\npublic class A { int f; int f() { return f; } }\n",
+      ["p/I.java"] = "package p;\ninterface I { default int f() { return 1; } }\n",
+      ["q/B.java"] = "package q;\nimport p.A;\nclass B extends A implements p.I {\n  int f() { return super.f; }\n  int g() { return super.f() + I.super.f(); }\n"
+        .. "  Object o = new A() { int f() { return super.f() + B.super.f(); } };\n  F h = super::f;\n}\nclass C { int f() { return super.f(); } }\nclass D extends p.A { int g() { return super.f(); } }\n",
+    },
+    "q/B.java", 3, 25, "references",
+    "A.java:1:21 A.java:1:28 A.java:1:41 B.java:3:25 B.java:4:25 B.java:5:46 B.java:5:60 B.java:6:15 B.java:9:45",
+  },
+  {
     "java: what a file imports with a wildcard is not passed on to the files that import it",
     {
       ["p/Lib.java"] = "package p;\npublic class Lib {}\n",

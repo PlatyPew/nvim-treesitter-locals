@@ -632,7 +632,8 @@ function M.analyze(root, source, lang, part)
         r.at = 'val' -- `f().name`
       else
         local deep = left ~= nil and left:child_count() > 0
-        local is_local = SELF[first] or head and head.vis == 'local'
+        -- (`super.a.b`; `super.b` of a base class the pack does not know)
+        local is_local = SELF[first] or first == 'super' or head and head.vis == 'local'
         r.deep = deep or nil
         if deep then
           r.own = '.' .. r.recv
@@ -641,7 +642,7 @@ function M.analyze(root, source, lang, part)
         elseif not path or head and head.vis == 'local' then
           r.own = owner_id(name, item.scope, item.s)
         end
-        r.at = not head and not SELF[first] and 'free'
+        r.at = not head and not is_local and 'free'
           or not is_local and (deep or TYPES[head.kind] or not left) and 'name'
           or is_local and TYPES[head and head.kind] and 'name'
           or 'val'

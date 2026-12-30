@@ -159,6 +159,45 @@ local function type_path(node, source)
   return path
 end
 
+--- What the member name `node` behind `super` belongs to: the base class of the type around it, for
+--- `X.super` that of the type X around it or else the interface X.
+---@param node TSNode
+---@param source integer|string
+---@return string? nil when there is no `super` in front of it
+local function super_type(node, source)
+  local dot = node:prev_sibling()
+  local object, outer = dot and dot:prev_sibling(), nil
+  if not object then
+    return nil
+  elseif object:type() == 'super' then
+    dot = object:prev_sibling()
+    outer = dot and dot:type() == '.' and dot:prev_sibling() or nil
+  elseif object:type() == 'scoped_type_identifier' and vim.treesitter.get_node_text(object, source):find('%.super$') then
+    outer = object:child(0) -- `X.super::name`
+  else
+    return nil
+  end
+  outer = outer and vim.treesitter.get_node_text(outer, source)
+  local body = node:parent()
+  while body do
+    local btype, decl = body:type(), body:parent()
+    if btype == 'enum_body' or btype == 'class_body' then
+      local name = decl:field('name')[1]
+      if not outer or name and vim.treesitter.get_node_text(name, source) == outer then
+        if decl:type() == 'enum_constant' then -- a constant with a body extends its enum
+          name = decl:parent():parent():field('name')[1]
+          return name and vim.treesitter.get_node_text(name, source)
+        end
+        local base = decl:type() == 'object_creation_expression' and decl:field('type')[1] -- `new A() { ... }`
+          or decl:field('superclass')[1] and decl:field('superclass')[1]:named_child(0)
+        return base and vim.treesitter.get_node_text(base, source):gsub('%s*<.*', '') or 'Object'
+      end
+    end
+    body = decl
+  end
+  return outer
+end
+
 ---@type tsl.Pack
 return {
   query = [[
@@ -285,17 +324,17 @@ return {
       return false -- `var x = 1;` names no type
     elseif ptype == 'field_access' then
       if is_field(node, 'field') then
-        return { member = true, recv = type_path(parent, source) or type_path(parent:field('object')[1], source) }
+        return { member = true, recv = super_type(node, source) or type_path(parent, source) or type_path(parent:field('object')[1], source) }
       end
     elseif ptype == 'constructor_declaration' or ptype == 'compact_constructor_declaration' then
       return { range = parent }
     elseif ptype == 'method_invocation' then
       -- methods have their own namespace: `int size = size();`
       if is_field(node, 'name') then
-        return { member = true, recv = type_path(parent:field('object')[1], source) }
+        return { member = true, recv = super_type(node, source) or type_path(parent:field('object')[1], source) }
       end
     elseif ptype == 'method_reference' then
-      return node:prev_sibling() and { member = true, recv = type_path(parent:child(0), source) } or nil -- `this::name`
+      return node:prev_sibling() and { member = true, recv = super_type(node, source) or type_path(parent:child(0), source) } or nil -- `this::name`
     elseif ptype == 'element_value_pair' then
       return is_field(node, 'key') and { member = true } or nil -- `@A(key = 1)`
     elseif ptype == 'switch_label' then
