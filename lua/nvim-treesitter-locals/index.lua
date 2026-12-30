@@ -67,6 +67,7 @@ do
   JSONC = vim.lpeg.Cs((P('\239\187\191') / '') ^ -1 * (text + (comment + comma) / '' + 1) ^ 0)
 end
 
+local DAMAGED = 'the stored index was damaged, try again'
 local indexes = {} ---@type table<string, tsl.Index>
 local set_file ---@type fun(index: tsl.Index, path: string, entry: tsl.FileEntry?)
 
@@ -439,7 +440,7 @@ local function unpack_at(entry, at)
   local ok, list = pcall(decode_at, entry, at)
   if not ok or type(list) ~= 'table' then
     entry.sec = nil -- the stored index was damaged: the next scan reads the file again
-    error('the stored index was damaged, try again', 0)
+    error(DAMAGED, 0)
   end
   return list
 end
@@ -953,7 +954,13 @@ function M.update(root, cb, fresh, typing, unasked)
     local failed
     for _, waiter in ipairs(waiters) do
       local ok, err = pcall(waiter, index)
-      failed = failed or not ok and err
+      if err == DAMAGED then -- ask again: the file is read now
+        vim.schedule(function()
+          M.update(root, waiter, true)
+        end)
+      else
+        failed = failed or not ok and err
+      end
     end
     if failed then -- after everybody has been served
       error(failed, 0)

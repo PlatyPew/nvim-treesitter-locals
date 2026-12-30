@@ -530,8 +530,7 @@ handlers['workspace/willRenameFiles'] = function(_, params, reply)
   end
   for root, moves in pairs(by_root) do
     keep_pending(moves)
-    index.update(root, function(idx)
-      waiting = waiting - 1
+    index.update(root, function(idx) -- (called again when the stored index was damaged)
       for old in pairs(moves) do
         late = late or not uv.fs_lstat(old)
       end
@@ -548,6 +547,7 @@ handlers['workspace/willRenameFiles'] = function(_, params, reply)
         todo.known, todo.edits = known, now
         answer[root] = todo
       end
+      waiting = waiting - 1
       if waiting == 0 then -- when the files have moved by now, `did_rename` does it all
         answers[vim.inspect(params.files)] = not late and answer or nil
         reply(late and {} or move_edits(edits))
