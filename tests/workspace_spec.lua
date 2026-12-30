@@ -1384,6 +1384,11 @@ describe('imports', function()
     assert.equals("import '../../../src/dep';", text('local/deep/in/k.ts'))
   end)
 
+  it('edits the imports of a file that moves to another top-level folder', function()
+    local out = moved({ ['a.ts'] = "import './dep';\n", ['dep.ts'] = '' }, { ['a.ts'] = ('../'):rep(30) .. 'elsewhere/a.ts' })
+    assert.same({ ['a.ts'] = "import '.." .. root .. "/dep';\n" }, out)
+  end)
+
   it('lets a rename pass when an importer cannot be modified', function()
     local client = served({ ['util.ts'] = '', ['main.ts'] = "import './util';" }, 'main.ts')
     vim.bo.modifiable = false
