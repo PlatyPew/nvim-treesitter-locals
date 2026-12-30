@@ -160,6 +160,7 @@ local BASES = {
   { 'typescript', 'const K = class extends B<{ x: C }> { m() {} }', 'K@0:6: B' },
   { 'rust', 'impl fmt::Display for ns::S<X> where X: Y {}', 'S@0:26: fmt.Display' }, -- empty; only the trait
   { 'rust', 'trait S: A + ?Sized where Self: Sup, T: Q {}', 'S@0:6: A Sup' }, -- a bound on `Self` is a supertrait
+  { 'rust', 'mod t { trait S: self::A + super::B + super::super::c::D + self::super::super::E {} }', 'S@0:14: A B super.c.D super.E, t@0:4: ' }, -- as seen from the top
 }
 
 it('names the base classes of a declaration', function()

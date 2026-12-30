@@ -268,6 +268,22 @@ local function base_names(node, source, out)
   vim.list_extend(out, is_path(ntype) and names[1] and #names <= count and { table.concat(names, '.') } or names)
 end
 
+--- A path written at `node` as it would be at the top of the file (Rust): without the `super` that only
+--- leaves an inline module.
+---@param node TSNode
+---@param path string
+---@return string
+local function from_top(node, path)
+  local up = node:parent()
+  while up do
+    if up:type() == 'mod_item' then
+      path = path:gsub('^self%.super%.', 'super.'):gsub('^super%.', 'self.')
+    end
+    up = up:parent()
+  end
+  return (path:gsub('^self%.', ''))
+end
+
 --- Build the symbol table of a tree.
 ---@param root TSNode
 ---@param source integer|string buffer or text the tree was parsed from
@@ -901,6 +917,7 @@ function M.analyze(root, source, lang)
         end
         local names = bases[own] or {}
         for _, base in ipairs(found) do
+          base = (impl or decl:type() == 'trait_item') and from_top(decl, base) or base
           if base ~= own:match('[^.]*$') and not langs.is_keyword(pack, base) and not vim.list_contains(names, base) then
             names[#names + 1] = base
           end
@@ -1027,12 +1044,22 @@ function M.analyze(root, source, lang)
     end
   end
 
-  for _, occ in ipairs(occs) do
-    if occ.path then -- `super::name`: as if `super` had been imported
-      if not by_name[occ.path] then
-        imports[#imports + 1] = { path = occ.path, name = occ.path, alias = true }
-        by_name[occ.path] = { #imports }
+  local function import_path(path) -- `super::name`: as if `super` had been imported
+    if not by_name[path] then
+      imports[#imports + 1] = { path = path, name = path, alias = true }
+      by_name[path] = { #imports }
+    end
+  end
+  for _, names in vim.spairs(bases) do
+    for _, base in ipairs(names) do
+      if base:find('^super%.') then -- not always the path as it is written, see `from_top`
+        import_path((base:match('^(.+)%.'):gsub('%.', '::')))
       end
+    end
+  end
+  for _, occ in ipairs(occs) do
+    if occ.path then
+      import_path(occ.path)
       occ.via = by_name[occ.path]
     elseif occ.sym.vis == 'member' and not occ.lex then
       local whole = occ.recv and by_name[occ.recv]

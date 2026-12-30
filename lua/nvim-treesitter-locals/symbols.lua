@@ -1538,13 +1538,22 @@ end
 ---@return integer
 local function left_behind(links, weak)
   local idx = links.idx
+  --- What the base class `base` may be. A path that leads nowhere (`ns::B`, with a macro that opens or
+  --- names `ns`) counts as its last name: good enough to warn, not to edit.
+  local function base_places(file, base)
+    local places, external = entity(idx, file, base)
+    if #places == 0 and not external and (pack_of(idx, file).merge_exports or idx.files[file].lang == 'rust') then
+      return (entity(idx, file, base:match('[^.]*$')))
+    end
+    return places
+  end
   --- The owner, the classes it is based on, and those they are based on.
   local function ancestors(file, owner, seen)
     local key = home(idx, file) .. '\0' .. owner
     if not seen[key] then
       seen[key] = true
       for _, base in ipairs(idx.files[file].bases and idx.files[file].bases[owner] or {}) do
-        for _, place in ipairs((entity(idx, file, base))) do
+        for _, place in ipairs(base_places(file, base)) do
           if place.name then
             ancestors(place.file, place.name, seen)
           end

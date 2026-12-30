@@ -729,6 +729,19 @@ describe('imports', function()
       ['src/shape.rs'] = 'pub trait Shape {\n  fn m(&self);\n}\n',
       ['src/sq.rs'] = 'use crate::shape::Shape;\nstruct Sq;\nimpl crate::shape::Shape for Sq {\n  fn m(&self) {}\n}\n',
     }, 'src/shape.rs', 5))
+    assert.same({ 'lib.rs:1:5 lib.rs:6:24', 1 }, rename({ -- `super` of an inline module is this file
+      ['src/lib.rs'] = 'pub trait Shape {\n  fn m(&self) {}\n}\nmod tests {\n  struct A;\n  impl super::Shape for A {\n    fn go(&self) { self.m() }\n  }\n'
+        .. '  struct B;\n  impl super::Shape for B {\n    fn m(&self) {}\n  }\n}\n',
+    }, 'src/lib.rs', 5))
+    assert.same({ 'shape.rs:1:5', 1 }, rename({
+      ['src/lib.rs'] = 'mod shape;\nmod sq;\n',
+      ['src/shape.rs'] = 'pub trait Shape {\n  fn m(&self);\n}\n',
+      ['src/sq.rs'] = 'mod tests {\n  struct Sq;\n  impl super::super::shape::Shape for Sq {\n    fn m(&self) {}\n  }\n}\n',
+    }, 'src/shape.rs', 5))
+    assert.same({ 'b.hpp:1:35', 1 }, rename({ -- a namespace only the preprocessor knows
+      ['b.hpp'] = '#define LIB_NS mylib\nnamespace LIB_NS { struct B { void m(); }; }\n',
+      ['a.cpp'] = '#include "b.hpp"\nstruct A : mylib::B {\n  void m();\n};\n',
+    }, 'b.hpp', 35))
     assert.same({ 'base.py:1:6', 1 }, rename({
       ['base.py'] = 'class Base:\n  def m(self): pass\n',
       ['sub.py'] = '',
