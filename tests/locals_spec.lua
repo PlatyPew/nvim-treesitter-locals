@@ -177,3 +177,36 @@ it('names the base classes of a declaration', function()
     assert.equals(expected, table.concat(out, ', '), src)
   end
 end)
+
+it('highlights on CursorHold in the buffers it is enabled for', function()
+  local highlight = require('nvim-treesitter-locals.highlight')
+  local ns = vim.api.nvim_create_namespace('nvim-treesitter-locals-highlight')
+  local buf, other = vim.api.nvim_create_buf(false, true), vim.api.nvim_create_buf(false, true)
+
+  --- Number of highlights in `b` after `event`, with the cursor on its variable.
+  local function marks(b, event)
+    vim.api.nvim_set_current_buf(b)
+    vim.api.nvim_win_set_cursor(0, { 1, 6 })
+    vim.api.nvim_exec_autocmds(event, { buffer = b })
+    return #vim.api.nvim_buf_get_extmarks(b, ns, 0, -1, {})
+  end
+
+  for _, b in ipairs({ buf, other }) do
+    vim.api.nvim_buf_set_lines(b, 0, -1, false, { 'local x = 1', 'print(x)' })
+    vim.bo[b].filetype = 'lua'
+    highlight.enable(b)
+  end
+  assert.equals(2, marks(buf, 'CursorHold'))
+  assert.equals(0, marks(buf, 'CursorMoved'))
+
+  marks(buf, 'CursorHold')
+  highlight.toggle(buf)
+  assert.equals(0, marks(buf, 'CursorHold'))
+  assert.equals(2, marks(other, 'CursorHold')) -- still enabled there
+  highlight.toggle(buf)
+  assert.equals(2, marks(buf, 'CursorHold'))
+
+  vim.api.nvim_buf_delete(buf, { force = true })
+  highlight.disable(buf) -- no error once the buffer is gone
+  vim.api.nvim_buf_delete(other, { force = true })
+end)
