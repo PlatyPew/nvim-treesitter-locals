@@ -180,15 +180,13 @@ end
 ---@return TSNode? root, (fun(i: integer, skip?: integer): integer, integer)? at
 local function rewrite(bufnr, root, lang, edits)
   local lines = api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  local starts, n = {}, 0
-  for i, line in ipairs(lines) do
-    starts[i], n = n, n + #line + 1
+  --- Byte offset of a position in the text; the line after the last one is its end.
+  local function offset(pos)
+    return api.nvim_buf_get_offset(bufnr, pos.line) + pos.character
   end
-  starts[#lines + 1] = n
   local order = {}
   for i, e in ipairs(edits) do
-    local s, f = e.range.start, e.range['end']
-    order[i] = { i = i, s = starts[s.line + 1] + s.character, f = starts[f.line + 1] + f.character, text = e.newText }
+    order[i] = { i = i, s = offset(e.range.start), f = offset(e.range['end']), text = e.newText }
   end
   table.sort(order, function(a, b)
     return a.s < b.s or a.s == b.s and a.f < b.f
