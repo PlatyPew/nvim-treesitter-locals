@@ -4,8 +4,8 @@ local symbols = require('nvim-treesitter-locals.symbols')
 local M = {}
 
 local ns = api.nvim_create_namespace('nvim-treesitter-locals-highlight')
-local augroup_name = 'NvimTreesitterLocalsHighlight'
-local enabled_bufs = {} ---@type table<integer, boolean>
+-- The autocmds of a buffer in this group are what makes it enabled; they go away with the buffer.
+local group = api.nvim_create_augroup('NvimTreesitterLocalsHighlight', { clear = true })
 
 --- Highlight the definition and all usages of the symbol under the cursor.
 ---@param bufnr? integer
@@ -31,12 +31,7 @@ end
 ---@param bufnr? integer
 function M.enable(bufnr)
   bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
-  if enabled_bufs[bufnr] then
-    return
-  end
-  enabled_bufs[bufnr] = true
-
-  local group = api.nvim_create_augroup(augroup_name .. bufnr, { clear = true })
+  api.nvim_clear_autocmds({ group = group, buffer = bufnr }) -- enabled before: do not add them twice
   api.nvim_create_autocmd('CursorHold', {
     group = group,
     buffer = bufnr,
@@ -51,32 +46,24 @@ function M.enable(bufnr)
       M.clear_highlights(bufnr)
     end,
   })
-  api.nvim_create_autocmd('BufWipeout', {
-    group = group,
-    buffer = bufnr,
-    callback = function()
-      enabled_bufs[bufnr] = nil
-    end,
-  })
 end
 
---- Disable automatic highlight of definitions for a buffer.
+--- Disable automatic highlight of definitions for a buffer, and clear what is highlighted.
 ---@param bufnr? integer
 function M.disable(bufnr)
   bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
-  if not enabled_bufs[bufnr] then
+  if not api.nvim_buf_is_valid(bufnr) then
     return
   end
-  enabled_bufs[bufnr] = nil
+  api.nvim_clear_autocmds({ group = group, buffer = bufnr })
   M.clear_highlights(bufnr)
-  api.nvim_del_augroup_by_name(augroup_name .. bufnr)
 end
 
 --- Toggle automatic highlight of definitions for a buffer.
 ---@param bufnr? integer
 function M.toggle(bufnr)
   bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
-  if enabled_bufs[bufnr] then
+  if #api.nvim_get_autocmds({ group = group, buffer = bufnr }) > 0 then
     M.disable(bufnr)
   else
     M.enable(bufnr)
