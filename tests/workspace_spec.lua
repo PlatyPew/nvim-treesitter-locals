@@ -533,6 +533,16 @@ local IMPORTS = {
     "a.c:1:7 a.c:3:7",
   },
   {
+    "c: a typedef in a header stands for the struct of the file it is used in, not for one of an unrelated file",
+    {
+      ["n.h"] = "typedef struct Node Node;\n",
+      ["n.c"] = "#include \"n.h\"\nstruct Node { int v; };\nint f(Node *n);\n",
+      ["x.c"] = "struct Node { int z; };\n",
+    },
+    "n.c", 2, 6, "implementation",
+    "n.c:1:7",
+  },
+  {
     "cpp: a function the file defines itself is that one, not that of a file it has nothing to do with",
     {
       ["a.hpp"] = "void run();\n",

@@ -1548,8 +1548,9 @@ end
 --- The bodies of the struct that a definition stands for when it is such a typedef.
 ---@param idx tsl.Index
 ---@param loc tsl.Location
+---@param file string where it is used
 ---@return tsl.Location[]
-local function body_of(idx, loc)
+local function body_of(idx, loc, file)
   local tag, col = tag_of(idx, loc)
   local from = tag and collect({}, loc.file, loc.bufnr, index.at(idx, loc.file, tag) or {}, function(occ)
     return occ.row == loc.row and occ.col == col
@@ -1557,7 +1558,8 @@ local function body_of(idx, loc)
   local defs = vim.tbl_filter(function(def)
     return not tag_of(idx, def) -- C++ has both under one name
   end, (split_defs(from and link(idx, from, idx.files[loc.file].lang, true))))
-  return from and nearest(idx, loc.file, from.sym, defs, defs) or {}
+  defs = from and nearest(idx, loc.file, from.sym, defs, defs) or {}
+  return nearest(idx, file, from and from.sym, defs, defs)
 end
 
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
@@ -1610,7 +1612,7 @@ function M.definition(bufnr, pos, cb, class)
     for n, loc in ipairs(idx and defs or {}) do
       defs[n] = source_of(idx, loc)
       local on = occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col
-      local bodies = on and body_of(idx, loc) or {}
+      local bodies = on and body_of(idx, loc, file) or {}
       if #bodies > 0 then
         defs = bodies
         break
@@ -2447,7 +2449,7 @@ function M.implementation(bufnr, pos, cb)
         local out = {}
         for _, loc in ipairs(defs) do
           if loc.occ and real_def(loc) and not loc.decl then -- (a module has no `occ`)
-            local bodies = all and all.files[loc.file] and body_of(all, loc) or {}
+            local bodies = all and all.files[loc.file] and body_of(all, loc, file) or {}
             vim.list_extend(out, #bodies > 0 and bodies or { loc })
           end
         end
