@@ -282,6 +282,49 @@ local function undecided(idx)
   return not links.settled and links.open[#links.open].low < math.huge
 end
 
+--- What `find` finds in C and C++, where headers include each other in circles: one walk through all that
+--- `file` includes, instead of the rounds of `cached`. nil when a file on the way has the name from a
+--- `using`, or only out-of-line members of it: that depends on what others found.
+---@return tsl.Place[]?
+local function included(idx, file, name)
+  local links = idx.links
+  links.includes, links.special = links.includes or {}, links.special or {}
+  if links.special[name] then
+    return nil
+  end
+  local by_path, owners = idx.names[name] or {}, idx.owners[name] or {}
+  local places, seen, stack = {}, {}, { file }
+  while #stack > 0 do
+    local at = table.remove(stack)
+    if not seen[at] then
+      seen[at] = true
+      if at ~= file and by_path[at] and defined(idx, at, name) then
+        places[#places + 1] = { file = at, name = name }
+      else
+        local paths = links.includes[at]
+        if not paths then
+          paths = { using = {} }
+          for _, import in ipairs(idx.files[at].imports) do
+            paths.using[import.name or 0] = true
+            for path in pairs(not import.name and index.resolve(idx, at, import.path) or {}) do
+              paths[#paths + 1] = path
+            end
+          end
+          links.includes[at] = paths
+        end
+        if paths.using[name] or at ~= file and owners[at] then
+          links.special[name] = true
+          return nil
+        end
+        for n = #paths, 1, -1 do
+          stack[#stack + 1] = paths[n]
+        end
+      end
+    end
+  end
+  return places
+end
+
 --- Where the module `file` has the name `name` from: itself, or what it imports and exports again.
 ---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[]
 local find
@@ -289,7 +332,11 @@ find = cached('find', function(idx, file, name)
   if defined(idx, file, name) then
     return { { file = file, name = name } }
   end
-  local places = {}
+  local places = pack_of(idx, file).merge_exports and included(idx, file, name)
+  if places then
+    return #places == 0 and owns(idx, file, name) and { { file = file, name = name, loose = true } } or places
+  end
+  places = {}
   for i, import in ipairs(idx.files[file].imports) do
     if import.name == name then
       vim.list_extend(places, (locate(idx, file, i)))
@@ -900,6 +947,10 @@ function Links:free(loc)
     end
   end
   local found, unknown = {}, false
+  local shared = self.groups['\1']
+  if shared and next(self.groups, next(self.groups)) == nil and not shared.module then -- C: whatever leads there
+    return 'bound', { [root_of(shared)] = true }
+  end
   local own = self.groups[home(idx, loc.file) .. '\1']
   if own then
     return 'bound', { [root_of(own)] = true }
@@ -916,7 +967,8 @@ function Links:free(loc)
       local files, rest = index.resolve_path(idx, loc.file, import.path)
       unknown = unknown or not next(files) and not pack.merge_exports -- `import java.util.*`
       for path in pairs(files) do
-        local owner = rest[#rest] or import.path:match('[%w_$]+$') -- `use Enum::*`, `import static p.Class.*`
+        -- `use Enum::*`, `import static p.Class.*`, but not the `h` of `#include "a.h"`
+        local owner = rest[#rest] or not (pack.merge_exports and import.path:find('.', 1, true)) and import.path:match('[%w_$]+$')
         local group = owner and self:member(path, owner)
         group = group and in_body(idx, group, owner) and group or not rest[1] and self.groups[home(idx, path) .. '\1']
         if not group and (not rest[1] or is_namespace(idx, path, owner)) then
