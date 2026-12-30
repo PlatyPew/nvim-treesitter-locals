@@ -512,7 +512,7 @@ end)
 ---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
 ---  type, or declared for one of several definitions
 ---@field set? boolean its owner is a variable of unknown type and no module: references list it with every
----  other member of the name
+---  other member of the name but methods
 
 ---@class tsl.Links the groups of one name, and what its references are bound to
 ---@field groups table<string, tsl.Group>
@@ -1180,12 +1180,17 @@ local function meet(a, b)
   return false
 end
 
+--- Whether a group is a plain method, which nobody sets: a property with a setter has two definitions.
+local function is_method(group)
+  return #group.defs == 1 and is_function(group.defs[1].kind)
+end
+
 --- Whether one of `groups` may be the same member as one of `targets`: either is set through a variable of
 --- unknown type.
 local function maybe_same(groups, targets)
   for group in pairs(groups) do
     for target in pairs(group.member and targets or {}) do
-      if target.member and (group.set or target.set) then
+      if target.member and (group.set and not is_method(target) or target.set and not is_method(group)) then
         return true
       end
     end

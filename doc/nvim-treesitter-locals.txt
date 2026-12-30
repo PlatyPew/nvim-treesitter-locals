@@ -375,9 +375,10 @@ leaves them alone and tells you how many.
   the name of that function (or, for a constructor, of its class) are left
   alone and counted. Calls under another name (an import alias, a subclass,
   `functools.partial`) go unnoticed.
-- In Lua, `d.name = v` is counted, with every other `d.name` unless `v` is a
-  function, when the file gives `d` a value of unknown type: `C.new()`,
-  `x or C.new()`, `list[1]`, `setmetatable({}, C)`. It goes unnoticed when
+- In Lua, `d.name = v` is counted, with every other `d.name` unless `v` or what
+  you rename is a function, when the file gives `d` a value of unknown type:
+  `C.new()`, `x or C.new()`, `list[1]`, `setmetatable({}, C)`. In Python the
+  others are left out when you rename a method. It goes unnoticed in Lua when
   `d` is a global that only another file sets, or when the object is reached
   through a field (`self.item.name = v`, or `local d = self.item`): plain
   tables are written like that too.

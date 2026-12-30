@@ -56,6 +56,16 @@ local IMPORTS = {
     "a.py:2:13 b.py:2:2 b.py:3:5 e.py:2:5",
   },
   {
+    "python: an attribute set through a variable is a use of a property, not of a method of the same name",
+    {
+      ["a.py"] = "class Conf:\n    @property\n    def debug(self): pass\n    @debug.setter\n    def debug(self, v): pass\n",
+      ["b.py"] = "from a import Conf\nc = Conf()\nc.debug = True\nif c.debug: pass\n",
+      ["o.py"] = "class Other:\n    def debug(self): return self.debug()\n",
+    },
+    "b.py", 2, 2, "references",
+    "a.py:2:8 a.py:3:5 a.py:4:8 b.py:2:2 b.py:3:5",
+  },
+  {
     "lua: a field set through a variable of unknown type leads to the table that defines it, not one of a plain table",
     {
       ["a.lua"] = "local C = {}\nfunction C.new()\n  local self = setmetatable({}, C)\n  self.name = 1\n  return self\nend\n"
