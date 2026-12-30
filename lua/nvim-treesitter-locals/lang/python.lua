@@ -453,6 +453,7 @@ return {
 
   member_scopes = { class_definition = 'member' },
   globals = false, -- a name nothing in the file binds is a builtin
+  empty_bases = langs.set('object ABC Generic Protocol'),
   qualified = true, -- `mod.name` reaches the top-level `name` of mod.py
   declare = '%s = %s',
   keywords = 'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield',

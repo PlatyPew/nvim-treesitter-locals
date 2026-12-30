@@ -164,10 +164,10 @@ handlers['textDocument/rename'] = function(bufnr, params, reply)
         reply(not err and {} or nil, err)
       end)
     end
-    symbols.rename(bufnr, pos, params.newName, function(err, locs, skipped, unread)
+    symbols.rename(bufnr, pos, params.newName, function(err, locs, skipped, unread, overrides)
       local edit = locs and M.workspace_edit(locs, params.newName) or nil
       if edit then
-        ui.renamed(#locs, vim.tbl_count(edit.changes), skipped, unread)
+        ui.renamed(#locs, vim.tbl_count(edit.changes), skipped, unread, overrides)
       end
       reply(edit, err)
     end)

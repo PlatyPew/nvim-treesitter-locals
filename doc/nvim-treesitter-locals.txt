@@ -357,9 +357,16 @@ Treesitter has no type information, so members (`obj.name`) are matched by
 name and then narrowed by how they are reached: `self.name`, `Class.name` and
 `module.name` find their definition; `some_variable.name` matches every
 definition of `name`. When a rename meets occurrences that could belong to
-another definition, or other definitions that may have to change with it (an
-overridden method), it leaves them alone and tells you how many.
+another definition, or other definitions that may have to change with it, it
+leaves them alone and tells you how many.
 
+- Renaming a method renames what it overrides or implements, and what does that
+  to it, where the code names the base class, interface or trait (C++, Java,
+  JavaScript, Python, Rust and TypeScript). It is all of them or none: when one
+  of the classes is also based on something outside the project, which may
+  define the method too, or on something unclear, the others are left alone and
+  counted. So are they in C++ when nothing says `virtual` or `override`, for
+  static methods in Java, and for the implicit interfaces of Go.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
   calls in the same file whose function is known. Other calls of something with
   the name of that function (or, for a constructor, of its class) are left

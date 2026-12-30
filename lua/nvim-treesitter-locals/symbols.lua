@@ -504,6 +504,7 @@ end)
 ---@field file? string nil: of the whole workspace
 ---@field owner? string members: name of the owner
 ---@field joined? tsl.Group the group this one is part of
+---@field family? tsl.Group[] the groups `join_overrides` made one of, this one among them
 ---@field defs tsl.Location[]
 ---@field decl boolean nothing but declarations
 ---@field private? boolean
@@ -1197,9 +1198,13 @@ end
 ---@param start tsl.Location the origin, an element of `all`
 ---@param idx tsl.Index
 ---@param pack tsl.Pack
+---@param overrides? boolean take methods that override each other for one
 ---@return tsl.Location[], tsl.Links
-local function narrow(all, start, idx, pack)
+local function narrow(all, start, idx, pack, overrides)
   local links = Links.new(idx, start.name, all, pack)
+  if overrides then
+    links:join_overrides()
+  end
   local id ---@type string? the origin is foreign: what it is
   if real_def(start) then
     links.targets = { [root_of(start.group)] = true }
@@ -1283,8 +1288,9 @@ end
 ---@param from { file: string, bufnr?: integer, row: integer, col: integer, sym: tsl.Symbol, occ: tsl.Occ }
 ---@param from_lang string
 ---@param defs_only? boolean leave out the references in other files
+---@param overrides? boolean see `narrow`
 ---@return tsl.Location[]?, tsl.Links?
-local function link(idx, from, from_lang, defs_only)
+local function link(idx, from, from_lang, defs_only, overrides)
   local file, sym, occ = from.file, from.sym, from.occ
   local pack, group = langs.get(from_lang), langs.group(from_lang)
   local member = sym.vis == 'member'
@@ -1308,7 +1314,7 @@ local function link(idx, from, from_lang, defs_only)
   end
   for _, loc in ipairs(all) do
     if loc.file == file and loc.row == from.row and loc.col == from.col and loc.vis == sym.vis then
-      return narrow(all, loc, idx, pack)
+      return narrow(all, loc, idx, pack, overrides)
     end
   end
 end
@@ -1320,11 +1326,11 @@ end
 ---@param pos integer[]
 ---@param cb fun(occ?: tsl.Occ, analysis?: tsl.Analysis, locs?: tsl.Location[], idx?: tsl.Index, links?: tsl.Links)
 ---@param defs_only? boolean leave out the references in other files
----@param fresh? boolean see index.update
-local function linked(bufnr, pos, cb, defs_only, fresh)
+---@param rename? boolean with a fresh index (see index.update), and methods that override each other as one
+local function linked(bufnr, pos, cb, defs_only, rename)
   if index.undecided(bufnr) then
     return index.update(index.root(bufnr) --[[@as string]], function()
-      linked(bufnr, pos, cb, defs_only, fresh)
+      linked(bufnr, pos, cb, defs_only, rename)
     end)
   end
   local occ, analysis = origin(bufnr, pos)
@@ -1341,12 +1347,12 @@ local function linked(bufnr, pos, cb, defs_only, fresh)
     if not api.nvim_buf_is_valid(bufnr) then -- closed while this waited: there is nothing to say, but an answer is due
       return cb(nil, { imports = {}, symbols = {} })
     end
-    local locs, links = link(idx, { file = file, bufnr = bufnr, row = occ.row, col = occ.col, sym = sym, occ = occ }, analysis.lang, defs_only)
+    local locs, links = link(idx, { file = file, bufnr = bufnr, row = occ.row, col = occ.col, sym = sym, occ = occ }, analysis.lang, defs_only, rename)
     if not locs then -- the buffer has a syntax tree the index has not
       return cb(occ, analysis, sorted(collect({}, file, bufnr, { sym }), file))
     end
     cb(occ, analysis, sorted(locs, file), idx, links)
-  end, fresh)
+  end, rename)
 end
 
 --- Definitions among `locs`, split into real definitions, declarations and imports.
@@ -1831,7 +1837,7 @@ end
 --- methods, members of tables nobody named and, when uses were left alone, what those may mean.
 ---@param links tsl.Links
 ---@param weak boolean
----@return integer
+---@return integer count, integer overrides how many of them override what is renamed, or the other way round
 local function left_behind(links, weak)
   local idx = links.idx
   --- What the base class `base` may be. A path that leads nowhere (`pkg.mod.B`, `f().B`, or `ns::B` with
@@ -1871,32 +1877,41 @@ local function left_behind(links, weak)
   local function has_bases(group)
     return idx.files[group.file].bases[group.owner] ~= nil
   end
+  local above = {}
   local function related(a, b)
     if (a.decl or b.decl) and not has_bases(a) and not has_bases(b) then
       return true -- interfaces are implemented without a word about it (Go)
     end
-    local up, down = ancestors(a.file, a.owner, {}), ancestors(b.file, b.owner, {})
-    for key in pairs(up) do
-      if down[key] and links.groups[key] then
+    for _, group in ipairs({ a, b }) do
+      above[group] = above[group] or ancestors(group.file, group.owner, {})
+    end
+    for key in pairs(above[a]) do
+      if above[b][key] and links.groups[key] then
         return true
       end
     end
     return false
   end
 
-  local count = 0
+  local count, overrides, targets = 0, 0, {}
+  for target in pairs(links.targets) do
+    vim.list_extend(targets, target.member and (target.family or { target }) or {})
+  end
   for _, group in pairs(links.groups) do
-    local other = group.member and not links.targets[root_of(group)]
-    for target in pairs(other and links.targets or {}) do
+    local left, kin = false, false
+    for _, target in ipairs(group.member and not links.targets[root_of(group)] and targets or {}) do
       -- (`e.name = v` on a local `e` of unknown type)
       local open = anonymous(group) or anonymous(target) or group.loose or target.loose
-      if target.member and (weak or open or related(target, group)) then
-        count = count + #group.defs
+      kin = not open and related(target, group)
+      left = left or weak or open or kin
+      if kin then
         break
       end
     end
+    count = count + (left and #group.defs or 0)
+    overrides = overrides + (kin and #group.defs or 0)
   end
-  return count
+  return count, overrides
 end
 
 --- Whether `locs` have their name from `export { a as name } from './m'`.
@@ -1948,11 +1963,12 @@ end
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
 --- other definitions that may have to be renamed as well,
---- `unread` the files that may use the symbol but have no usable parser.
+--- `unread` the files that may use the symbol but have no usable parser, `overrides` how many of the
+--- skipped are methods that may override the symbol or be overridden by it.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param new_name string
----@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?)
+---@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?, overrides: integer?)
 function M.rename(bufnr, pos, new_name, cb)
   local tick = api.nvim_buf_get_changedtick(bufnr)
   linked(bufnr, pos, function(occ, analysis, locs, idx, links)
@@ -2028,13 +2044,21 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
     skipped = skipped + select(2, with_aliases(vim.list_slice(edits), idx, links))
-    skipped = skipped + set + (links and left_behind(links, skipped > 0) or 0)
+    local left, overrides = 0, 0
+    if links then
+      left, overrides = left_behind(links, skipped > 0)
+    end
+    skipped = skipped + set + left
 
+    local owners = {} -- of the members that are renamed
+    for key, group in pairs(links and links.groups or {}) do
+      owners[key] = group.member and links.targets[root_of(group)]
+    end
     for group in pairs(links and links.targets or {}) do
       for path, syms in index.each(idx, group.member and new_name or '') do
         for _, s in ipairs(syms) do
           for _, def in ipairs(s.vis == 'member' and same_ns(s.ns, sym.ns, true) and s.defs or {}) do
-            if home(idx, path) .. '\0' .. (def.own or def.recv or '') == group.key and (def.own or def.recv or '') ~= '' then
+            if owners[home(idx, path) .. '\0' .. (def.own or def.recv or '')] and (def.own or def.recv or '') ~= '' then
               return cb(('"%s" already exists in %s'):format(new_name, def.recv))
             end
           end
@@ -2072,7 +2096,7 @@ function M.rename(bufnr, pos, new_name, cb)
         cb(nil, edits, skipped + keyword_arguments(all, analysis, sym), 0)
       end, true)
     end
-    cb(nil, edits, skipped, idx and unread_of(idx, analysis.lang) or 0)
+    cb(nil, edits, skipped, idx and unread_of(idx, analysis.lang) or 0, overrides)
   end, false, true)
 end
 
@@ -2260,6 +2284,8 @@ end
 ---@field at? integer[] see tsl.Bases
 ---@field supers table<tsl.Type, true> what it is directly based on
 ---@field subs table<tsl.Type, true>
+---@field known? true a declaration of it was read
+---@field open? true it may be based on more than `supers`: something outside of the project, or unclear
 
 --- Where the type that `name` means in `file` is.
 ---@param idx tsl.Index
@@ -2346,9 +2372,17 @@ local function types_of(idx)
       local subs = resolve(file, owner)
       for _, sub in ipairs(subs) do
         sub.at = sub.file == file and names.at or sub.at
+        sub.open = sub.open or names.several or sub.known and not names.impls -- (`A.In` and `B.In`)
+        sub.known = true
       end
       for _, base in ipairs(names) do
-        for _, super in ipairs(resolve(file, base)) do
+        local supers = resolve(file, base)
+        if #supers ~= 1 and not (#supers == 0 and (pack_of(idx, file).empty_bases or {})[base:match('[^.]*$')]) then
+          for _, sub in ipairs(subs) do
+            sub.open = true
+          end
+        end
+        for _, super in ipairs(supers) do
           for _, sub in ipairs(subs) do
             if sub ~= super then
               sub.supers[super], super.subs[sub] = true, true
@@ -2357,6 +2391,9 @@ local function types_of(idx)
         end
       end
     end
+  end
+  for _, type in pairs(types) do
+    type.open = type.open or not type.known -- (`type Al = Base`)
   end
   local function find(file, name)
     return types[key_of(file, name)]
@@ -2377,6 +2414,93 @@ local function reach(from, field, seen)
     end
   end
   return seen
+end
+
+--- The traits whose `impl` a method stands in (Rust): those of one type may have methods of one name.
+---@param idx tsl.Index
+---@param resolve fun(file: string, name: string): tsl.Type[]
+---@param loc tsl.Location
+---@return table<tsl.Type, true>
+local function traits_around(idx, resolve, loc)
+  local own, out = idx.files[loc.file].bases[loc.recv], {}
+  for _, impl in ipairs(own and own.impls or {}) do
+    for _, trait in ipairs(in_scope(impl, loc.row, loc.col) and resolve(loc.file, impl.trait) or {}) do
+      out[trait] = true
+    end
+  end
+  return out
+end
+
+--- Make one group of the methods that override or implement each other, so that a rename takes all of them.
+--- None are joined when something outside of the project may define the method too, or a base is unclear.
+function Links:join_overrides()
+  local idx, pack, name = self.idx, self.pack, self.name
+  -- `__init__` is everywhere, `__x` and `#x` belong to one class
+  local own = name:find('^__') or name:find('^#')
+  if next(self.by_home) == nil or own or (pack.object_members or {})[name] or pack.dir_package then
+    return
+  end
+  local _, resolve = types_of(idx)
+  local lang = idx.files[select(2, next(self.groups)).defs[1].file].lang
+  local rust = lang == 'rust'
+  local at = {} ---@type table<tsl.Type, table<tsl.Group, true>> the types that have the method
+  local unclear, declares, virtual = {}, {}, {}
+  for _, group in pairs(self.groups) do
+    local slots = {}
+    for _, loc in ipairs(group.member and not group.private and (group.owner or '') ~= '' and group.defs or {}) do
+      local traits = rust and traits_around(idx, resolve, loc) or {}
+      local method = loc.occ.virtual
+      if method == nil then -- in Java and C++ a field overrides nothing
+        method = is_function(loc.kind) or lang ~= 'java' and not pack.merge_exports
+      end
+      for _, type in ipairs(method and (next(traits) and vim.tbl_keys(traits) or resolve(loc.file, loc.recv)) or {}) do
+        slots[type] = true
+        declares[type] = declares[type] or not next(traits)
+        virtual[type] = virtual[type] or loc.occ.virtual
+      end
+    end
+    for type in pairs(slots) do
+      at[type] = at[type] or {}
+      at[type][root_of(group)] = true
+      unclear[type] = unclear[type] or next(slots, next(slots)) ~= nil
+    end
+  end
+
+  local all, families = {}, {}
+  for type, groups in pairs(at) do
+    unclear[type] = unclear[type] or not declares[type] or not rust and next(groups, next(groups)) ~= nil
+    all[type] = true
+    if not rust then -- a trait does not override the methods of its supertraits
+      reach(type, 'subs', all)
+    end
+  end
+  for type in pairs(all) do
+    local chain = rust and { [type] = true } or reach(type, 'supers', { [type] = true })
+    -- C++: two bases of a class have nothing to do with each other, unless it overrides both
+    local linked_up = not pack.merge_exports or at[type] and meet(chain, virtual)
+    local whole
+    for super in pairs(linked_up and chain or {}) do
+      for group in pairs(at[super] or {}) do
+        local family = families[group] or { groups = { [group] = true } }
+        whole = whole or family
+        for other in pairs(family ~= whole and family.groups or { [group] = true }) do
+          whole.groups[other], families[other] = true, whole
+        end
+        whole.unsure = whole.unsure or family.unsure
+      end
+    end
+    for super in pairs(whole and chain or {}) do
+      whole.unsure = whole.unsure or unclear[super] or not rust and super.open
+    end
+  end
+  for group, whole in pairs(families) do
+    if not whole.unsure and not whole.first then
+      whole.first, group.family = group, vim.tbl_keys(whole.groups)
+      for other in pairs(whole.groups) do
+        other.joined = other ~= group and group or nil
+      end
+    end
+  end
 end
 
 --- Where types are declared.
@@ -2521,12 +2645,7 @@ function M.implementation(bufnr, pos, cb)
         local supers = {}
         if is_method(loc) and idx.files[loc.file].lang == 'rust' then
           -- the traits of a type may have methods of one name: only the `impl` around it tells
-          local own = idx.files[loc.file].bases[loc.recv]
-          for _, impl in ipairs(own and own.impls or {}) do
-            for _, trait in ipairs(in_scope(impl, loc.row, loc.col) and resolve(loc.file, impl.trait) or {}) do
-              supers[trait] = true
-            end
-          end
+          supers = traits_around(idx, resolve, loc)
         elseif is_method(loc) then
           for _, type in ipairs(resolve(loc.file, loc.recv)) do
             reach(type, 'supers', supers)

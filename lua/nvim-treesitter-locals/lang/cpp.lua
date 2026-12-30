@@ -327,6 +327,7 @@ return vim.tbl_extend('force', c, {
       -- a member that `x` finds in the class body as well as `this->x`
       rule.lexical = inside == 'class' and CLASS[outer:parent():type()]
       rule.decl = otype == 'field_declaration' and kind == 'method'
+      rule.virtual = kind == 'method' and (langs.has(owner, 'virtual') or langs.has((at or node):parent(), 'virtual_specifier')) or nil
     elseif otype == 'enumerator' then
       local enum = outer:parent() or outer -- (none in some unfinished code)
       if langs.has(enum, 'class', 'struct') then -- `enum class`: only `E::name`

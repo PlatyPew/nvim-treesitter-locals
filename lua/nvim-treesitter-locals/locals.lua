@@ -38,6 +38,7 @@ local M = {}
 ---@field short? 'var'|'key' `{ x }`, both a variable and a key: which of the two this is
 ---@field private? true a member no other file can reach
 ---@field loose? true see tsl.DefRule
+---@field virtual? boolean see tsl.DefRule
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 ---@field embed? string see tsl.RefRule
 ---@field ns? string the namespace asked for, of a name found without it: `mod` for the `a` of `a::b`,
@@ -73,6 +74,7 @@ local M = {}
 ---@field at? integer[] {row, col, end_col} of the owner's name; not of a type parameter (`impl<T> A for T`)
 ---@field impls? { trait: string, scope: integer[] }[] Rust: where the `impl` of each trait is, see
 ---  tsl.Symbol.scope. Set when there is any `impl`, which may be far from the type
+---@field several? true the file has more than one declaration of that name
 
 ---@class tsl.Top what names mean at the top level, for the analysis of a part of the file (see partial.lua)
 ---@field syms table<string, tsl.Symbol[]> by name, with the namespace in front
@@ -481,6 +483,7 @@ function M.analyze(root, source, lang, part)
     occ.row, occ.col, occ.end_col, occ.sym = item.row, item.col, item.end_col, sym
     if def then
       occ.def, occ.decl, occ.range, occ.private = true, def.decl or nil, def.range, def.private or nil
+      occ.virtual = def.virtual
       -- same-named members can be different things (`M.get` a function, `{ get = 1 }` a field)
       occ.kind = def.kind ~= sym.kind and def.kind or nil
       sym.defs[#sym.defs + 1] = occ
@@ -711,7 +714,7 @@ function M.analyze(root, source, lang, part)
     local is_member = rule.member or rule.member == nil and MEMBER_NODES[item.node:type()]
     if is_member or (bind.member and rule.member ~= false) then
       local sym = member_symbol(name, kind, rule.ns)
-      def.private = rule.private
+      def.private, def.virtual = rule.private, rule.virtual
       local reach = reached(item, rule.recv)
       if not reach.left then
         local body = is_owner(bind)
@@ -909,7 +912,7 @@ function M.analyze(root, source, lang, part)
   end)
 
   -- 5. The base classes in the head of a class-like declaration.
-  local bases = {} ---@type table<string, tsl.Bases>
+  local bases, heads = {}, {} ---@type table<string, tsl.Bases>, table<string, string>
   for _, scope in ipairs(vim.tbl_filter(is_owner, scopes)) do
     local decl = scope.node
     if is_container(decl:type()) then
@@ -957,6 +960,8 @@ function M.analyze(root, source, lang, part)
           end
         end
         local names = bases[own] or {}
+        names.several = names.several or not impl and heads[own] and heads[own] ~= decl:id() or nil
+        heads[own] = not impl and decl:id() or heads[own]
         for _, base in ipairs(found) do
           base = (impl or decl:type() == 'trait_item') and from_top(decl, base) or base
           if base ~= own:match('[^.]*$') and not langs.is_keyword(pack, base) and not vim.list_contains(names, base) then

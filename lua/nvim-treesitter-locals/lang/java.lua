@@ -18,6 +18,7 @@ local function context(node, source)
       local owner = up:field('name')[1]
       rule.recv = owner and vim.treesitter.get_node_text(owner, source) or nil
       rule.range = component and node or rule.range
+      rule.virtual = component or nil
       break
     elseif ptype == 'enum_body_declarations' then
       rule.range = rule.range or node
@@ -76,10 +77,11 @@ end
 local open = {} ---@type table<string, table<string, true>> names of the members that are not private, by body
 
 ---@param decl TSNode
+---@param word string a modifier
 ---@return boolean
-local function says_private(decl)
+local function says(decl, word)
   local modifiers = decl:child(0)
-  return modifiers ~= nil and modifiers:type() == 'modifiers' and langs.has(modifiers, 'private')
+  return modifiers ~= nil and modifiers:type() == 'modifiers' and langs.has(modifiers, word)
 end
 
 --- Whether a member is private, and so is everything else of its name in the type: the core links
@@ -91,7 +93,7 @@ end
 local function is_private(node, name, source)
   local decl = node:parent()
   decl = decl:type() == 'variable_declarator' and decl:parent() or decl
-  if not says_private(decl) then
+  if not says(decl, 'private') then
     return false
   end
   local body = decl:parent()
@@ -99,7 +101,7 @@ local function is_private(node, name, source)
   if not names then
     names = {}
     for member in body:iter_children() do
-      if not says_private(member) then
+      if not says(member, 'private') then
         for _, declarator in ipairs(#member:field('declarator') > 0 and member:field('declarator') or { member }) do
           local id = declarator:field('name')[1]
           if id then
@@ -264,6 +266,8 @@ return {
   -- `pkg.Type`, an imported nested type or static member (an extern here, a member where it is
   -- defined), and inherited members used bare (externs) all meet the definition by name
   qualified = true,
+  empty_bases = langs.set('Object Serializable Cloneable RandomAccess'),
+  object_members = langs.set('clone equals finalize getClass hashCode notify notifyAll toString wait'),
   ident = '^[%a_$\128-\255][%w_$\128-\255]*$',
   keywords = 'abstract assert boolean break byte case catch char class const continue default do double else enum'
     .. ' extends false final finally float for goto if implements import instanceof int interface long native new'
@@ -293,6 +297,9 @@ return {
       return false -- arguments of a `super(...)` after other statements, which the parser rejects
     elseif ptype == 'method_declaration' then
       rule.decl = parent:field('body')[1] == nil
+      if says(parent, 'static') then
+        rule.virtual = false
+      end
     elseif ptype == 'enum_constant' then
       rule.scope = 'local' -- spares the core a look through all constants for the name of the enum
     elseif ptype == 'type_parameter' then

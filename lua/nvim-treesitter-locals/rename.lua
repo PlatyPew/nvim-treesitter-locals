@@ -14,7 +14,7 @@ function M.smart_rename_ts(bufnr)
   local tick = api.nvim_buf_get_changedtick(bufnr)
 
   local function rename(new_name)
-    symbols.rename(bufnr, pos, new_name, function(err, locs, skipped, unread)
+    symbols.rename(bufnr, pos, new_name, function(err, locs, skipped, unread, overrides)
       if err or not locs then
         return ui.warn(err or 'rename failed')
       end
@@ -30,7 +30,7 @@ function M.smart_rename_ts(bufnr)
       else
         vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
       end
-      ui.renamed(#locs, vim.tbl_count(edit.changes), skipped, unread)
+      ui.renamed(#locs, vim.tbl_count(edit.changes), skipped, unread, overrides)
     end)
   end
 

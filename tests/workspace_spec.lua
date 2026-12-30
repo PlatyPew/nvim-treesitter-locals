@@ -1785,7 +1785,7 @@ describe('imports', function()
       vim.cmd('silent! %bwipeout!')
       return { err or fmt(locs), skipped }
     end
-    assert.same({ 'Base.ts:1:2', 2 }, rename({ -- through any number of barrel files, in circles
+    assert.same({ 'Base.ts:1:2 Menu.ts:1:33 app.ts:1:25', 0 }, rename({ -- through any number of barrel files, in circles
       ['src/ui/Base/Base.ts'] = 'export class Base {\n  on() {}\n}\n',
       ['src/ui/Base/index.ts'] = "export { Base } from './Base';\n",
       ['src/ui/Menu/index.ts'] = "export { Menu } from './Menu';\n",
@@ -1797,16 +1797,16 @@ describe('imports', function()
     assert.same({ 'a.rs:1:5', 1 }, rename({
       ['a.rs'] = 'trait Sup {\n  fn m(&self);\n}\ntrait S where Self: Sup {\n  fn m(&self);\n}\n',
     }, 'a.rs', 5))
-    assert.same({ 'shape.rs:1:5', 1 }, rename({
+    assert.same({ 'shape.rs:1:5 sq.rs:3:5', 0 }, rename({
       ['src/lib.rs'] = 'mod shape;\nmod sq;\n',
       ['src/shape.rs'] = 'pub trait Shape {\n  fn m(&self);\n}\n',
       ['src/sq.rs'] = 'use crate::shape::Shape;\nstruct Sq;\nimpl crate::shape::Shape for Sq {\n  fn m(&self) {}\n}\n',
     }, 'src/shape.rs', 5))
-    assert.same({ 'lib.rs:1:5 lib.rs:6:24', 1 }, rename({ -- `super` of an inline module is this file
+    assert.same({ 'lib.rs:10:7 lib.rs:1:5 lib.rs:6:24', 0 }, rename({ -- `super` of an inline module is this file
       ['src/lib.rs'] = 'pub trait Shape {\n  fn m(&self) {}\n}\nmod tests {\n  struct A;\n  impl super::Shape for A {\n    fn go(&self) { self.m() }\n  }\n'
         .. '  struct B;\n  impl super::Shape for B {\n    fn m(&self) {}\n  }\n}\n',
     }, 'src/lib.rs', 5))
-    assert.same({ 'shape.rs:1:5', 1 }, rename({
+    assert.same({ 'shape.rs:1:5 sq.rs:3:7', 0 }, rename({
       ['src/lib.rs'] = 'mod shape;\nmod sq;\n',
       ['src/shape.rs'] = 'pub trait Shape {\n  fn m(&self);\n}\n',
       ['src/sq.rs'] = 'mod tests {\n  struct Sq;\n  impl super::super::shape::Shape for Sq {\n    fn m(&self) {}\n  }\n}\n',
@@ -1815,7 +1815,7 @@ describe('imports', function()
       ['b.hpp'] = '#define LIB_NS mylib\nnamespace LIB_NS { struct B { void m(); }; }\n',
       ['a.cpp'] = '#include "b.hpp"\nstruct A : mylib::B {\n  void m();\n};\n',
     }, 'b.hpp', 35))
-    assert.same({ 'base.py:1:6', 1 }, rename({
+    assert.same({ 'base.py:1:6 sub.py:4:6', 0 }, rename({
       ['base.py'] = 'class Base:\n  def m(self): pass\n',
       ['sub.py'] = '',
     }, 'base.py', 6, {
@@ -1825,7 +1825,7 @@ describe('imports', function()
       ['export default class R {\n  m() {}\n}\n'] = "import Q from './r';\n",
       ['class R {\n  m() {}\n}\nmodule.exports = R;\n'] = "const Q = require('./r');\n",
     }) do
-      assert.same({ 'a.js:2:32 r.js:1:2', 1 }, rename({
+      assert.same({ 'a.js:1:20 a.js:2:32 r.js:1:2', 0 }, rename({
         ['r.js'] = base,
         ['a.js'] = import .. 'class X extends Q { m() {} }\nclass Y extends Q { go() { this.m(); } }\n',
       }, 'r.js', 2))
@@ -1900,6 +1900,82 @@ describe('imports', function()
     local _, locs, skipped = await(symbols.rename, open('root.zig'), { 0, 10 }, 'Clock')
     assert.equals('root.zig:0:10', fmt(locs))
     assert.equals(1, skipped) -- `root.Timer`
+  end)
+
+  it('renames a method with its overrides and implementations, or none of them', function()
+    local function rename(files, file, row, col)
+      project(files)
+      local err, locs, skipped, _, overrides = await(symbols.rename, open(file), { row, col }, 'zz')
+      vim.cmd('silent! %bwipeout!')
+      return { err or fmt(locs), skipped, overrides }
+    end
+    local java = {
+      ['p/S.java'] = 'package p;\npublic interface S {\n  int m();\n}\n',
+      ['p/A.java'] = 'package p;\npublic class A implements S, java.io.Serializable {\n  public int m() { return 1; }\n  static int u(S s) { return s.m(); }\n}\n',
+      ['p/B.java'] = 'package p;\nclass B extends A {\n  public int m() { return 2; }\n}\nrecord R(int m) implements S {}\n',
+    }
+    local all = 'A.java:2:13 A.java:3:31 B.java:2:13 B.java:4:13 S.java:2:6'
+    assert.same({ all, 0, 0 }, rename(java, 'p/S.java', 2, 6))
+    assert.same({ all, 0, 0 }, rename(java, 'p/B.java', 2, 13))
+    java['p/C.java'] = 'package p;\nclass C {\n  int m() { return 1; }\n}\n' -- another method: `s.m()` may be that
+    assert.same({ (all:gsub(' A.java:3:31', '')), 2, 0 }, rename(java, 'p/A.java', 2, 13))
+    java['p/C.java'] = 'package p;\nclass C extends A implements lib.Unknown {}\n' -- may have an `m`, too
+    assert.same({ 'S.java:2:6', 4, 3 }, rename(java, 'p/S.java', 2, 6))
+
+    local cases = {
+      {
+        { -- through a class without the method, and one that only inherits it
+          ['r.ts'] = 'export interface R { m(): void }\nexport class Base { m() {} }\n',
+          ['c.ts'] = "import { R, Base } from './r';\nclass C extends Base implements R {}\nclass D extends C { m() {} }\nfunction u(r: R) { r.m(); }\n",
+        }, 'r.ts', 0, 21, 'c.ts:2:20 c.ts:3:21 r.ts:0:21 r.ts:1:20', 0,
+      },
+      {
+        {
+          ['a.js'] = 'export class A { m() {} }\n',
+          ['b.js'] = "import { A } from './a';\nclass B extends A { m() { this.m(); } }\nclass E extends Error { m() {} }\n",
+        }, 'a.js', 0, 17, 'a.js:0:17 b.js:1:20 b.js:1:31', 0,
+      },
+      {
+        {
+          ['a.py'] = 'from abc import ABC\nclass A(ABC):\n  def m(self): pass\n',
+          ['b.py'] = 'from a import A\nclass B(A):\n  def m(self): super().m()\ndef use(x): x.m()\n',
+        }, 'b.py', 2, 6, 'a.py:2:6 b.py:2:23 b.py:2:6 b.py:3:14', 0,
+      },
+      {
+        { -- a method of the type itself, and one of another trait
+          ['src/lib.rs'] = 'mod a;\nmod b;\n',
+          ['src/a.rs'] = 'pub trait T { fn m(&self); }\npub trait O { fn m(&self); }\n',
+          ['src/b.rs'] = 'use crate::a::{O, T};\nstruct A;\nimpl T for A { fn m(&self) {} }\nstruct B;\nimpl O for B { fn m(&self) {} }\nfn u(a: &A) { T::m(a); a.m() }\n',
+        }, 'src/a.rs', 0, 17, 'a.rs:0:17 b.rs:2:18 b.rs:5:17', 3,
+      },
+      {
+        { -- here one name in one file is both
+          ['src/lib.rs'] = 'trait T { fn m(&self); }\nstruct A;\nimpl A { fn m(&self) {} }\nimpl T for A { fn m(&self) {} }\n',
+        }, 'src/lib.rs', 0, 13, 'lib.rs:0:13', 2,
+      },
+      {
+        {
+          ['a.hpp'] = 'struct A { virtual int m(); };\n',
+          ['a.cpp'] = '#include "a.hpp"\nint A::m() { return 1; }\nstruct B : public A { int m(); };\nint B::m() { return A::m(); }\nint u(A *a) { return a->m(); }\n',
+        }, 'a.hpp', 0, 23, 'a.cpp:1:7 a.cpp:2:26 a.cpp:3:23 a.cpp:3:7 a.cpp:4:24 a.hpp:0:23', 0,
+      },
+      { -- hidden, not overridden
+        { ['a.cpp'] = 'struct A { int m(); };\nstruct B : A { int m(); };\n' },
+        'a.cpp', 0, 15, 'a.cpp:0:15', 1,
+      },
+      {
+        { ['A.java'] = 'class A { static int m() { return 1; } }\nclass B extends A { static int m() { return 1; } }\n' },
+        'A.java', 0, 21, 'A.java:0:21', 1,
+      },
+      { -- two classes of one name: which one is based on `A`?
+        { ['a.py'] = 'class A:\n  def m(self): pass\ndef f():\n  class L(A):\n    pass\ndef g():\n  class L:\n    def m(self): pass\n' },
+        'a.py', 1, 6, 'a.py:1:6', 0,
+      },
+    }
+    for _, case in ipairs(cases) do
+      local files, file, row, col, edits, count = unpack(case)
+      assert.same({ edits, count }, vim.list_slice(rename(files, file, row, col), 1, 2))
+    end
   end)
 
   it('counts uses it cannot link when it renames an attribute or a parameter', function()

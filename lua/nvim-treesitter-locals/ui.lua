@@ -67,7 +67,8 @@ end
 ---@param files integer
 ---@param skipped integer?
 ---@param unread integer?
-function M.renamed(edits, files, skipped, unread)
+---@param overrides integer? how many of the skipped are methods that may override it, or be overridden
+function M.renamed(edits, files, skipped, unread, overrides)
   skipped, unread = skipped or 0, unread or 0
   local parts = {}
   if files > 1 then
@@ -75,6 +76,9 @@ function M.renamed(edits, files, skipped, unread)
   end
   if skipped > 0 then
     parts[#parts + 1] = ('Left %d occurrences that may belong to another definition.'):format(skipped)
+    if (overrides or 0) > 0 then
+      parts[#parts + 1] = ('%d of them are methods that may override this one, or be overridden by it.'):format(overrides)
+    end
   end
   if unread > 0 then
     parts[#parts + 1] = ('Did not look in %d files of related languages without a usable parser.'):format(unread)

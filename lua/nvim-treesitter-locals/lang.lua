@@ -23,6 +23,8 @@
 ---@field range? TSNode node covering exactly the whole declaration (document symbols, hover)
 ---@field recv? string members: name of the owner (class, table), when the default is wrong
 ---@field loose? boolean members: set on an object of unknown type, so it may be the member of any class
+---@field virtual? boolean members: false for a method that overrides nothing (`static` in Java), true for a
+---  record component, which is a method too, and in C++ for what says `virtual` or `override`
 
 ---@class tsl.RefRule
 ---@field member? boolean
@@ -70,6 +72,8 @@
 ---@field globals? boolean false: a top-level name reaches other files through imports only, so a name
 ---  nothing in a file binds is a builtin and never the one another file defines
 ---@field merge_exports? boolean same-named top-level symbols in different files are one symbol (C)
+---@field empty_bases? table<string, true> base classes outside of the project that define no methods
+---@field object_members? table<string, true> methods every class has from the language itself
 ---@field qualified? boolean top-level symbols are also reached with member syntax (`mod.name`)
 ---@field group? string languages sharing a group see each other's symbols (default: the language)
 ---@field keywords? string space separated reserved words, rejected as new names by rename

@@ -436,6 +436,7 @@ return {
     return { paths = info.paths, spaces = info.spaces }
   end,
   ident = '^#?[%a_$\128-\255][%w_$\128-\255]*$',
+  object_members = set('constructor hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString valueOf'),
   member_scopes = { internal_module = 'both' }, -- TS `namespace NS { ... }`: `NS.name`
 
   -- the body of a namespace is the namespace scope itself
