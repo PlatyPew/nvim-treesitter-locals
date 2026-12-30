@@ -52,6 +52,8 @@ One engine: given the index and a map of old to new paths, return the edits, and
 - An absolute import is rewritten only when its written path is anchored at a known root: project
   root, `src/`, the importing file's folder (Python), `lua/` (Lua), or a configured alias.
   Otherwise skip and count. `import logging` must stay when `app/logging.py` is renamed.
+  A folder is no Python root when it has an `__init__.py` or the project imports its modules as
+  `folder.module` or `.module`. A name or module that the found one lacks may be an installed one: skip.
 - Python uses follow: `helper.greet()` after `import helper`. If the new name is already taken in
   that file, write `import new as helper`.
 - Python prefers an installed package to a folder without `__init__.py`, so an import of such a folder

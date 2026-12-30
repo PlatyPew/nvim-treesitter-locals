@@ -180,6 +180,11 @@ rename. It works in projects of which you have opened a supported file.
   when such a folder is renamed, `import folder` and `from folder import name`
   are left and counted. Imports of the files in it are edited, so check them
   if an installed package has a file of the same path.
+- Python modules see each other by bare names only where they are run as
+  scripts. When the project imports a folder's modules as `app.main` or
+  `.main`, `import logging` in that folder is left and counted, also with an
+  `app/logging.py`. Left and counted as well: a name or module the project's
+  own `alembic` does not have (`from alembic import context`).
 - In Lua only `require('a.b')` and `pcall(require, 'a.b')` are seen, not
   `xpcall`, another name for `require`, or a path put together by code.
 - Edited buffers are left unsaved (|:wall|), unless the explorer saves them.

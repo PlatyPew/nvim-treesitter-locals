@@ -340,6 +340,14 @@ local function editable(path)
   return vim.bo[buf].modifiable
 end
 
+-- Files whose import edits were not saved yet: `index.stamp` of the file without them and, once it is
+-- about to move, the text of the buffer. Explorers throw that buffer away.
+local pending = {} ---@type table<string, { stamp: string, lines?: string[] }>
+
+local function note_pending(path)
+  pending[path] = vim.bo[vim.fn.bufadd(path)].modified and { stamp = index.stamp(path) } or nil
+end
+
 --- Rename a file on disk, save it if it has a buffer, and edit the imports of it. Tells the user what
 --- was done.
 ---@param todo tsl.Move every file in it is `editable`
@@ -370,7 +378,9 @@ local function move_file(todo, old, new)
   end
   todo.edits[old] = nil
   apply(todo.edits)
-  ui.moved(vim.tbl_keys(todo.edits), todo, ('Renamed %s to %s on disk, u does not undo that.'):format(ui.short(old), ui.short(new)))
+  local files = vim.tbl_keys(todo.edits)
+  vim.tbl_map(note_pending, files)
+  ui.moved(files, todo, ('Renamed %s to %s on disk, u does not undo that.'):format(ui.short(old), ui.short(new)))
 end
 
 --- Rename the module under `pos` and its file, when the user agrees.
@@ -447,12 +457,13 @@ local answers = {} ---@type table<string, table<string, tsl.Move>>
 -- are right already.
 local written = {} ---@type table<string, string>
 
--- Files whose import edits were not saved yet: `index.stamp` of the file without them and, once it is
--- about to move, the text of the buffer. Explorers throw that buffer away.
-local pending = {} ---@type table<string, { stamp: string, lines?: string[] }>
-
-local function note_pending(path)
-  pending[path] = vim.bo[vim.fn.bufadd(path)].modified and { stamp = index.stamp(path) } or nil
+--- Keep the text of the files with unsaved import edits that are about to move.
+---@param moves table<string, string>
+local function keep_pending(moves)
+  for path in pairs(moved(pending, moves)) do
+    local buf = vim.fn.bufadd(path)
+    pending[path].lines = vim.bo[buf].modified and api.nvim_buf_get_lines(buf, 0, -1, false) or nil
+  end
 end
 
 --- Put unsaved import edits back that were lost with the buffer of a moved file.
@@ -485,16 +496,14 @@ handlers['workspace/willRenameFiles'] = function(_, params, reply)
     return reply({})
   end
   for root, moves in pairs(by_root) do
-    for path in pairs(moved(pending, moves)) do
-      local buf = vim.fn.bufadd(path)
-      pending[path].lines = vim.bo[buf].modified and api.nvim_buf_get_lines(buf, 0, -1, false) or nil
-    end
+    keep_pending(moves)
     index.update(root, function(idx)
       waiting = waiting - 1
       for old in pairs(moves) do
         late = late or not uv.fs_lstat(old)
       end
       if not late then
+        keep_pending(moves) -- again: `follow` may have been busy with the rename before this one
         local todo, known, now = move.edits(idx, moves), moved(idx.files, moves), {}
         for path, list in pairs(todo.edits) do
           -- (explorers throw the buffer of a moved file away: its own imports have to wait)

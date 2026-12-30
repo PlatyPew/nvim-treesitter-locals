@@ -1087,6 +1087,8 @@ describe('imports', function()
         'python: a module the index does not know, in a folder that moves',
         {
           ['p/__init__.py'] = 'from p._version import version\nimport os.path\n',
+          ['p/_version.so'] = '',
+          ['p/_speed.so'] = '',
           ['n/a.py'] = '',
           ['m.py'] = 'import p._speed\np._speed.f\nfrom n._speed import f\n',
         },
@@ -1161,6 +1163,41 @@ describe('imports', function()
     assert.same({}, out)
     assert.equals(1, move.skipped)
 
+    -- modules of a folder that is a package, with or without `__init__.py`, do not see each other by
+    -- their bare names; also when the edits of the explorer are there already
+    for _, dir in ipairs({ 'app', 'src' }) do
+      for _, name in ipairs({ 'logging', 'log' }) do
+        out, move = moved({
+          [dir .. '/logging.py'] = 'import logging\ndef setup(): pass\n',
+          [dir .. '/main.py'] = ('import logging\nfrom %s.%s import setup\n'):format(dir, name),
+          [dir .. '/db.py'] = 'from logging import INFO\n',
+        }, { [dir .. '/logging.py'] = dir .. '/log.py' }, name == 'log')
+        assert.same(name == 'logging' and { [dir .. '/main.py'] = ('import logging\nfrom %s.log import setup\n'):format(dir) } or {}, out)
+        assert.equals(2, move.skipped)
+      end
+    end
+
+    -- names and modules the package does not have: an installed one is meant
+    out, move = moved({
+      ['alembic/__init__.py'] = 'def mine(): pass\n',
+      ['alembic/env.py'] = 'from alembic import context\nfrom alembic.config import Config\nfrom alembic import mine\n',
+      ['redis.py'] = 'def mine(): pass\n',
+      ['m.py'] = 'from redis import Redis\nfrom redis import mine\n',
+    }, { alembic = 'migrations', ['redis.py'] = 'cache.py' })
+    assert.same({
+      ['alembic/env.py'] = 'from alembic import context\nfrom alembic.config import Config\nfrom migrations import mine\n',
+      ['m.py'] = 'from redis import Redis\nfrom cache import mine\n',
+    }, out)
+    assert.equals(3, move.skipped)
+
+    -- nothing is there: what it meant has moved, too, and may be next to the file again
+    for i, files in ipairs({ {}, { ['x/a.ts'] = '', ['x/a.py'] = '' } }) do
+      files['c.ts'], files['c.py'] = "import './a';\n", 'from .a import g\n'
+      out, move = moved(files, { ['c.ts'] = 'x/c.ts', ['c.py'] = 'x/c.py' })
+      assert.same({}, out)
+      assert.equals(i == 1 and 2 or 0, move.skipped)
+    end
+
     -- the new name is taken, or others know the module by the old one
     out, move = moved({
       ['helper.py'] = 'import random\n',
@@ -1215,7 +1252,7 @@ describe('imports', function()
 
     -- a folder without `__init__.py` may be an installed package; files the index does not know
     out, move = moved({
-      ['logging/setup.py'] = '',
+      ['logging/setup.py'] = 'def run(): pass\n',
       ['m.py'] = 'import logging\nlogging.info(1)\nfrom logging import INFO\nfrom logging import setup, INFO\n',
       ['n.py'] = 'from logging.setup import run\n',
       ['p/__init__.py'] = '',
@@ -1299,7 +1336,8 @@ describe('imports', function()
   end)
 
   --- Rename a file as snacks.nvim does, which throws its buffer away. Returns what we told the user.
-  local function explore(client, old, new, unannounced)
+  ---@param hurry? boolean do not wait for what we do after the rename
+  local function explore(client, old, new, unannounced, hurry)
     local told, notify = {}, vim.notify
     vim.notify = function(msg)
       told[#told + 1] = msg
@@ -1310,7 +1348,7 @@ describe('imports', function()
     assert.equals(0, vim.fn.rename(root .. '/' .. old, root .. '/' .. new))
     vim.cmd('silent! bwipeout! ' .. root .. '/' .. old)
     client:notify('workspace/didRenameFiles', renames(old, new))
-    vim.wait(1000, function()
+    vim.wait(hurry and 0 or 1000, function()
       return #told > 0
     end)
     vim.notify = notify
@@ -1366,6 +1404,17 @@ describe('imports', function()
     vim.fn.writefile({ "import './dep'; // new" }, root .. '/x/y/tool.ts')
     assert.matches('Left 1 imports', explore(client, 'x/y/tool.ts', 'x/y/t.ts'))
     assert.equals("import './dep'; // new", text('x/y/t.ts'))
+  end)
+
+  it('keeps the import edits of files that move right after each other', function()
+    local client = served({ ['a.ts'] = '', ['c.ts'] = "import './a';", ['main.ts'] = "import './c';" }, 'main.ts')
+    explore(client, 'a.ts', 'x/a.ts', false, true)
+    explore(client, 'c.ts', 'x/c.ts', false, true)
+    explore(client, 'main.ts', 'x/y/main.ts')
+    vim.wait(1000, function()
+      return text('x/y/main.ts') == "import '../c';"
+    end)
+    assert.same({ "import './a';", "import '../c';" }, { text('x/c.ts'), text('x/y/main.ts') })
   end)
 
   it('edits the imports of a file that moves out of the index', function()
@@ -1539,6 +1588,13 @@ describe('imports', function()
     end
   end)
 
+  it('keeps the import edits of a module rename when the importer moves', function()
+    local client = served({ ['helper.py'] = '', ['p/main.py'] = 'import helper' }, 'p/main.py')
+    press(vim.lsp.buf.rename, 0, 8, 'aid', true)
+    explore(client, 'p', 'q')
+    assert.equals('import aid', text('q/main.py'))
+  end)
+
   it('keeps the renamed file intact under a BufWritePre hook', function()
     for _, opened in ipairs({ false, true }) do
       served({
@@ -1602,6 +1658,7 @@ describe('imports', function()
       { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['p/n/x.py'] = '', ['a.py'] = 'import p.m', ['p/c.py'] = 'from .n import x' }, { 'a.py', 0, 9 }, 'n', 'c.py' },
       { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['p/n/x.py'] = '', ['a.py'] = 'import p.m', ['c.py'] = 'from p import n' }, { 'a.py', 0, 9 }, 'n', 'c.py' },
       { { ['main.py'] = 'import logging', ['app/logging.py'] = '' }, { 'main.py', 0, 8 }, 'log', 'not certain' },
+      { { ['app/main.py'] = 'import logging\nimport app.logging', ['app/logging.py'] = '' }, { 'app/main.py', 0, 8 }, 'log', 'not certain' },
       { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['a.py'] = 'import p.m' }, { 'a.py', 0, 7 }, 'q', 'last part' },
       { { ['p/__init__.py'] = '', ['a.py'] = 'import p' }, { 'a.py', 0, 7 }, 'q', 'folder' },
       { { ['ui/index.ts'] = '', ['a.ts'] = "import './ui';" }, { 'a.ts', 0, 10 }, 'view', 'folder' },

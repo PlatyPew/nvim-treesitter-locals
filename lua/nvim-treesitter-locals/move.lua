@@ -29,6 +29,7 @@ local M = {}
 
 ---@class tsl.MoveView: tsl.Index
 ---@field dirs table<string, true> folders with Python files somewhere below them
+---@field packages table<string, true> see python_packages
 
 ---@class tsl.Mover
 ---@field before tsl.MoveView the project before the move
@@ -50,6 +51,11 @@ local dirname, basename = vim.fs.dirname, vim.fs.basename
 
 local function stem(path)
   return (path:gsub('%.[^./]*$', ''))
+end
+
+--- The path without extension that Python knows a file by; the folder, for a package.
+local function module_path(file)
+  return (file:gsub('%.py$', ''):gsub('/__init__$', ''))
 end
 
 local function inside(dir, path)
@@ -105,6 +111,49 @@ local function python_dirs(root, files)
     end
   end
   return dirs
+end
+
+--- What an import takes out of the module its path names; nil for `import a.b`, `import a.b as c` and
+--- `from a import *`.
+---@param import tsl.Import
+---@return string?
+local function item_of(import)
+  return not import.tail and (import.item or not import.alias and import.name) or nil
+end
+
+--- Folders whose Python modules know each other as `folder.module` or `.module`, by an import of the
+--- project that says so: these modules are not run as scripts, which see each other by bare names.
+---@param files table<string, tsl.FileEntry>
+---@param map fun(path: string): string path after the move: some imports may be edited already
+---@return table<string, true> with the paths before and after the move
+local function python_packages(root, files, map)
+  local pairs_of, out = {}, {}
+  for path, entry in pairs(files) do
+    for _, import in ipairs(langs.group(entry.lang) == 'python' and entry.imports or {}) do
+      local last
+      for name in (import.path .. '.' .. (item_of(import) or '')):gmatch('[^.]+') do
+        if last then
+          pairs_of[last .. '.' .. name] = true
+        end
+        last = name
+      end
+      if import.path:find('^%.') then
+        pairs_of[basename(dirname(path)) .. '.' .. basename(module_path(path))] = true
+      end
+    end
+  end
+  for path, entry in pairs(files) do
+    local old, new = module_path(path), module_path(map(path))
+    while langs.group(entry.lang) == 'python' and inside(root, dirname(old)) do
+      local up, to = dirname(old), map(dirname(old))
+      if pairs_of[basename(up) .. '.' .. basename(old)]
+        or to == dirname(new) and pairs_of[basename(to) .. '.' .. basename(new)] then
+        out[up], out[to] = true, true
+      end
+      old, new = up, to
+    end
+  end
+  return out
 end
 
 --- What `index.resolve` needs of a project, with other paths.
@@ -182,6 +231,8 @@ local function mover(idx, moves, known)
     local readable = same or lang and langs.group(lang) == langs.group(before.files[path].lang)
     return readable and inside(idx.root, new) and new or nil
   end, mapper(undone_undo))
+  before.packages = python_packages(idx.root, before.files, map)
+  after.packages = before.packages
   return { before = before, after = after, map = map, moves = all }
 end
 
@@ -216,6 +267,17 @@ local function itself(mv, at)
   end)
 end
 
+--- Whether there is a file or folder at a path that may lack the extension, for the index does not know
+--- all of them.
+---@param mv tsl.Mover
+local function on_disk(mv, at)
+  return vim.iter({ at, (mv.map(at)) }):any(function(path)
+    return vim.iter(vim.fs.dir(dirname(path))):any(function(name)
+      return name == basename(path) or vim.startswith(name, basename(path) .. '.')
+    end)
+  end)
+end
+
 --- The Python module at a path without extension.
 ---@param project { files: table<string, tsl.FileEntry> }
 ---@return string?
@@ -227,11 +289,6 @@ local function module_at(project, at)
   end
 end
 
---- The path without extension that Python knows a file by; the folder, for a package.
-local function module_path(file)
-  return (file:gsub('%.py$', ''):gsub('/__init__$', ''))
-end
-
 --- The dotted path of `name` in a package.
 local function join(package, name)
   return package .. (package:find('%.$') and '' or '.') .. name
@@ -240,11 +297,14 @@ end
 --- The folders absolute Python imports start at: that of a script, the root and `src/`.
 ---@return (string|false)[]
 local function starts(project, dir)
-  -- (the folder of a module that is in a package is not on the path)
-  return { not project.files[dir .. '/__init__.py'] and dir, project.root, project.root .. '/src' }
+  -- (a folder that is a package is not on the path)
+  local function start(path)
+    return not project.files[path .. '/__init__.py'] and not project.packages[path] and path
+  end
+  return { start(dir), project.root, start(project.root .. '/src') }
 end
 
----@param project { root: string, files: table<string, tsl.FileEntry>, dirs: table<string, true> }
+---@param project { root: string, files: table<string, tsl.FileEntry>, dirs: table<string, true>, packages: table<string, true> }
 ---@param from string importing file
 ---@return tsl.PythonModule
 local function find(project, from, path)
@@ -351,26 +411,23 @@ local function respell_python(mv, from, to, path, target)
   if now.at ~= new or new == moved_to(mv, found) and now.module ~= (module and mv.map(module)) then
     return nil
   end
+  if not module and text ~= path and not on_disk(mv, at) then -- of an installed package, or right already
+    return find(mv.after, to, path).module and path or nil
+  end
   -- only a file tells a folder without `__init__.py` from an installed package
   local certain = found.sure or target or module and module ~= at
   return (certain or text == path) and text or nil
-end
-
---- What an import takes out of the module its path names; nil for `import a.b`, `import a.b as c` and
---- `from a import *`.
----@param import tsl.Import
----@return string?
-local function item_of(import)
-  return not import.tail and (import.item or not import.alias and import.name) or nil
 end
 
 --- What the `__init__.py` of a Python package binds the name of the module at `at` to: 'module' for
 --- that module itself, 'own' for something else, 'star' when `import *` may do either.
 ---@param mv tsl.Mover
 ---@param at string path without extension
+---@param init? string the file to look in, when it is another one
 ---@return 'module'|'own'|'star'|nil
-local function binding(mv, at)
-  local init, name = dirname(at) .. '/__init__.py', basename(at)
+local function binding(mv, at, init)
+  local name = basename(at)
+  init = init or dirname(at) .. '/__init__.py'
   local entry, bound = mv.before.files[init], nil
   for _, sym in ipairs((mv.before.names[name] or {})[init] or {}) do
     -- (an import inside of a function binds nothing in the package)
@@ -419,7 +476,7 @@ local function respell_from(mv, from, to, path, imports)
   local before = mv.before
   local found = find(before, from, path)
   local package = found.at and found.module and (found.module == found.at or basename(found.module) == '__init__.py') and found.at
-  local targets, others, names, modules = {}, false, {}, {}
+  local targets, others, names, modules, foreign = {}, false, {}, {}, false
   for i, import in pairs(imports) do
     local name = item_of(import) --[[@as string]]
     local at = package and package .. '/' .. name
@@ -440,6 +497,10 @@ local function respell_from(mv, from, to, path, imports)
       if at and bound ~= 'own' and itself(mv, at) or not package and may_move(mv, from, join(path, name)) then
         return nil
       end
+      -- a name the module does not have: an installed one of the same name may be meant
+      local place = found.at and path:find('^[^.]') and before.files[found.module or ''] and found.at .. '/' .. name
+      foreign = foreign or place and not binding(mv, place, found.module) and not on_disk(mv, place)
+        and not binding(mv, found.at .. '/__getattr__', found.module)
     end
   end
   local target = only(targets)
@@ -450,6 +511,9 @@ local function respell_from(mv, from, to, path, imports)
   end
   local text = respell_python(mv, from, to, path, target)
   local edited = text and (text ~= path or next(names))
+  if edited and foreign then
+    return nil
+  end
   for name, module in pairs(edited and modules or {}) do
     if find(mv.after, to, join(text, name)).module ~= module then
       return nil
@@ -589,7 +653,11 @@ local function respell(mv, from, to, group, path)
     end
   end
   if not file and #list == 1 then -- nothing the index knows, or several files: the place itself is certain
-    return write(list[1], (mv.map(list[1].at)))
+    local text = write(list[1], (mv.map(list[1].at)))
+    if unknown and text ~= path and not on_disk(mv, list[1].at) then -- what it meant has moved, too
+      return next(index.resolve(mv.after, to, path)) and path or nil
+    end
+    return text
   end
   return not exact and not touched and not path:find('^%.') and path or nil
 end
@@ -601,7 +669,12 @@ end
 function M.target(idx, from, path)
   local group = langs.group(idx.files[from].lang)
   if group == 'python' then
-    local found = find({ root = idx.root, files = idx.files, dirs = python_dirs(idx.root, idx.files) }, from, path)
+    local found = find({
+      root = idx.root,
+      files = idx.files,
+      dirs = python_dirs(idx.root, idx.files),
+      packages = python_packages(idx.root, idx.files, mapper({})),
+    }, from, path)
     local certain = found.at and idx.files[found.module or ''] and not doubtful(idx, from, path, found.module)
     return certain and found.module or nil
   end
