@@ -1,9 +1,10 @@
-# Prebuilt parsers for `parsers = true`.
-#   branch: build all, compare with parsers.json, load the Linux ones.
-#   tag:    the same, then publish.
-#     "release" in parsers.json is this tag    -> the files go into the GitHub release of the tag.
-#     "release" is an older tag (same parsers) -> nothing to upload, users keep downloading from that
-#       release; only check that it still serves exactly the files of parsers.json.
+# Prebuilt parsers for `parsers = true`. They are built only when "release" in parsers.json names a
+# release that is not published yet, so tagging a version with the same parsers builds nothing.
+#   published:     only check that it serves exactly the files of parsers.json. Users of every later
+#                  version keep downloading from it.
+#   not published: build all, compare with parsers.json, load the Linux ones. On the tag of that name
+#                  also publish them. Any other tag fails: its users could not download anything.
+# To build all the same, for example after a change to the build script, run the workflow by hand.
 #
 # This must never cost money: only standard runners (free in a public repository), nothing runs if
 # the repository is private, no artifacts and no cache (storage is billed). Every job builds the
@@ -31,9 +32,55 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 jobs:
+  needed:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build only if the release of parsers.json is not published
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          lock=$PWD/lua/nvim-treesitter-locals/parsers.json
+          release=$(jq -r .release "$lock")
+          draft=$(gh release view "$release" --json isDraft --jq .isDraft 2>&1) || true
+          case $draft in
+            false)
+              mkdir "$RUNNER_TEMP/public"
+              cd "$RUNNER_TEMP/public"
+              jq -r '.sha256 | to_entries[] | .key as $p | .value | to_entries[] | "\(.value)  \(.key)-\($p).so"' "$lock" > SHA256SUMS
+              while read -r _ file; do
+                curl -fsSL --retry 5 --retry-all-errors -O \
+                  "https://github.com/$GITHUB_REPOSITORY/releases/download/$release/$file"
+              done < SHA256SUMS
+              sha256sum -c SHA256SUMS || {
+                echo "::error::parsers.json differs from release $release: set \"release\" to the next tag."
+                exit 1
+              }
+              build=false ;;
+            true | 'release not found')
+              if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$release" ]; then
+                echo "::error::parsers.json names release $release, which is not published."
+                exit 1
+              fi
+              build=true ;;
+            *) echo "$draft"; exit 1 ;;
+          esac
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then build=true; fi
+          echo "Parsers of release $release, build: $build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   test:
     name: test ${{ matrix.platform }}
-    if: github.event.repository.private == false
+    needs: needed
+    if: needs.needed.outputs.build == 'true'
     strategy:
       matrix:
         include:
@@ -73,7 +120,7 @@ jobs:
 
   release:
     needs: test
-    if: github.event.repository.private == false && github.ref_type == 'tag'
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     permissions:
