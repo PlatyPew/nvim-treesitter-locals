@@ -1715,6 +1715,12 @@ function M.definition(bufnr, pos, cb, class)
         defs = follow(idx, file, (via and via.path or occ.recv) .. '::' .. occ.sym.name, true) -- `b` in `crate::b::c`
       end
     end
+    if idx and #defs > 0 and not pack_of(idx, file).merge_exports then
+      -- a method of an interface is no prototype of the others (one next to a body of its own is)
+      vim.list_extend(defs, vim.tbl_filter(function(loc)
+        return loc.vis == 'member' and loc.recv ~= nil and is_function(loc.kind) and loc.group.decl
+      end, decls))
+    end
     for n, loc in ipairs(idx and defs or {}) do
       defs[n] = source_of(idx, loc)
       local on = occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col

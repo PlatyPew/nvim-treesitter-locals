@@ -1866,6 +1866,18 @@ describe('imports', function()
     assert.equals('', implementation(py, 'b.py', 1, 16)) -- of a library
   end)
 
+  it('offers the method of an interface or trait as well, in a call through a variable', function()
+    for file, case in pairs({
+      ['S.java'] = { 'interface S { int m(); }\nclass C implements S { public int m() { return this.m(); } }\nclass M { void f(S s) { s.m(); } }\n', { 2, 26 }, 'S.java:0:18 S.java:1:34', { 1, 52 }, 'S.java:1:34' },
+      ['s.go'] = { 'package s\ntype S interface { M() }\ntype C struct{}\nfunc (c C) M() {}\nfunc f(s S) { s.M() }\n', { 4, 16 }, 's.go:1:19 s.go:3:11' },
+      ['src/lib.rs'] = { 'trait S { fn m(&self); }\nstruct C;\nimpl S for C { fn m(&self) { self.m() } }\nfn f(s: &dyn S) { s.m(); }\n', { 3, 20 }, 'lib.rs:0:13 lib.rs:2:18', { 2, 34 }, 'lib.rs:2:18' },
+    }) do
+      project({ [file] = case[1] })
+      assert.equals(case[3], fmt(await(symbols.definition, open(file), case[2])))
+      assert.equals(case[5], case[4] and fmt(await(symbols.definition, open(file), case[4])))
+    end
+  end)
+
   it('goes from a typedef without a body to the struct it names', function()
     for _, ext in ipairs({ 'c', 'cpp' }) do
       project({
