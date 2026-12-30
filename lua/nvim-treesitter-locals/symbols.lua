@@ -2684,6 +2684,26 @@ local function declared(idx, types, file)
   return sorted(out, file)
 end
 
+--- The `impl` blocks of traits (Rust).
+---@param idx tsl.Index
+---@param traits table<tsl.Type, true>
+---@param file string listed first
+---@return tsl.Location[]
+local function impls_of(idx, traits, file)
+  local out, _, resolve = {}, types_of(idx)
+  for path, entry in pairs(idx.files) do
+    for name, bases in pairs(entry.bases) do
+      for _, impl in ipairs(bases.impls or {}) do
+        local row, col = impl.scope[1], impl.scope[2]
+        out[#out + 1] = vim.iter(resolve(path, impl.trait)):any(function(trait)
+          return traits[trait]
+        end) and { file = path, row = row, col = col, end_col = col + #'impl', name = name, kind = 'class', vis = 'file', def = true } or nil
+      end
+    end
+  end
+  return sorted(out, file)
+end
+
 --- The types the name under `pos` stands for.
 ---@param bufnr integer
 ---@param pos integer[]
@@ -2757,14 +2777,15 @@ function M.subtypes(bufnr, pos, cb)
   hierarchy(bufnr, pos, 'subs', cb)
 end
 
---- What implements the symbol under `pos`: every subtype of a type, or the methods of that name in the
---- subtypes of the one a method belongs to. Without any, the symbol itself where it has a body.
+--- What implements the symbol under `pos`: the `impl` blocks of a trait, every subtype of another type, or
+--- the methods of that name in the subtypes of the one a method belongs to. Without any, the symbol itself where it has a body.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.implementation(bufnr, pos, cb)
-  linked(bufnr, pos, function(occ, _, locs, idx, links)
+  linked(bufnr, pos, function(occ, analysis, locs, idx, links)
     local file = index.path(bufnr)
+    local rust = analysis and analysis.lang == 'rust'
     local function reply(found, all)
       if #found > 0 then
         return cb(found)
@@ -2780,18 +2801,22 @@ function M.implementation(bufnr, pos, cb)
         cb(sorted(out, file))
       end)
     end
-    local function is_method(loc)
-      return real_def(loc) and loc.vis == 'member' and is_function(loc.kind) and loc.recv ~= nil
-    end
-    local methods = vim.tbl_filter(is_method, locs or {})
-    if not occ or not idx or not links or #methods == 0 then
-      return types_at(bufnr, pos, function(types, all)
+    local function by_type()
+      types_at(bufnr, pos, function(types, all)
         local out = {}
         for type in pairs(types) do
           reach(type, 'subs', out)
         end
-        reply(all and declared(all, out, file) or {}, all)
+        local impls = all and impls_of(all, types, file) or {}
+        reply(#impls > 0 and impls or all and declared(all, out, file) or {}, all)
       end)
+    end
+    local function is_method(loc) -- Rust: or a type or constant
+      return real_def(loc) and loc.vis == 'member' and (rust or is_function(loc.kind)) and loc.recv ~= nil
+    end
+    local methods = vim.tbl_filter(is_method, locs or {})
+    if not occ or not idx or not links or #methods == 0 then
+      return by_type()
     end
 
     local _, resolve = types_of(idx)
@@ -2804,7 +2829,7 @@ function M.implementation(bufnr, pos, cb)
     for _, group in pairs(links.groups) do
       for _, loc in ipairs(group.member and not group.private and group.defs or {}) do
         local supers = {}
-        if is_method(loc) and idx.files[loc.file].lang == 'rust' then
+        if is_method(loc) and rust then
           -- the traits of a type may have methods of one name: only the `impl` around it tells
           supers = traits_around(idx, resolve, loc)
         elseif is_method(loc) then
@@ -2814,6 +2839,9 @@ function M.implementation(bufnr, pos, cb)
         end
         out[#out + 1] = meet(supers, targets) and loc or nil
       end
+    end
+    if rust and #out == 0 then -- a trait in an inline module is a member of that
+      return by_type()
     end
     reply(sorted(out, file))
   end, true)

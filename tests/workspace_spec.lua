@@ -530,7 +530,7 @@ local IMPORTS = {
     "sq.rs:1:37",
   },
   {
-    "rust: a trait is implemented by types, not by the parameter of a blanket impl",
+    "rust: a trait is implemented by its impl blocks, wherever the types are",
     {
       ["src/lib.rs"] = "mod shape;\nmod sq;\nmod ext;\n",
       ["src/shape.rs"] = "pub trait Shape {}\nimpl<T: Copy> Shape for T {}\n",
@@ -538,7 +538,15 @@ local IMPORTS = {
       ["src/ext.rs"] = "use crate::shape::Shape;\nuse crate::sq::Sq;\nimpl Shape for Sq {}\nimpl Shape for String {}\n",
     },
     "src/shape.rs", 0, 10, "implementation",
-    "ext.rs:3:15 sq.rs:0:11",
+    "ext.rs:2:0 ext.rs:3:0 shape.rs:1:0",
+  },
+  {
+    "rust: a type of a trait is implemented by those in its impl blocks, not in others",
+    {
+      ["src/lib.rs"] = "trait T { type Out; const N: i32; }\ntrait O { type Out; }\nstruct A;\nimpl T for A { type Out = A; const N: i32 = 1; }\nimpl O for A { type Out = A; }\n",
+    },
+    "src/lib.rs", 0, 15, "implementation",
+    "lib.rs:3:20",
   },
   {
     "java: a base class written with its package is that one, whatever class has the name here",

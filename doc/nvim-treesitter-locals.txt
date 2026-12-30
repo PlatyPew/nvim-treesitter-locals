@@ -405,17 +405,18 @@ leaves them alone and tells you how many.
   counts, not only calls.
 - Implementation and type hierarchy follow the base classes, interfaces and
   traits that declarations name, in C++, Java, JavaScript, Python, Rust and
-  TypeScript. Implementation lists subtypes however far down, type hierarchy
-  one level at a time. What has none is its own implementation: the body, not
-  a prototype. Methods are matched by name only, overloads too; a
-  field set in a subclass is not listed. For `obj.name` with an unknown `obj`
-  the overrides of every candidate are. Types of one name in the same file
-  count as one. Bases outside the project, anonymous classes in Java, and the
-  implicit interfaces of Go are not found. Nor is a base class named through
-  an alias made in the code (`using Al = Base;`, `typedef`, `type Al = Base`,
-  `Al = Base`); an alias made in an import works. Nor one taken from a call
-  (`require('./a').Base`) or, in Python, from a module inside a package
-  (`pkg.mod.Base`); a rename counts the methods of such classes.
+  TypeScript. Implementation lists subtypes however far down, for a trait its
+  `impl` blocks instead, type hierarchy one level at a time. What has none is
+  its own implementation: the body, not a prototype. Methods are matched by
+  name only, overloads too; a field set in a subclass is not listed. For
+  `obj.name` with an unknown `obj` the overrides of every candidate are. Types
+  of one name in the same file count as one. Bases outside the project,
+  anonymous classes in Java, and the implicit interfaces of Go are not found.
+  Nor is a base class named through an alias made in the code (`using Al =
+  Base;`, `typedef`, `type Al = Base`, `Al = Base`); an alias made in an
+  import works. Nor one taken from a call (`require('./a').Base`) or, in
+  Python, from a module inside a package (`pkg.mod.Base`); a rename counts the
+  methods of such classes.
 - Signature help shows the text of the declaration. Among overloads it
   picks the one that takes as many arguments as are written; types are not
   compared. A call that creates an object shows the constructor. Calls through
