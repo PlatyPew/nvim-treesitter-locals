@@ -164,20 +164,25 @@ supports that request, so results are never duplicated.
 
 Keys of the `keymaps` option. Each maps a key of your choice, buffer-locally:
 
-  `goto_definition`       Go to definition (LSP, treesitter fallback)
-  `goto_definition_ts`    Go to definition (treesitter only)
-  `goto_declaration`      Go to declaration (prototype, or the import)
-  `goto_next_usage`       Next usage in the buffer (wraps around)
-  `goto_previous_usage`   Previous usage in the buffer (wraps around)
-  `smart_rename`          Rename symbol (LSP, treesitter fallback)
-  `smart_rename_ts`       Rename symbol (treesitter only)
-  `goto_implementation`   List all usages, definitions excluded
-  `find_references_xref`  List all occurrences, definitions included
-  `signature_help`        Signature of the call around the cursor (normal and
-                        insert mode)
-  `extract_variable`      Extract the selected expression into a variable
-                        (visual mode)
-  `inline_variable`       Replace the variable under the cursor by its value
+  `goto_definition`          Go to definition (LSP, treesitter fallback)
+  `goto_definition_ts`       Go to definition (treesitter only)
+  `goto_declaration`         Go to declaration: prototype, or the import (LSP,
+                           treesitter fallback)
+  `goto_declaration_ts`      Go to declaration (treesitter only)
+  `goto_next_usage`          Next usage in the buffer (wraps around)
+  `goto_previous_usage`      Previous usage in the buffer (wraps around)
+  `smart_rename`             Rename symbol (LSP, treesitter fallback)
+  `smart_rename_ts`          Rename symbol (treesitter only)
+  `goto_implementation`      List all usages, definitions excluded
+  `find_references_xref`     List all occurrences, definitions included (LSP,
+                           treesitter fallback)
+  `find_references_xref_ts`  List all occurrences (treesitter only)
+  `signature_help`           Signature of the call around the cursor, normal and
+                           insert mode (LSP, treesitter fallback)
+  `signature_help_ts`        Signature (treesitter only)
+  `extract_variable`         Extract the selected expression into a variable
+                           (visual mode)
+  `inline_variable`          Replace the variable under the cursor by its value
 
 No keys are set by default. With `lsp = true` Neovim's own keys already cover
 rename, references, code actions (extract and inline), hover and signature
@@ -277,7 +282,11 @@ navigation.goto_definition_ts({bufnr})
     Go to definition (treesitter only).
 
 navigation.goto_declaration({bufnr})
-    Go to declaration.
+    Go to declaration: a language server when one is attached, treesitter
+    otherwise.
+
+navigation.goto_declaration_ts({bufnr})
+    Go to declaration (treesitter only).
 
 navigation.goto_next_usage({bufnr})
 navigation.goto_previous_usage({bufnr})
@@ -287,7 +296,11 @@ navigation.goto_implementation({bufnr})
     List all usages, definitions excluded.
 
 xref.find_references({bufnr})
-    List all occurrences, definitions included.
+    List all occurrences, definitions included: a language server when one is
+    attached, treesitter otherwise.
+
+xref.find_references_ts({bufnr})
+    List all occurrences (treesitter only).
 
 rename.smart_rename({bufnr})               *nvim-treesitter-locals.smart_rename()*
     Rename: a language server when one is attached, treesitter otherwise.
@@ -305,7 +318,11 @@ refactor.inline_variable({bufnr}, {pos})
     its value and delete its declaration.
 
 signature.signature_help()
-    Show the signature of the call around the cursor.
+    Show the signature of the call around the cursor: a language server when
+    one is attached, treesitter otherwise.
+
+signature.signature_help_ts()
+    Show the signature (treesitter only).
 
 highlight.enable({bufnr})
 highlight.disable({bufnr})

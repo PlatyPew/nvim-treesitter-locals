@@ -16,14 +16,17 @@ local M = {}
 ---@class NvimTreesitterLocalsKeymaps
 ---@field goto_definition? string|false Go to definition (LSP -> treesitter fallback)
 ---@field goto_definition_ts? string|false Go to definition (treesitter only)
----@field goto_declaration? string|false Go to declaration (prototype or import)
+---@field goto_declaration? string|false Go to declaration, a prototype or import (LSP -> treesitter fallback)
+---@field goto_declaration_ts? string|false Go to declaration (treesitter only)
 ---@field goto_next_usage? string|false Next usage (wraps around)
 ---@field goto_previous_usage? string|false Previous usage (wraps around)
 ---@field smart_rename? string|false Rename symbol (LSP -> treesitter fallback)
 ---@field smart_rename_ts? string|false Rename symbol (treesitter only)
 ---@field goto_implementation? string|false List all usages
----@field find_references_xref? string|false List all occurrences, definitions included
----@field signature_help? string|false Show the signature of the call around the cursor (normal and insert mode)
+---@field find_references_xref? string|false List all occurrences, definitions included (LSP -> treesitter fallback)
+---@field find_references_xref_ts? string|false List all occurrences (treesitter only)
+---@field signature_help? string|false Show the signature of the call around the cursor, normal and insert mode (LSP -> treesitter fallback)
+---@field signature_help_ts? string|false Show the signature (treesitter only)
 ---@field extract_variable? string|false Extract the selected expression into a variable (visual mode)
 ---@field inline_variable? string|false Replace the variable under the cursor by its value
 
@@ -43,13 +46,16 @@ local keymap_actions = {
   goto_definition = { 'navigation', 'goto_definition', 'Go to definition' },
   goto_definition_ts = { 'navigation', 'goto_definition_ts', 'Go to definition (treesitter)' },
   goto_declaration = { 'navigation', 'goto_declaration', 'Go to declaration' },
+  goto_declaration_ts = { 'navigation', 'goto_declaration_ts', 'Go to declaration (treesitter)' },
   goto_next_usage = { 'navigation', 'goto_next_usage', 'Next usage' },
   goto_previous_usage = { 'navigation', 'goto_previous_usage', 'Previous usage' },
   smart_rename = { 'rename', 'smart_rename', 'Smart rename' },
   smart_rename_ts = { 'rename', 'smart_rename_ts', 'Smart rename (treesitter)' },
   goto_implementation = { 'navigation', 'goto_implementation', 'Go to implementation' },
   find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },
+  find_references_xref_ts = { 'xref', 'find_references_ts', 'Find references (treesitter)' },
   signature_help = { 'signature', 'signature_help', 'Signature help', { 'n', 'i' } },
+  signature_help_ts = { 'signature', 'signature_help_ts', 'Signature help (treesitter)', { 'n', 'i' } },
   extract_variable = { 'refactor', 'extract_variable', 'Extract variable', 'x' },
   inline_variable = { 'refactor', 'inline_variable', 'Inline variable' },
 }

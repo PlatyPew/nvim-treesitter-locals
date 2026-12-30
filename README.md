@@ -34,20 +34,20 @@ With any other plugin manager, pass the same `opts` table to `require("nvim-tree
 
 No keys are set by default. Give any of these a key in `keymaps`:
 
-| Name                   | Description                                                     |
-| ---------------------- | --------------------------------------------------------------- |
-| `goto_definition`      | Go to definition (language server if attached, else Treesitter) |
-| `goto_definition_ts`   | Go to definition (Treesitter only)                              |
-| `goto_declaration`     | Go to declaration (prototype, or the import)                    |
-| `goto_next_usage`      | Next usage in the buffer                                        |
-| `goto_previous_usage`  | Previous usage in the buffer                                    |
-| `smart_rename`         | Rename (language server if attached, else Treesitter)           |
-| `smart_rename_ts`      | Rename (Treesitter only)                                        |
-| `goto_implementation`  | List all usages, without definitions                            |
-| `find_references_xref` | List all usages and definitions                                 |
-| `signature_help`       | Show the signature of the current call (normal and insert mode) |
-| `extract_variable`     | Extract the selection into a variable (visual mode)             |
-| `inline_variable`      | Replace the variable under the cursor by its value              |
+| Name                     | Description                                                     |
+| ------------------------ | --------------------------------------------------------------- |
+| `goto_definition` *      | Go to definition                                                |
+| `goto_declaration` *     | Go to declaration (prototype, or the import)                    |
+| `goto_next_usage`        | Next usage in the buffer                                        |
+| `goto_previous_usage`    | Previous usage in the buffer                                    |
+| `smart_rename` *         | Rename                                                          |
+| `goto_implementation`    | List all usages, without definitions                            |
+| `find_references_xref` * | List all usages and definitions                                 |
+| `signature_help` *       | Show the signature of the current call (normal and insert mode) |
+| `extract_variable`       | Extract the selection into a variable (visual mode)             |
+| `inline_variable`        | Replace the variable under the cursor by its value              |
+
+\* Uses a language server when one that supports it is attached, Treesitter otherwise. Add `_ts` to the name (`goto_definition_ts`) to always use Treesitter.
 
 A rename can change many files. It leaves the buffers unsaved, so review them and write with `:wall`.
 

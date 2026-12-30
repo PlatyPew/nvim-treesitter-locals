@@ -30,13 +30,25 @@ function M.goto_definition(bufnr)
 end
 
 --- Go to the declaration of the symbol under the cursor: its prototype, or the import that
---- brings it into the file.
+--- brings it into the file (treesitter only).
 ---@param bufnr? integer
-function M.goto_declaration(bufnr)
+function M.goto_declaration_ts(bufnr)
   bufnr = resolve(bufnr)
   symbols.declaration(bufnr, symbols.cursor(bufnr), function(locs)
     ui.show(locs, 'Declaration')
   end)
+end
+
+--- Go to the declaration of the symbol under the cursor: a language server when one is
+--- attached, treesitter otherwise.
+---@param bufnr? integer
+function M.goto_declaration(bufnr)
+  bufnr = resolve(bufnr)
+  if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/declaration') then
+    vim.lsp.buf.declaration()
+  else
+    M.goto_declaration_ts(bufnr)
+  end
 end
 
 --- List every usage of the symbol under the cursor (definitions excluded), across the project

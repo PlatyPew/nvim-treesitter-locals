@@ -403,6 +403,53 @@ describe('workspace', function()
     assert.equals(root, roots[1])
   end)
 
+  it('asks a language server first, and treesitter when none is attached', function()
+    local actions = {
+      ['textDocument/declaration'] = { 'navigation', 'goto_declaration' },
+      ['textDocument/references'] = { 'xref', 'find_references' },
+      ['textDocument/signatureHelp'] = { 'signature', 'signature_help' },
+    }
+    local buf, asked, fell_back = open('b.lua'), {}, {}
+    local id = vim.lsp.start({
+      name = 'navigates', -- a client of the same name would be reused
+      cmd = function()
+        return {
+          request = function(method, _, cb)
+            asked[method] = true
+            cb(nil, method == 'initialize' and {
+              capabilities = { declarationProvider = true, referencesProvider = true, signatureHelpProvider = {} },
+            } or nil)
+            return true, 1
+          end,
+          notify = function() end,
+          is_closing = function() end,
+          terminate = function() end,
+        }
+      end,
+    }, { bufnr = buf })
+    local function run_all()
+      for method, action in pairs(actions) do
+        local mod = require('nvim-treesitter-locals.' .. action[1])
+        local original = mod[action[2] .. '_ts']
+        mod[action[2] .. '_ts'] = function()
+          fell_back[method] = true
+        end
+        mod[action[2]]()
+        mod[action[2] .. '_ts'] = original
+      end
+    end
+    run_all()
+    assert.same({}, fell_back)
+    for method in pairs(actions) do
+      assert.is_true(asked[method], method)
+    end
+    vim.lsp.buf_detach_client(buf, id)
+    run_all()
+    for method in pairs(actions) do
+      assert.is_true(fell_back[method], method)
+    end
+  end)
+
   it('jumps to definitions in other files', function()
     local buf = open('b.lua')
     assert.equals('a.lua:1:11', fmt(await(symbols.definition, buf, { 2, 8 })))
