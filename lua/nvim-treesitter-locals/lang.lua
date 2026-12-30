@@ -46,8 +46,9 @@
 ---@field query? string extra query using the `@local.*` capture names, run after the stock one;
 ---  `@local.references` makes one of every word in a node (a type written as a string)
 ---@field query_newer? string patterns added to `query` when the parser is new enough for them
----@field words? fun(node: TSNode, str: string, source: integer|string): string `str`, the text of a node
----  captured as `@local.references`, with blanks for every byte that belongs to no name in it (default: no strings)
+---@field words? fun(node: TSNode, str: string, source: integer|string): string, table<string, true>? `str`, the text of a node
+---  captured as `@local.references`, with blanks for every byte that belongs to no name in it (default: no strings),
+---  and the names that would mean something else in there (see tsl.Occ.given)
 ---@field imports? string query for imports: `@import.path` captures the module (`a.b`, `./a/b.js`,
 ---  `a::b`), optional `@import.name` captures in the same match are the names it is bound to in
 ---  this file (an alias, or the imported names), optional `@import.item` the original name of a

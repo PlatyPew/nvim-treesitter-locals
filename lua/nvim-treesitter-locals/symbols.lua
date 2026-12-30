@@ -1785,6 +1785,13 @@ end
 ---@return boolean
 local function captures(analysis, locs, sym, new_name)
   local scope = sym and sym.scope
+  for _, occ in ipairs(analysis.occs) do
+    for _, loc in ipairs(occ.given and occ.given[new_name] and locs or {}) do
+      if loc.row == occ.row and loc.col == occ.col then
+        return true -- `println!("{x} {y}", y = 1)`: `{x}` would become the argument
+      end
+    end
+  end
   for _, other in ipairs(analysis.symbols) do
     if other.name == new_name and (not other.ns or other.ns == (sym and sym.ns)) then
       local inner = other.scope and not (scope and scope[1] == other.scope[1] and scope[2] == other.scope[2])

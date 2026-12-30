@@ -2037,6 +2037,21 @@ describe('imports', function()
     end
   end)
 
+  it('refuses to give a variable in a format string the name of an argument there (Rust)', function()
+    for _, case in ipairs({
+      { 'let x = 1; println!("{x} {y}", y = 2);' },
+      { 'let x = 1; println!("{:x$} {y}", 0, y = 2);' },
+      { 'let x = 1; println!("{}", y = 2); println!("{x}");', 'a.rs:0:13 a.rs:0:54' }, -- an argument of another macro
+    }) do
+      project({ ['a.rs'] = 'fn f() { ' .. case[1] .. ' }\n' })
+      local err, locs = await(symbols.rename, open('a.rs'), { 0, 13 }, 'y')
+      assert.equals(case[2] or '"y" is already used in the same scope', err or fmt(locs))
+      vim.cmd('silent! %bwipeout!')
+    end
+    project({ ['a.rs'] = 'pub const FOO: u8 = 1;\n', ['b.rs'] = 'use crate::a::FOO;\nfn f() { println!("{FOO} {BAR}", BAR = 2); }\n' })
+    assert.matches('"BAR" is already used in the same scope in .*b.rs', (await(symbols.rename, open('a.rs'), { 0, 10 }, 'BAR')))
+  end)
+
   it('reads .ts files where Neovim (before 0.11.5) has no filetype for the name alone', function()
     local index, match = require('nvim-treesitter-locals.index'), vim.filetype.match
     project({ ['i.ts'] = 'export function mk() {}\n', ['u.ts'] = "import { mk } from './i';\nmk();\n" })

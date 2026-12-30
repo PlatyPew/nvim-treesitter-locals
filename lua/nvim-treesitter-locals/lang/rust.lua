@@ -128,7 +128,7 @@ end
 
 --- The text of a string in the arguments of a macro with blanks around the variables it captures: `x`
 --- and `w` in `"{x:>w$}"`.
----@return string
+---@return string, table<string, true>? given the names of arguments: `y` in `println!("{x} {y}", y = 1)`
 local function captured(node, str, source)
   if not str:find('{[%a_\128-\255]') and not str:find('$', 1, true) then
     return '' -- by far the most common
@@ -180,7 +180,7 @@ local function captured(node, str, source)
       add(spec_at + from - 1, count)
     end
   end
-  return table.concat(out)
+  return table.concat(out), given
 end
 
 --- `(#use-path! @path)`: the path as it is written at the top of the file, with what stands in front of

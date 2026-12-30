@@ -41,6 +41,7 @@ local M = {}
 ---@field virtual? boolean see tsl.DefRule
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 ---@field embed? string see tsl.RefRule
+---@field given? table<string, true> a name in a format string: the names of arguments, which it cannot be renamed to
 ---@field ns? string the namespace asked for, of a name found without it: `mod` for the `a` of `a::b`,
 ---  which is no function though `use x::a` may bring in one as well
 
@@ -418,7 +419,11 @@ function M.analyze(root, source, lang, part)
     local row, col, s = node:range(true)
     local whole = ts.get_node_text(node, source)
     -- strings in it are no names; behind a dot stands a member of something unknown
-    local text = pack.words and pack.words(node, whole, source) or whole:gsub('(["\']).-%1', function(str)
+    local text, given
+    if pack.words then
+      text, given = pack.words(node, whole, source)
+    end
+    text = text or whole:gsub('(["\']).-%1', function(str)
       return (' '):rep(#str)
     end)
     local line, newline = 1, whole:find('\n', 1, true)
@@ -429,7 +434,7 @@ function M.analyze(root, source, lang, part)
       end
       if not langs.is_keyword(pack, name) then
         local from, start = s + at - 1, col + at - line
-        items[#items + 1] = { node = node, row = row, col = start, end_col = start + #name, s = from, e = from + #name, name = name }
+        items[#items + 1] = { node = node, row = row, col = start, end_col = start + #name, s = from, e = from + #name, name = name, given = given }
       end
     end
   end
@@ -480,7 +485,7 @@ function M.analyze(root, source, lang, part)
   --- `owner`: see tsl.RefRule.key
   local function add_occ(sym, item, def, reach, owner)
     local occ = reach or {}
-    occ.row, occ.col, occ.end_col, occ.sym = item.row, item.col, item.end_col, sym
+    occ.row, occ.col, occ.end_col, occ.sym, occ.given = item.row, item.col, item.end_col, sym, item.given
     if def then
       occ.def, occ.decl, occ.range, occ.private = true, def.decl or nil, def.range, def.private or nil
       occ.virtual = def.virtual
