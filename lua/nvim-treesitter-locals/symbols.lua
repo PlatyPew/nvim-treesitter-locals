@@ -206,18 +206,58 @@ end
 
 local locate
 
---- Memoize `fn(idx, a, b, ...)` until a file of the index changes.
+---@class tsl.Lookup an answer of `cached`, or one being worked out
+---@field at integer place among the lookups under way
+---@field low number the outermost lookup under way it had to do without (a cycle); its own `at` when only itself
+---@field cut? integer depth it was asked at, when MAX_DEPTH ended it early
+---@field places tsl.Place[]
+---@field external? boolean
+
+--- Memoize `fn(idx, a, b, depth)` until a file of the index changes. Barrel files that export their own
+--- importers again make cycles: what is found inside one lacks what the lookups around it have yet to
+--- find, so it is kept only until they are done. `partial`: this is such an answer.
+-- ponytail: every file of a cycle goes round it once per name, which shows when hundreds of headers
+-- include each other in circles; solving a cycle as a whole would do it in one go.
+---@return fun(idx: tsl.Index, a: string, b: string|integer, depth?: integer): tsl.Place[], boolean? external, boolean? partial
 local function cached(kind, fn)
   return function(idx, a, b, depth)
+    depth = (depth or 0) + 1
     idx.links = idx.links or {}
+    local links = idx.links
+    links.open, links.partial = links.open or {}, links.partial or {}
+    local open, partial = links.open, links.partial
     local key = kind .. '\0' .. a .. '\0' .. b
-    local hit = idx.links[key]
-    if not hit then
-      idx.links[key] = {} -- a cycle finds nothing
-      hit = { fn(idx, a, b, (depth or 0) + 1) }
-      idx.links[key] = hit
+    local hit = links[key] ---@type tsl.Lookup?
+    if not hit or hit.cut and hit.cut > depth and open[hit.at] ~= hit then
+      local first = #partial + 1
+      hit = { at = #open + 1, low = math.huge, places = {} } -- a cycle finds nothing
+      links[key], open[hit.at] = hit, hit
+      local places, external = fn(idx, a, b, depth)
+      open[hit.at] = nil
+      local seen = {}
+      for _, place in ipairs(places) do -- the ways round a cycle lead to the same places
+        local id = table.concat({ place.file, place.name or '', place.owner or '', place.mod or '', tostring(place.loose), tostring(place.star) }, '\0')
+        hit.places[#hit.places + 1] = not seen[id] and place or nil
+        seen[id] = true
+      end
+      hit.external = external
+      hit.cut = (hit.cut or depth > MAX_DEPTH) and depth or nil
+      if hit.low < hit.at then
+        partial[#partial + 1] = key
+      else
+        hit.low = math.huge
+        for i = #partial, first, -1 do
+          links[partial[i]], partial[i] = nil, nil
+        end
+      end
     end
-    return hit[1] or {}, hit[2]
+    local low = open[hit.at] == hit and hit.at or hit.low
+    local around = open[#open]
+    if around then
+      around.low = math.min(around.low, low)
+      around.cut = around.cut or hit.cut
+    end
+    return hit.places, hit.external, low < math.huge
   end
 end
 
@@ -296,9 +336,9 @@ locate = cached('locate', function(idx, file, i, depth)
         end
       end
     elseif want and want ~= mod then
-      local found = find(idx, path, want, depth)
+      local found, _, partial = find(idx, path, want, depth)
       -- a name the module does not have is one for the module itself (`local m = require('mod')`)
-      vim.list_extend(places, #found > 0 and found or { { file = path, mod = mod } })
+      vim.list_extend(places, (#found > 0 or partial) and found or { { file = path, mod = mod } })
     else
       -- the module and what is imported from it have the same name: `from approx import approx`, or
       -- `local cache = require('cache')`. When the path ends in the name it is the module (`mod x;`),

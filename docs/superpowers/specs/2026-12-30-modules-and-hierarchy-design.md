@@ -104,7 +104,8 @@ Then:
 - LSP: `textDocument/implementation`, `prepareTypeHierarchy`, `typeHierarchy/supertypes` and
   `subtypes` (direct ones). An item's `range` starts at the name.
 - Known limits, documented: same-named classes in one file are merged; methods of one Rust type
-  from different traits must not be mixed up, or the limit is stated.
+  from different traits must not be mixed up, or the limit is stated; a base class named through an
+  alias made in the code (`using Al = Base;`, `Al = Base`) is not followed, one made in an import is.
 
 ## Tests
 
