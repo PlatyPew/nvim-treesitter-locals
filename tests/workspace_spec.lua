@@ -535,6 +535,15 @@ local IMPORTS = {
     "a.ts:0:9 a.ts:2:0 main.ts:0:16",
   },
   {
+    "typescript: a key of a literal with a type is no other definition of the property",
+    {
+      ["cfg.ts"] = "export interface Config { port: number; db: { url: string } }\nconst d: Config = { port: 2, db: { url: '' } };\n",
+      ["a.ts"] = "import { Config } from './cfg';\nexport const a: Config = { port: 1, db: { url: '' } };\na.port;\nconst port = 3;\nconst b: Config = { port };\n",
+    },
+    "a.ts", 2, 2, "definition",
+    "cfg.ts:0:26",
+  },
+  {
     "typescript: a malformed config counts as none",
     {
       ["tsconfig.json"] = '{ "compilerOptions": { "paths": 5 } }',

@@ -39,6 +39,7 @@ local M = {}
 ---@field private? true a member no other file can reach
 ---@field loose? true see tsl.DefRule and tsl.RefRule
 ---@field virtual? boolean see tsl.DefRule
+---@field sets? boolean see tsl.DefRule
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 ---@field embed? string see tsl.RefRule
 ---@field given? table<string, true> a name in a format string: the names of arguments, which it cannot be renamed to
@@ -477,10 +478,10 @@ function M.analyze(root, source, lang, part)
   local owner_id ---@type fun(name: string, scope: table, pos: integer): string?
 
   --- `{ x }` in JavaScript defines the member `x` like `{ x: x }`: what is known about it.
-  local function key_of_literal(item, owner)
+  local function key_of_literal(item, rule)
     local row, col = item.node:parent():start()
-    local recv = owner or '@' .. row .. ':' .. col -- a literal without a name
-    return { def = true, range = decl_range(item.node), recv = recv, own = owner_id(recv, item.scope, item.s) }
+    local recv = rule and rule.key or '@' .. row .. ':' .. col -- a literal without a name
+    return { def = true, range = decl_range(item.node), recv = recv, own = owner_id(recv, item.scope, item.s), sets = rule and rule.sets }
   end
 
   local function new_symbol(name, kind, vis, ns)
@@ -489,13 +490,13 @@ function M.analyze(root, source, lang, part)
     return sym
   end
 
-  --- `owner`: see tsl.RefRule.key
-  local function add_occ(sym, item, def, reach, owner)
+  ---@param rule? tsl.RefRule
+  local function add_occ(sym, item, def, reach, rule)
     local occ = reach or {}
     occ.row, occ.col, occ.end_col, occ.sym, occ.given = item.row, item.col, item.end_col, sym, item.given
     if def then
       occ.def, occ.decl, occ.range, occ.private = true, def.decl or nil, def.range, def.private or nil
-      occ.virtual = def.virtual
+      occ.virtual, occ.sets = def.virtual, def.sets
       -- same-named members can be different things (`M.get` a function, `{ get = 1 }` a field)
       occ.kind = def.kind ~= sym.kind and def.kind or nil
       sym.defs[#sym.defs + 1] = occ
@@ -505,7 +506,7 @@ function M.analyze(root, source, lang, part)
     occs[#occs + 1] = occ
     bound[item.s] = sym
     if shorthand and not item.exported and sym.vis ~= 'member' and is_shorthand(item.node) then
-      shorts[#shorts + 1] = { occ, item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, owner) or nil }
+      shorts[#shorts + 1] = { occ, item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, rule) or nil }
     end
     return occ
   end
@@ -727,7 +728,7 @@ function M.analyze(root, source, lang, part)
     local is_member = rule.member or rule.member == nil and MEMBER_NODES[item.node:type()]
     if is_member or (bind.member and rule.member ~= false) then
       local sym = member_symbol(name, kind, rule.ns)
-      def.private, def.virtual = rule.private, rule.virtual
+      def.private, def.virtual, def.sets = rule.private, rule.virtual, rule.sets
       local reach = reached(item, rule.recv)
       if not reach.left then
         local body = is_owner(bind)
@@ -807,7 +808,7 @@ function M.analyze(root, source, lang, part)
       if rule.range then
         reach.range, reach.kind, reach.decl = decl_range(rule.range, true), rule.kind, rule.decl or nil
       end
-      return add_occ(sym, item, nil, reach, rule.key)
+      return add_occ(sym, item, nil, reach, rule)
     end
     if implicit and rule.range and item.scope ~= root_scope and enclosing_owner(item.scope) ~= name then
       -- the body of a constructor outside of its class; the `A` of `A::A` may have asked already

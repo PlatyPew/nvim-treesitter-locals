@@ -240,7 +240,7 @@ function M.shared(sym, path, lang)
 end
 
 local KEPT = {
-  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot', 'loose', 'virtual',
+  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot', 'loose', 'virtual', 'sets',
 }
 
 --- The index entry for an analysis: its workspace-relevant part, detached from it.

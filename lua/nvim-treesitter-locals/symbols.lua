@@ -1386,11 +1386,18 @@ end
 --- Definitions among `locs`, split into real definitions, declarations and imports.
 ---@param locs tsl.Location[]?
 ---@param occ? tsl.Occ for the name of a constructor or destructor those of its class, not the class
-local function split_defs(locs, occ)
+---@param all? boolean see `M.definition`
+local function split_defs(locs, occ, all)
   local defs, decls, imports = {}, {}, {}
   local kind = occ and occ.range and not occ.def and occ.kind
+  local known = {} -- groups with a definition that is no key of a literal
   for _, loc in ipairs(locs or {}) do
-    if loc.weak == 'set' then -- (what is certain is there as well)
+    if loc.group and not all and not loc.occ.sets then
+      known[root_of(loc.group)] = true
+    end
+  end
+  for _, loc in ipairs(locs or {}) do
+    if loc.weak == 'set' or loc.occ.sets and loc.group and known[root_of(loc.group)] then -- (what is certain is there as well)
     elseif kind and loc.kind == kind and not loc.weak or not kind and real_def(loc) then
       table.insert(loc.decl and decls or defs, loc)
     elseif loc.def then
@@ -1728,10 +1735,11 @@ end
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[], decls?: tsl.Location[], idx?: tsl.Index) `decls`: the declarations, next to definitions
 ---@param class? boolean for a constructor, or a call of one, its class
-function M.definition(bufnr, pos, cb, class)
+---@param all? boolean with the keys of literals that have a type, which may hold a function
+function M.definition(bufnr, pos, cb, class, all)
   local at, count = construction(bufnr, pos)
   linked(bufnr, at or pos, function(occ, analysis, locs, idx)
-    local defs, decls, imports = split_defs(locs, not class and occ or nil)
+    local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
     local file = index.path(bufnr)
     defs = nearest(idx, file, occ and occ.sym, locs, defs)
     if not occ then
@@ -2981,7 +2989,7 @@ function M.implementation(bufnr, pos, cb)
           end
         end
         cb(sorted(out, file))
-      end)
+      end, nil, true)
     end
     local function by_type()
       types_at(bufnr, pos, function(types, all)
@@ -3113,7 +3121,7 @@ function M.functions(bufnr, pos, cb)
     cb(vim.tbl_filter(function(loc)
       return is_function(loc.kind)
     end, locs))
-  end)
+  end, nil, true)
 end
 
 --- Functions used inside the function under `pos`, each with the places it is used.

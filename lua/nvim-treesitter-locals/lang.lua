@@ -25,6 +25,7 @@
 ---@field range? TSNode node covering exactly the whole declaration (document symbols, hover)
 ---@field recv? string members: name of the owner (class, table), when the default is wrong
 ---@field loose? boolean members: set on an object of unknown type, so it may be the member of any class
+---@field sets? boolean members: a key of a literal with a type, whose own member is the definition when it is known
 ---@field virtual? boolean members: false for a method that overrides nothing (`static`, but not in Python), true
 ---  for a record component, which is a method too, and in C++ for what says `virtual` or `override`
 
@@ -37,6 +38,7 @@
 ---@field recv? string members: name it is reached through, when the default is wrong
 ---@field ns? string
 ---@field key? string `{ name }` in JavaScript, which also defines a member: name of its owner
+---@field sets? boolean with key: see tsl.DefRule
 ---@field types? boolean names a type: a variable of that name does not hide it (C++ `struct stat`)
 ---@field loose? boolean members: a string (`x['name']`), which may be no name of the project at all
 ---@field embed? string the type is also a member of this owner, under its own name (Go)

@@ -159,11 +159,11 @@ local function is_freeze(args, source)
 end
 
 --- What is known about the tree of `node`, kept for the last tree: the hooks ask for every name.
-local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string>, blocks: table<string, table<string, table<string, true|string>>> }
+local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string>, typed: table<string, true>, blocks: table<string, table<string, table<string, true|string>>> }
 local function tree_info(node)
   local root = node:tree():root()
   if not (last.root and last.root:equal(root)) then
-    last = { root = root, spaces = {}, paths = {}, owners = {}, blocks = {} }
+    last = { root = root, spaces = {}, paths = {}, owners = {}, typed = {}, blocks = {} }
   end
   return last
 end
@@ -171,7 +171,7 @@ end
 --- Name the members of an object, type literal or class body are reached through: `a` for
 --- `const a = { k: 1 }` and `x.a = { k: 1 }`, the type for `const a: T = { k: 1 }`, `a.b` for the
 --- inner one of `const a = { b: { k: 1 } }`. A literal without a name is an owner of its own, told
---- by its position.
+--- by its position. `typed`: the literals with the keys of a type.
 local owner
 
 local function find_owner(body, source)
@@ -187,6 +187,7 @@ local function find_owner(body, source)
     if literal and (t == 'as_expression' or t == 'satisfies_expression') then
       local name = type_name(node:named_child(1), source)
       if name then
+        tree_info(body).typed[body:id()] = true
         return name
       end
     elseif literal and t == 'array' then
@@ -202,6 +203,7 @@ local function find_owner(body, source)
   -- not every node is asked for its type: an argument list can have thousands of children
   local typed = literal and (NAMED[t] or KEYED[t] or PARAM[t]) and type_name(node:field('type')[1], source)
   if typed then
+    tree_info(body).typed[body:id()] = true
     return typed
   end
   local field = not element and (NAMED[t] or KEYED[t])
@@ -212,7 +214,9 @@ local function find_owner(body, source)
       return text(name, source)
     elseif BODY[holder:type()] then
       local path = owner(holder, source) .. '.' .. text(name, source)
-      tree_info(node).paths[path] = true -- for the ref hook, which runs after all definitions
+      local info = tree_info(node)
+      info.paths[path] = true -- for the ref hook, which runs after all definitions
+      info.typed[body:id()] = info.typed[holder:id()]
       return path
     end
   elseif t == 'assignment_expression' and not element then
@@ -485,6 +489,7 @@ return {
         rule.lexical, rule.recv = true, text(enum_name, source)
       elseif BODY[parent:parent():type()] then
         rule.recv, static = owner(parent:parent(), source), is_static(node)
+        rule.sets = tree_info(node).typed[parent:parent():id()]
       elseif ptype == 'nested_identifier' then -- `C` in `namespace A.B.C {}`
         rule.recv = last_name(parent:field('object')[1], source)
       elseif ptype == 'member_expression' then
@@ -638,7 +643,7 @@ return {
       return { export = true }
     end
     if ntype == 'shorthand_property_identifier' then
-      return { key = owner(parent, source) } -- `const api = { get }` also defines the member `get` of `api`
+      return { key = owner(parent, source), sets = tree_info(node).typed[parent:id()] } -- `const api = { get }` also defines the member `get` of `api`
     end
   end,
 }
