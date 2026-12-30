@@ -124,30 +124,6 @@ function M.is_name(pack, name)
   return name:find(pack.ident or '^[%a_\128-\255][%w_\128-\255]*$') ~= nil
 end
 
-local queries = {} ---@type table<string, vim.treesitter.Query|false> by language and field
-
---- A parsed query of a pack: `query` (the default) or `imports`. nil when the pack has none or
---- it does not fit the installed parser. Cached per language: packs may share one table.
----@param lang string
----@param field? 'query'|'imports'
----@return vim.treesitter.Query?
-function M.query(lang, field)
-  field = field or 'query'
-  local key, text = lang .. ':' .. field, M.get(lang)[field]
-  if text and queries[key] == nil then
-    local newer = field == 'query' and M.get(lang).query_newer
-    if newer and pcall(vim.treesitter.query.parse, lang, newer) then
-      text = text .. newer
-    end
-    local ok, q = pcall(vim.treesitter.query.parse, lang, text)
-    queries[key] = ok and q or false
-    if not ok then
-      vim.notify_once(('nvim-treesitter-locals: %s %s query ignored: %s'):format(lang, field, q), vim.log.levels.WARN)
-    end
-  end
-  return queries[key] or nil
-end
-
 --- Text of a query in `locals/`, preceded by the one it names in a first line `; inherits: <name>`.
 ---@param name string
 ---@return string?
@@ -161,7 +137,39 @@ local function own_text(name)
   return base and own_text(base) .. '\n' .. text or text
 end
 
-local own = {} ---@type table<string, vim.treesitter.Query|false>
+local queries = {} ---@type table<string, vim.treesitter.Query|false> by language and field
+
+--- A parsed query of a language: `query` (the default) or `imports` of its pack, or `locals`, the
+--- plugin's own locals query. nil when there is none or it does not fit the installed parser.
+--- Cached per language: packs may share one table.
+---@param lang string
+---@param field? 'query'|'imports'|'locals'
+---@return vim.treesitter.Query?
+function M.query(lang, field)
+  field = field or 'query'
+  local key, pack = lang .. ':' .. field, M.get(lang)
+  if queries[key] == nil then
+    queries[key] = false -- also when there is no text, so that its file is looked for only once
+    local text
+    if field == 'locals' then
+      text = own_text(lang)
+    else
+      text = pack[field]
+    end
+    local newer = field == 'query' and pack.query_newer
+    if text and newer and pcall(vim.treesitter.query.parse, lang, newer) then
+      text = text .. newer
+    end
+    if text then
+      local ok, q = pcall(vim.treesitter.query.parse, lang, text)
+      queries[key] = ok and q or false
+      if not ok then
+        vim.notify_once(('nvim-treesitter-locals: %s %s query ignored: %s'):format(lang, field, q), vim.log.levels.WARN)
+      end
+    end
+  end
+  return queries[key] or nil
+end
 
 --- The locals query the plugin brings for each language with a pack, because a bare parser (bundled
 --- with Neovim, or downloaded by parsers.lua) comes without one. nil when there is none or it does
@@ -169,18 +177,7 @@ local own = {} ---@type table<string, vim.treesitter.Query|false>
 ---@param lang string
 ---@return vim.treesitter.Query?
 function M.own_locals(lang)
-  if own[lang] == nil then
-    own[lang] = false
-    local text = own_text(lang)
-    if text then
-      local ok, q = pcall(vim.treesitter.query.parse, lang, text)
-      own[lang] = ok and q or false
-      if not ok then
-        vim.notify_once(('nvim-treesitter-locals: own %s locals query ignored: %s'):format(lang, q), vim.log.levels.WARN)
-      end
-    end
-  end
-  return own[lang] or nil
+  return M.query(lang, 'locals')
 end
 
 --- The locals query of a language: the installed one, else the plugin's own. The plugin's are
