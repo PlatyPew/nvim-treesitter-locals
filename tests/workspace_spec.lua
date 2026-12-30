@@ -670,6 +670,18 @@ describe('workspace', function()
     end
   end)
 
+  it('says that it does not support what another server answers', function()
+    local buf = open('b.lua')
+    local ours = vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1]
+    local id = fake_server('hovers', { hoverProvider = true, workspace = { fileOperations = { willRename = { filters = {} } } } })
+    assert.is_false(ours:supports_method('textDocument/hover', buf))
+    assert.is_true(ours:supports_method('textDocument/hover'))
+    assert.is_true(ours:supports_method('textDocument/definition', buf))
+    assert.is_true(ours:supports_method('workspace/willRenameFiles', buf)) -- see `handled`
+    vim.lsp.buf_detach_client(buf, id)
+    assert.is_true(ours:supports_method('textDocument/hover', buf))
+  end)
+
   it('leaves highlighting to a language server once something asks one for highlights', function()
     local highlight, buf = require('nvim-treesitter-locals.highlight'), open('b.lua')
     local ns = vim.api.nvim_create_namespace('nvim-treesitter-locals-highlight')

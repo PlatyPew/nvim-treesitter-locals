@@ -24,8 +24,9 @@ local KINDS = {
 ---@param method string
 ---@return boolean
 function M.has_server(bufnr, method)
-  for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr, method = method })) do
-    if client.name ~= M.name then
+  -- (with `method` it would ask ours, too, which asks this)
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
+    if client.name ~= M.name and client:supports_method(method, bufnr) then
       return true
     end
   end
@@ -688,6 +689,32 @@ local function unasked(method, params)
     or kind ~= nil and kind ~= 1 -- 1: `Invoked`, for signature help and code actions
 end
 
+--- Whether a request is left to another server.
+---@param bufnr integer
+---@param method string
+---@return boolean
+local function stands_down(bufnr, method)
+  -- (whose turn it is with files does not depend on the buffer, see `handled`)
+  return handlers[method] ~= nil and method ~= 'workspace/willRenameFiles' and M.has_server(bufnr, ASK[method] or method)
+end
+
+--- Have those who look for the servers of a buffer that support a method leave ours out where it stands
+--- down: its empty answer would be reported as "Nothing to rename", or taken for the only one.
+---@param client vim.lsp.Client
+local function on_init(client)
+  local supports = client.supports_method
+  client.supports_method = function(self, method, bufnr)
+    if self ~= client then -- `client.supports_method(method, { bufnr = bufnr })`, as in Neovim 0.10
+      method, bufnr = self, method
+    end
+    local buf = type(bufnr) == 'table' and bufnr.bufnr or bufnr
+    if type(buf) == 'number' and stands_down(buf, method) then
+      return false
+    end
+    return supports(client, method, bufnr)
+  end
+end
+
 --- `cmd` for vim.lsp.start(): the server as an in-process RPC object.
 local function server(dispatchers)
   local closing, id = false, 0
@@ -728,8 +755,7 @@ local function server(dispatchers)
     else
       local uri = params.textDocument and params.textDocument.uri or params.item and params.item.uri
       local bufnr = uri and vim.uri_to_bufnr(uri) or api.nvim_get_current_buf()
-      -- (whose turn it is with files does not depend on the buffer, see `handled`)
-      if method ~= 'workspace/willRenameFiles' and M.has_server(bufnr, ASK[method] or method) then
+      if stands_down(bufnr, method) then
         reply(nil)
       elseif unasked(method, params) and index.large(bufnr) then
         reply(nil)
@@ -797,6 +823,7 @@ function M.start(bufnr)
   local id = vim.lsp.start({
     name = M.name,
     cmd = server,
+    on_init = on_init,
     reuse_client = function(client)
       return client.name == M.name
     end,
