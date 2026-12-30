@@ -11,8 +11,7 @@ from Treesitter alone, with no language server.
 Rule for everything below: refuse or skip and say so, never guess, whenever a guess could edit code.
 
 Non-goals: package.json `imports`/`exports`, bundler aliases, renaming folders or packages from an
-import, module names in other strings (`jest.mock`), module rename for C, C++, Zig, Rust, Go and
-Java, type hierarchy for Go, Lua, Zig and C. No new dependencies.
+import, module names in other strings (`jest.mock`), module rename for Rust, Go and Java, type hierarchy for Go, Lua, Zig and C. No new dependencies.
 
 ## Approaches
 
@@ -87,6 +86,28 @@ Import to file (the usual rename keys and LSP rename, cursor on a module name in
   imported; the file was changed on disk since its buffer was read; the name is invalid; the cursor
   is on a middle part of a path or a name that means a folder (`init`, `index`, `__init__`); the
   module is ambiguous or outside the project; only the letter case changes.
+
+## 2b. The same for C, C++ and Zig
+
+Approved 2026-12-30, after the rest. Same engine, both directions, same safety rules. These imports
+are paths with an extension, so only the path is respelled; no names in the code follow.
+
+- Zig: `@import("util.zig")`, relative to the importing file. A leading `./` is kept. A name without
+  an extension (`std`, a module of build.zig) is a package: never edited.
+- C and C++: `#include "x.h"` found next to the including file, or by its path from the project
+  root, is certain. Quotes or angle brackets stay as they are.
+- An include that is found through an include directory (`"lib/list.h"` in `include/lib/list.h`)
+  keeps that directory as its root. It is edited only when a single project file ends in that path,
+  before and after the move, and the new path is still under that root. Otherwise skip and count.
+- `<string.h>`, a bare name in angle brackets, may be a system header: skip and count, unless the
+  file is directly in a directory named `include`.
+- C++ `using` and namespace aliases are recorded as imports as well. They name namespaces, not
+  files: never edited, never counted.
+- A moved file's own relative includes and imports follow.
+- From an import: the prompt shows the name without its extension, the file keeps its extension.
+  The cursor may be on any part of the last path component. Same refusals as in section 2.
+- Not done, stated in the help file: renaming `util.c` along with `util.h`, include guards, build
+  files (CMakeLists.txt, Makefile, build.zig), C++20 modules, `@embedFile`, `@cImport`.
 
 ## 3. Type hierarchy and go to implementation
 
