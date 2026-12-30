@@ -1930,11 +1930,11 @@ describe('imports', function()
       ['p/A.java'] = 'package p;\npublic class A implements S, java.io.Serializable {\n  public int m() { return 1; }\n  static int u(S s) { return s.m(); }\n}\n',
       ['p/B.java'] = 'package p;\nclass B extends A {\n  public int m() { return 2; }\n}\nrecord R(int m) implements S {}\n',
     }
-    local all = 'A.java:2:13 A.java:3:31 B.java:2:13 B.java:4:13 S.java:2:6'
-    assert.same({ all, 0, 0 }, rename(java, 'p/S.java', 2, 6))
-    assert.same({ all, 0, 0 }, rename(java, 'p/B.java', 2, 13))
+    local all = 'A.java:2:13 B.java:2:13 B.java:4:13 S.java:2:6'
+    assert.same({ all, 1, 0 }, rename(java, 'p/S.java', 2, 6)) -- `s.m()`: nobody knows what `s` is
+    assert.same({ all, 1, 0 }, rename(java, 'p/B.java', 2, 13))
     java['p/C.java'] = 'package p;\nclass C {\n  int m() { return 1; }\n}\n' -- another method: `s.m()` may be that
-    assert.same({ (all:gsub(' A.java:3:31', '')), 2, 0 }, rename(java, 'p/A.java', 2, 13))
+    assert.same({ all, 2, 0 }, rename(java, 'p/A.java', 2, 13))
     java['p/C.java'] = 'package p;\nclass C extends A implements lib.Unknown {}\n' -- may have an `m`, too
     assert.same({ 'S.java:2:6', 4, 3 }, rename(java, 'p/S.java', 2, 6))
 
@@ -1943,7 +1943,7 @@ describe('imports', function()
         { -- through a class without the method, and one that only inherits it
           ['r.ts'] = 'export interface R { m(): void }\nexport class Base { m() {} }\n',
           ['c.ts'] = "import { R, Base } from './r';\nclass C extends Base implements R {}\nclass D extends C { m() {} }\nfunction u(r: R) { r.m(); }\n",
-        }, 'r.ts', 0, 21, 'c.ts:2:20 c.ts:3:21 r.ts:0:21 r.ts:1:20', 0,
+        }, 'r.ts', 0, 21, 'c.ts:2:20 r.ts:0:21 r.ts:1:20', 1,
       },
       {
         {
@@ -1955,7 +1955,7 @@ describe('imports', function()
         {
           ['a.py'] = 'from abc import ABC\nclass A(ABC):\n  def m(self): pass\n',
           ['b.py'] = 'from a import A\nclass B(A):\n  def m(self): super().m()\ndef use(x): x.m()\n',
-        }, 'b.py', 2, 6, 'a.py:2:6 b.py:2:23 b.py:2:6 b.py:3:14', 0,
+        }, 'b.py', 2, 6, 'a.py:2:6 b.py:2:23 b.py:2:6', 1,
       },
       {
         { -- a method of the type itself, and one of another trait
@@ -1978,7 +1978,7 @@ describe('imports', function()
         {
           ['a.hpp'] = 'struct A { virtual int m(); };\n',
           ['a.cpp'] = '#include "a.hpp"\nint A::m() { return 1; }\nstruct B : public A { int m(); };\nint B::m() { return A::m(); }\nint u(A *a) { return a->m(); }\n',
-        }, 'a.hpp', 0, 23, 'a.cpp:1:7 a.cpp:2:26 a.cpp:3:23 a.cpp:3:7 a.cpp:4:24 a.hpp:0:23', 0,
+        }, 'a.hpp', 0, 23, 'a.cpp:1:7 a.cpp:2:26 a.cpp:3:23 a.cpp:3:7 a.hpp:0:23', 1,
       },
       { -- hidden, not overridden
         { ['a.cpp'] = 'struct A { int m(); };\nstruct B : A { int m(); };\n' },
@@ -1996,6 +1996,42 @@ describe('imports', function()
     for _, case in ipairs(cases) do
       local files, file, row, col, edits, count = unpack(case)
       assert.same({ edits, count }, vim.list_slice(rename(files, file, row, col), 1, 2))
+    end
+  end)
+
+  it('leaves uses on something of unknown type when it renames a method with its overrides', function()
+    local cases = {
+      {
+        'A.java', 'interface S { int size(); }\nclass A implements S {\n  public int size() { return this.size(); }\n}\n'
+          .. 'class B extends A {\n  int f(java.util.List<String> l) { return super.size() + size() + l.size(); }\n}\n',
+        'A.java:0:18 A.java:2:13 A.java:2:34 A.java:5:49 A.java:5:58', { 5, 69 },
+      },
+      {
+        'a.py', 'class A:\n  def append(self): pass\nclass B(A):\n  def append(self): self.append(); super().append()\nB.append(1)\nout = []\nout.append(1)\n',
+        'a.py:1:6 a.py:3:25 a.py:3:43 a.py:3:6 a.py:4:2', { 6, 4 },
+      },
+      {
+        'src/lib.rs', 'trait T { fn clear(&self); }\nstruct A;\nimpl T for A { fn clear(&self) { self.clear() } }\nfn u() { String::new().clear() }\n',
+        'lib.rs:0:13 lib.rs:2:18 lib.rs:2:38', { 3, 23 },
+      },
+      {
+        'a.ts', 'interface S { push(): void }\nclass A implements S { push() { this.push(); } }\nfunction u(n: number[]) { n.push(); }\n',
+        'a.ts:0:14 a.ts:1:23 a.ts:1:37', { 2, 28 },
+      },
+      {
+        'a.cpp', 'struct A { virtual int size(); };\nstruct B : A { int size() override { return this->size() + A::size(); } };\nint u(std::vector<int> v) { return v.size(); }\n',
+        'a.cpp:0:23 a.cpp:1:19 a.cpp:1:50 a.cpp:1:62', { 2, 37 },
+      },
+    }
+    for _, case in ipairs(cases) do
+      local file, text, edits, use = unpack(case)
+      project({ [file] = text })
+      local buf = open(file)
+      local row, col = edits:match(':(%d+):(%d+)')
+      local err, locs, skipped = await(symbols.rename, buf, { tonumber(row), tonumber(col) }, 'zz')
+      assert.same({ edits, 1 }, { err or fmt(locs), skipped })
+      assert.matches('has 2 possible definitions', (await(symbols.rename, buf, use, 'zz')))
+      vim.cmd('silent! %bwipeout!')
     end
   end)
 

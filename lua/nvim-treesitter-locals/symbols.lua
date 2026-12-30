@@ -821,7 +821,7 @@ end
 
 --- Groups by unknown receiver: those a reference from `file` may mean.
 ---@param loc tsl.Location
----@return table<tsl.Group, true>, integer
+---@return table<tsl.Group, true>, integer count methods that override each other are several, though one group
 ---@return boolean? unlikely one is a function of a namespace, here used on a value
 function Links:candidates(loc)
   local member = loc.vis == 'member'
@@ -840,7 +840,7 @@ function Links:candidates(loc)
     if fits and not (group.private and group.file ~= loc.file) then
       unlikely = unlikely or space
       group = root_of(group)
-      count = count + (out[group] and 0 or 1)
+      count = count + (out[group] and 0 or #(group.family or { group }))
       out[group] = true
     end
   end
@@ -1215,8 +1215,8 @@ local function narrow(all, start, idx, pack, overrides)
     elseif how == 'bound' then
       links.targets = res
     else
-      local fits, _, unlikely = links:candidates(start)
-      links.targets, links.unsure = fits, unlikely and 'doubt' or how
+      local fits, count, unlikely = links:candidates(start)
+      links.targets, links.possible, links.unsure = fits, count, unlikely and 'doubt' or how
     end
   end
   local nothing = next(links.targets) == nil and not id -- no definition anywhere: all there is
@@ -2012,8 +2012,8 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     elseif links and next(links.targets) == nil and not renamed_export(idx, locs) or #sym.defs == 0 and not links then
       return cb(('No definition of "%s" found; not renaming'):format(sym.name))
-    elseif links and vim.tbl_count(links.targets) > 1 then
-      return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, vim.tbl_count(links.targets)))
+    elseif links and (links.possible or vim.tbl_count(links.targets)) > 1 then
+      return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, links.possible or vim.tbl_count(links.targets)))
     elseif links and links.unsure == 'doubt' then
       return cb(('It is not certain what "%s" is here; rename it from its definition'):format(sym.name))
     end
