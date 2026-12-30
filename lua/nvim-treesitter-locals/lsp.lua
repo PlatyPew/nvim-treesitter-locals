@@ -372,6 +372,40 @@ local function move_file(todo, old, new)
   ui.moved(files, todo, ('Renamed %s to %s on disk, u does not undo that.'):format(ui.short(old), ui.short(new)))
 end
 
+local BUDGET_NS = 10e6 -- time per event-loop turn
+
+--- Load the files that are to be edited, a few per turn of the event loop: filetype plugins take their
+--- time.
+---@param paths string[]
+---@param cb fun(changed: boolean) whether one is not what it was when this was called
+local function load_files(paths, cb)
+  local function version(path)
+    return vim.fn.bufloaded(path) == 1 and api.nvim_buf_get_changedtick(vim.fn.bufadd(path)) or index.stamp(path)
+  end
+  local was, i = {}, 0
+  for _, path in ipairs(paths) do
+    was[path] = version(path)
+  end
+  local function step()
+    local started = uv.hrtime()
+    while i < #paths and uv.hrtime() - started < BUDGET_NS do
+      i = i + 1
+      local path = paths[i]
+      if vim.fn.bufloaded(path) == 0 and version(path) == was[path] then
+        pcall(editable, path)
+        was[path] = version(path)
+      end
+    end
+    if i < #paths then
+      return vim.defer_fn(step, 0)
+    end
+    cb(vim.iter(paths):any(function(path)
+      return version(path) ~= was[path]
+    end))
+  end
+  step()
+end
+
 --- Rename the module under `pos` and its file, when the user agrees.
 ---@param bufnr integer
 ---@param pos integer[]
@@ -385,25 +419,27 @@ function M.rename_module(bufnr, pos, new_name, cb)
     if vim.fn.confirm(('Rename the file %s to %s?'):format(ui.short(old), ui.short(new)), '&Yes\n&No') ~= 1 then
       return cb()
     end
-    for path in pairs(asked.edits) do
-      if not editable(path) then
-        return cb(ui.short(path) .. ' cannot be modified, rename cancelled')
+    load_files(vim.tbl_keys(asked.edits), function()
+      for path in pairs(asked.edits) do
+        if not editable(path) then
+          return cb(ui.short(path) .. ' cannot be modified, rename cancelled')
+        end
       end
-    end
-    -- files may have changed while the question was open; what is edited is loaded now, so the
-    -- positions are those of the buffers
-    symbols.rename_module(bufnr, pos, new_name, function(late, todo, old_now)
-      if not todo then
-        return cb(late)
-      end
-      local same = old_now == old
-      for path in pairs(todo.edits) do
-        same = same and asked.edits[path] ~= nil
-      end
-      if not same then
-        return cb('the project has changed, rename cancelled: try again')
-      end
-      cb(move_file(todo, old, new))
+      -- files may have changed since the question; what is edited is loaded now, so the positions are
+      -- those of the buffers
+      symbols.rename_module(bufnr, pos, new_name, function(late, todo, old_now)
+        if not todo then
+          return cb(late)
+        end
+        local same = old_now == old
+        for path in pairs(todo.edits) do
+          same = same and asked.edits[path] ~= nil
+        end
+        if not same then
+          return cb('the project has changed, rename cancelled: try again')
+        end
+        cb(move_file(todo, old, new))
+      end)
     end)
   end)
 end
@@ -496,6 +532,7 @@ handlers['workspace/willRenameFiles'] = function(_, params, reply)
         local todo, known, now = move.edits(idx, moves), moved(idx.files, moves), {}
         for path, list in pairs(todo.edits) do
           -- (explorers throw the buffer of a moved file away: its own imports have to wait)
+          -- ponytail: loaded in one go, explorers wait for the answer anyway
           if not known[path] and editable(path) then
             now[path], edits[path] = list, list
           end
@@ -522,8 +559,8 @@ local function follow(root, moves, answer)
   local function text(path)
     return table.concat(symbols.read_lines(path, nil, 0, 1e7), '\n')
   end
-  index.update(root, function(idx)
-    local map, todo, edits = move.mapper(moves), move.edits(idx, moves, known), {}
+  local function edit(todo)
+    local map = move.mapper(moves)
     local told = answer or todo -- (once the importers are edited, they look as if they meant the file by accident)
     local files = {}
     for path in pairs(answer and answer.edits or {}) do
@@ -547,7 +584,37 @@ local function follow(root, moves, answer)
     files = vim.tbl_keys(files)
     vim.tbl_map(note_pending, files)
     ui.moved(files, told)
-  end, true)
+  end
+  local function run()
+    index.update(root, function(idx)
+      local todo = move.edits(idx, moves, known)
+      -- others would go by the old imports: they wait, as they do while the index is read
+      idx.updating = true
+      load_files(vim.tbl_map(move.mapper(moves), vim.tbl_keys(todo.edits)), function(changed)
+        local ok, err = true, nil
+        if changed then
+          table.insert(idx.waiters, 1, run)
+        else
+          ok, err = pcall(edit, todo)
+        end
+        local waiters = idx.waiters
+        idx.updating, idx.waiters = false, {}
+        if #waiters > 0 then -- (`idx` may be cleared by now: they get the one there is)
+          index.update(root, function(now)
+            for _, waiter in ipairs(waiters) do
+              vim.schedule(function()
+                waiter(now)
+              end)
+            end
+          end)
+        end
+        if not ok then
+          error(err, 0)
+        end
+      end)
+    end, true)
+  end
+  run()
 end
 
 ---@param params lsp.RenameFilesParams

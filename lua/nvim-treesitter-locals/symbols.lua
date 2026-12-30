@@ -1790,7 +1790,11 @@ end
 ---@param new_name string
 ---@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?)
 function M.rename(bufnr, pos, new_name, cb)
+  local tick = api.nvim_buf_get_changedtick(bufnr)
   linked(bufnr, pos, function(occ, analysis, locs, idx, links)
+    if not api.nvim_buf_is_valid(bufnr) or api.nvim_buf_get_changedtick(bufnr) ~= tick then
+      return cb('the buffer changed, rename cancelled')
+    end
     if not occ or not analysis or not locs then
       return cb('No symbol under the cursor')
     end

@@ -1745,6 +1745,44 @@ describe('imports', function()
     assert.same({ "import './a';", "import '../c';" }, { text('x/c.ts'), text('x/y/main.ts') })
   end)
 
+  it('does not block while it loads the files to edit', function()
+    local files = { ['util.ts'] = '', ['main.ts'] = '' }
+    for i = 1, 6 do
+      files['i' .. i .. '.ts'] = "import './util';"
+    end
+    local client = served(files, 'main.ts')
+    local loaded, turns = {}, {}
+    local id = vim.api.nvim_create_autocmd('BufReadPost', {
+      callback = function(args)
+        vim.uv.sleep(20)
+        loaded[#loaded + 1] = args.buf
+        vim.schedule(function()
+          turns[#loaded] = true
+          if #loaded == 2 and #turns == 2 then -- halfway: an edit moves an import, and the file moves again
+            vim.api.nvim_buf_set_lines(loaded[1], 0, 0, false, { '// new' })
+            explore(client, 'a.ts', 'b.ts', false, true)
+          end
+        end)
+      end,
+    })
+    explore(client, 'util.ts', 'a.ts', true, true)
+    local function result()
+      return vim.tbl_map(function(buf)
+        return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+      end, loaded)
+    end
+    local expected = { "// new\nimport './b';" }
+    for i = 2, 6 do
+      expected[i] = "import './b';"
+    end
+    vim.wait(3000, function()
+      return vim.deep_equal(expected, result())
+    end)
+    vim.api.nvim_del_autocmd(id)
+    assert.is_true(turns[2])
+    assert.same(expected, result())
+  end)
+
   it('follows Python files that move in one request', function() -- as oil.nvim does it
     local client = served({ ['main.py'] = 'from c import c', ['a.py'] = 'g = 1', ['c.py'] = 'from a import g\nc = g' }, 'main.py')
     local both, told, notify = renames('a.py', 'x/a.py'), {}, vim.notify
