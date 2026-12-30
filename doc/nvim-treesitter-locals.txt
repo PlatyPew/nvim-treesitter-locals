@@ -416,7 +416,9 @@ leaves them alone and tells you how many.
   keywords. After `a.` it offers the members of the module or class `a` names
   when that can be told, otherwise every member with the typed prefix.
   In `from a import` and `import { } from './a'` (Python, JavaScript,
-  TypeScript) it offers only what that module exports.
+  TypeScript) it offers what that module exports. A list without `from` is
+  not fully told: `export { a as b }` offers `a` as well as `b`, and an `a`
+  that the module only imports and lists in `export { a }` is not offered.
 - Extract and inline variable only act when the result still parses, and
   refuse instead of guessing. A variable that is written again is not inlined,
   nor is a value with a call in it into several uses, a loop or a closure. An
