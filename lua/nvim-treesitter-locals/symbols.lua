@@ -85,6 +85,10 @@ local function sorted(locs, first)
   return out
 end
 
+local function is_function(kind)
+  return kind == 'function' or kind == 'method'
+end
+
 local function is_def(occ)
   return occ.def == true
 end
@@ -286,6 +290,7 @@ end
 --- `using`, or only out-of-line members of it: that depends on what others found.
 ---@return tsl.Place[]?
 local function included(idx, file, name)
+  idx.links = idx.links or {}
   local links = idx.links
   links.includes, links.special = links.includes or {}, links.special or {}
   if links.special[name] then
@@ -1484,6 +1489,44 @@ local function import_path_at(analysis, pos)
   end
 end
 
+--- Whether a C++ function that `file` defines may be one of several overloads: what the file sees has
+--- another definition or a second prototype.
+---@param locs tsl.Location[]
+local function overloaded(idx, file, name, locs)
+  local places, seen, decls = included(idx, file, name), { [file] = true }, 0
+  for _, place in ipairs(places or {}) do
+    seen[place.file] = true
+  end
+  for _, loc in ipairs(locs) do
+    if seen[loc.file] and loc.def then
+      if not loc.decl and loc.file ~= file then
+        return true
+      end
+      decls = decls + (loc.decl and 1 or 0)
+    end
+  end
+  return not places or decls > 1
+end
+
+--- In C and C++ a top-level name is one symbol in all files, related or not. When `file` defines it
+--- itself, only that is meant.
+---@param idx tsl.Index?
+---@param file string
+---@param occ tsl.Occ?
+---@param locs tsl.Location[]? all occurrences of the symbol
+---@param defs tsl.Location[] its definitions
+---@return tsl.Location[]
+local function nearest(idx, file, occ, locs, defs)
+  if not idx or not occ or occ.sym.vis == 'member' or not pack_of(idx, file).merge_exports then
+    return defs
+  end
+  local own = vim.tbl_filter(function(loc)
+    return loc.file == file
+  end, defs)
+  local cpp = idx.files[file].lang == 'cpp' and is_function(occ.sym.kind)
+  return #own > 0 and not (cpp and overloaded(idx, file, occ.sym.name, locs)) and own or defs
+end
+
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
 --- over imports.
 ---@param bufnr integer
@@ -1494,6 +1537,7 @@ function M.definition(bufnr, pos, cb, class)
   linked(bufnr, pos, function(occ, analysis, locs, idx)
     local defs, decls, imports = split_defs(locs, not class and occ or nil)
     local file = index.path(bufnr)
+    defs = nearest(idx, file, occ, locs, defs)
     if not occ then
       local i = import_path_at(analysis, pos)
       return i and with_index(bufnr, analysis, function(all)
@@ -1559,7 +1603,7 @@ function M.declaration(bufnr, pos, cb)
         }
       end
     end
-    cb(#decls > 0 and decls or #imports > 0 and sorted(imports, file) or defs)
+    cb(#decls > 0 and decls or #imports > 0 and sorted(imports, file) or nearest(idx, file, occ, locs, defs))
   end, true)
 end
 
@@ -2165,10 +2209,6 @@ function M.rename_module(bufnr, pos, new_name, cb)
     res.unread = unread_of(idx, analysis.lang)
     cb(nil, res, old, new)
   end, true)
-end
-
-local function is_function(kind)
-  return kind == 'function' or kind == 'method'
 end
 
 -- Type hierarchy ---------------------------------------------------------------------------------

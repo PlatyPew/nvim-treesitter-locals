@@ -524,6 +524,35 @@ local IMPORTS = {
     "b.hpp:1:6 e.cpp:1:6",
   },
   {
+    "c: a name the file defines itself is that one, in all its variants, whatever unrelated files define",
+    {
+      ["a.c"] = "#if X\nstruct node { int v; };\n#else\nstruct node { char v; };\n#endif\nstruct node n;\n",
+      ["b.c"] = "struct node { int v; };\n",
+    },
+    "a.c", 5, 7, "definition",
+    "a.c:1:7 a.c:3:7",
+  },
+  {
+    "cpp: a function the file defines itself is that one, not that of a file it has nothing to do with",
+    {
+      ["a.hpp"] = "void run();\n",
+      ["a.cpp"] = "#include \"a.hpp\"\nvoid run() {}\nvoid go() { run(); }\n",
+      ["b.cpp"] = "void run() {}\n",
+    },
+    "a.cpp", 2, 12, "definition",
+    "a.cpp:1:5",
+  },
+  {
+    "cpp: a function the file defines itself may be one of several overloads",
+    {
+      ["a.hpp"] = "void run(int);\nvoid run(char *);\n",
+      ["a.cpp"] = "#include \"a.hpp\"\nvoid run(int i) {}\nvoid go() { run(\"\"); }\n",
+      ["b.cpp"] = "#include \"a.hpp\"\nvoid run(char *s) {}\n",
+    },
+    "a.cpp", 2, 12, "definition",
+    "a.cpp:1:5 b.cpp:1:5",
+  },
+  {
     "typescript: a class is renamed in files its barrel file exports again as well",
     BARREL,
     "use.ts", 0, 9, "rename",
