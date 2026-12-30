@@ -72,7 +72,9 @@ end
 ---@param skipped integer?
 ---@param unread integer?
 ---@param overrides integer? how many of the skipped are methods that may override it, or be overridden
-function M.renamed(edits, files, skipped, unread, overrides)
+---@param file string? the file that has to be called like the renamed class
+---@param new_name string?
+function M.renamed(edits, files, skipped, unread, overrides, file, new_name)
   skipped, unread = skipped or 0, unread or 0
   local parts = {}
   if files > 1 then
@@ -87,8 +89,11 @@ function M.renamed(edits, files, skipped, unread, overrides)
   if unread > 0 then
     parts[#parts + 1] = ('Did not look in %d files of related languages without a usable parser.'):format(unread)
   end
+  if file then
+    parts[#parts + 1] = ('Now rename the file %s to %s.java: a public class needs a file of its name.'):format(M.short(file), new_name)
+  end
   if #parts > 0 then
-    vim.notify(table.concat(parts, ' '), skipped + unread > 0 and vim.log.levels.WARN or vim.log.levels.INFO)
+    vim.notify(table.concat(parts, ' '), (file or skipped + unread > 0) and vim.log.levels.WARN or vim.log.levels.INFO)
   end
 end
 

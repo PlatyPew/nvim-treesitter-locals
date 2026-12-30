@@ -2037,8 +2037,10 @@ describe('imports', function()
       assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
     end
     assert.equals('D(int a)', await(require('nvim-treesitter-locals.signature').signature, open('p/D.java'), { 5, 32 }).label)
-    local _, locs = await(symbols.rename, open('p/E.java'), { 3, 17 }, 'Z')
+    local _, locs, _, _, _, file = await(symbols.rename, open('p/E.java'), { 3, 17 }, 'Z')
     assert.equals('D.java:1:13 D.java:2:2 D.java:3:2 D.java:4:2 D.java:5:29 D.java:5:9 E.java:1:16 E.java:3:17', fmt(locs))
+    assert.equals(root .. '/p/D.java', file) -- has to be renamed as well
+    assert.is_nil((select(6, await(symbols.rename, open('p/R.java'), { 1, 7 }, 'Z')))) -- not public
   end)
 
   it('finds what a Zig file has from an import of its own', function()

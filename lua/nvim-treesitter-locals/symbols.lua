@@ -2096,7 +2096,8 @@ end
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param new_name string
----@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?, overrides: integer?)
+---@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?, overrides: integer?, file: string?)
+---  `file`: the file that has to get the new name as well, that of a public Java class
 function M.rename(bufnr, pos, new_name, cb)
   local tick = api.nvim_buf_get_changedtick(bufnr)
   linked(bufnr, pos, function(occ, analysis, locs, idx, links)
@@ -2224,7 +2225,13 @@ function M.rename(bufnr, pos, new_name, cb)
         cb(nil, edits, skipped + keyword_arguments(all, analysis, sym), 0)
       end, true)
     end
-    cb(nil, edits, skipped, idx and unread_of(idx, analysis.lang) or 0, overrides)
+    local named = analysis.lang == 'java' and vim.iter(edits):find(function(loc)
+      local public = loc.def and loc.vis == 'export' and vim.fs.basename(loc.file) == loc.name .. '.java'
+      local name = public and name_node(loc, 'java')
+      local modifiers = name and name:parent() and name:parent():child(0)
+      return modifiers and modifiers:type() == 'modifiers' and langs.has(modifiers, 'public')
+    end)
+    cb(nil, edits, skipped, idx and unread_of(idx, analysis.lang) or 0, overrides, named and named.file)
   end, false, true)
 end
 
