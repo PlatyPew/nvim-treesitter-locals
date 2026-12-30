@@ -679,6 +679,67 @@ describe('workspace', function()
     assert.is_string((await(symbols.rename, buf, { 4, 15 }, 'Shout')))
   end)
 
+  it('starts a new session from a cache that does not repeat field names', function()
+    local index = require('nvim-treesitter-locals.index')
+    local known = vim.deepcopy(await(index.update, root).files)
+    local file = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
+    assert.is_nil(vim.fn.readblob(file):find('end_col', 1, true))
+    package.loaded['nvim-treesitter-locals.index'] = nil
+    local files = require('nvim-treesitter-locals.index').files(root)
+    package.loaded['nvim-treesitter-locals.index'] = index
+    assert.is_true(vim.tbl_count(known) > 0)
+    assert.same(known, files)
+  end)
+
+  describe('with a lot to index', function()
+    local index, analyze, here
+    before_each(function()
+      index, here = require('nvim-treesitter-locals.index'), 0
+      analyze = index.analyze_file
+      index.analyze_file = function(...)
+        here = here + 1
+        return analyze(...)
+      end
+      local files = {}
+      for i = 1, 8 do
+        files[('big%d.lua'):format(i)] = ("local M = {}\nfunction M.f%d() return require('a').name end\nreturn M\n"):format(i) .. ('-- filler\n'):rep(8000)
+      end
+      files['latin.py'] = "name = 'caf\233'; after = name\n"
+      project(files)
+    end)
+
+    after_each(function()
+      index.analyze_file = analyze
+    end)
+
+    --- What the index should hold, worked out here.
+    local function check(idx)
+      assert.equals(9, vim.tbl_count(idx.files))
+      for path, entry in pairs(idx.files) do
+        local want = index.entry(analyze(path, entry.lang), path)
+        want.sec, want.nsec, want.size = entry.sec, entry.nsec, entry.size
+        assert.is_true(#want.syms > 0 and entry.sec ~= nil)
+        assert.same(want, entry)
+      end
+    end
+
+    it('has other processes read the files', function()
+      check(await(index.update, root))
+      assert.equals(0, here)
+    end)
+
+    it('reads them itself when those processes fail', function()
+      local system = vim.system
+      vim.system = function(cmd, ...)
+        return system(vim.tbl_contains(cmd, '-l') and { 'false' } or cmd, ...)
+      end
+      local idx = await(index.update, root)
+      vim.system = system
+      check(idx)
+      assert.equals(9, here)
+    end)
+  end)
+
   it('renames at the positions files have on disk now', function()
     local buf = open('b.lua')
     await(symbols.references, buf, { 3, 0 })

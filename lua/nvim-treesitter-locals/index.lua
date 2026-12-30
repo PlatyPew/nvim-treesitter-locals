@@ -33,11 +33,13 @@ local M = {}
 ---@field unread table<string, integer> language without a usable parser -> number of its files
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 23 -- bump when the stored shape or the analysis changes
+local VERSION = 24 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
 local BUDGET_NS = 10e6 -- parsing time per event-loop turn
+local MAX_WORKERS = 4
+local WORKER_SIZE = 256 * 1024 -- text that is worth a process of its own
 
 -- What JSON does not know and tsconfig.json may have: a BOM, comments, commas before a closing
 -- bracket. Strings are matched whole, `"@/*"` opens no comment.
@@ -318,6 +320,17 @@ end
 -- ponytail: the disk cache needs LuaJIT's string.buffer; without it every session re-indexes.
 local has_buffer, strbuf = pcall(require, 'string.buffer')
 
+-- Field names, stored as numbers. A change here needs a new VERSION, too.
+local CODEC = { dict = vim.list_extend({
+  'files', 'lang', 'syms', 'funcs', 'imports', 'exports', 'bases', 'sec', 'nsec', 'size', 'name', 'vis', 'module', 'scope', 'defs', 'refs',
+  'path', 'item', 'alias', 'star', 'tail', 'as', 'pos', 'path_pos', 'angled',
+}, KEPT) }
+
+---@return string
+function M.encode(value)
+  return strbuf.new(CODEC):encode(value):tostring()
+end
+
 ---@param index tsl.Index
 local function save(index)
   if not has_buffer then
@@ -333,7 +346,7 @@ local function save(index)
   vim.fn.mkdir(vim.fs.dirname(file), 'p')
   local f = io.open(file, 'wb')
   if f then
-    f:write(strbuf.encode({ version = VERSION, root = index.root, files = files, cpp = index.cpp }))
+    f:write(M.encode({ version = VERSION, root = index.root, files = files, cpp = index.cpp }))
     f:close()
   end
 end
@@ -349,8 +362,9 @@ local function get(root)
   indexes[root] = index
   local f = has_buffer and io.open(cache_file(root), 'rb')
   if f then
-    local ok, data = pcall(strbuf.decode, f:read('*a'))
+    local buffer = strbuf.new(CODEC):set(f:read('*a'))
     f:close()
+    local ok, data = pcall(buffer.decode, buffer)
     if ok and type(data) == 'table' and data.version == VERSION and data.root == root then
       index.cpp = data.cpp
       for path, entry in pairs(data.files) do
@@ -487,6 +501,48 @@ function M.analyze_text(text, lang)
   return locals.analyze(parser:parse()[1]:root(), text, lang)
 end
 
+--- Have other processes analyze files, when there is enough to do. What they leave out, or all of it when
+--- they fail, is up to the caller.
+---@param queue { [1]: string, [2]: string, [3]: uv.fs_stat.result }[] path, language; gets sorted
+---@param cb fun(outputs: string.buffer[]) of `{ number in the queue, entry }`
+local function delegate(queue, cb)
+  local size = 0
+  for _, file in ipairs(queue) do
+    size = size + file[3].size
+  end
+  local count = has_buffer and math.min(MAX_WORKERS, uv.available_parallelism() - 1, math.floor(size / WORKER_SIZE)) or 0
+  if count < 1 then
+    return cb({})
+  end
+  table.sort(queue, function(a, b) -- dealt out like this, everybody gets about as much
+    return a[3].size > b[3].size
+  end)
+  local script = api.nvim_get_runtime_file('lua/nvim-treesitter-locals/worker.lua', false)[1]
+  local outputs, pending = {}, count
+  local function done(res)
+    outputs[#outputs + 1] = strbuf.new(CODEC):set(res.stdout or '')
+    pending = pending - 1
+    if pending == 0 then
+      cb(outputs)
+    end
+  end
+  for worker = 1, count do
+    local files = {}
+    for n = worker, #queue, count do
+      files[n] = { queue[n][1], queue[n][2] }
+    end
+    local job = {
+      files = files,
+      runtimepath = vim.o.runtimepath,
+      fileencodings = vim.o.fileencodings,
+      parsers = require('nvim-treesitter-locals').get_config().parsers and true,
+    }
+    if not pcall(vim.system, { vim.v.progpath, '-l', script }, { stdin = strbuf.encode(job) }, vim.schedule_wrap(done)) then
+      done({})
+    end
+  end
+end
+
 --- Bring the index of `root` up to date, then call `cb` with it.
 ---@param root string
 ---@param cb fun(index: tsl.Index)
@@ -601,29 +657,44 @@ function M.update(root, cb, fresh)
         end
       end
 
-      -- ponytail: parsing runs on the main loop in short slices; move cold builds to child nvim
-      -- processes if first-use latency on very large trees matters.
-      local i = 1
+      local i, outputs = 1, {}
+      local function store(file, entry)
+        local st = file[3]
+        entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
+        set_file(index, file[1], entry)
+        index.dirty, file.done = true, true
+      end
       local function step()
         local started = uv.hrtime()
-        while i <= #queue and uv.hrtime() - started < BUDGET_NS do
-          local path, lang, st = unpack(queue[i])
-          i = i + 1
-          local ok, analysis = pcall(M.analyze_file, path, lang)
-          local entry = ok and analysis and M.entry(analysis, path)
-            or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} }
-          entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
-          set_file(index, path, entry)
-          index.dirty = true
+        while (outputs[1] or i <= #queue) and uv.hrtime() - started < BUDGET_NS do
+          if outputs[1] then
+            local ok, res = pcall(outputs[1].decode, outputs[1])
+            if ok then
+              store(queue[res[1]], res[2])
+            else -- at its end
+              table.remove(outputs, 1)
+            end
+          else
+            local file = queue[i]
+            i = i + 1
+            if not file.done then
+              local path, lang = file[1], file[2]
+              local ok, analysis = pcall(M.analyze_file, path, lang)
+              store(file, ok and analysis and M.entry(analysis, path) or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} })
+            end
+          end
         end
-        if i <= #queue then
+        if outputs[1] or i <= #queue then
           vim.defer_fn(step, 0) -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
         else
           index.checked = uv.now()
           finish()
         end
       end
-      step()
+      delegate(queue, function(found)
+        outputs = found
+        step()
+      end)
     end
 
     if not require('nvim-treesitter-locals').get_config().parsers then

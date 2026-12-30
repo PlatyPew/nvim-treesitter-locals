@@ -1,0 +1,34 @@
+-- Run with `nvim -l` by index.lua, as a process of its own: reads and analyzes files for the index.
+-- Takes a table on stdin and writes `{ number of the file, its entry }` for each file it could read.
+
+local uv = vim.uv
+local job = require('string.buffer').decode(io.read('*a'))
+vim.o.runtimepath = job.runtimepath
+vim.o.fileencodings = job.fileencodings
+local index = require('nvim-treesitter-locals.index')
+
+local ready = not job.parsers
+if job.parsers then
+  local langs = {}
+  for _, file in pairs(job.files) do
+    langs[file[2]] = true
+  end
+  require('nvim-treesitter-locals.parsers').load_stored(langs, function()
+    ready = true
+  end)
+end
+vim.wait(10000, function()
+  return ready
+end, 5)
+
+local parent = uv.os_getppid()
+for n, file in pairs(job.files) do
+  local path, lang = unpack(file)
+  local ok, analysis = pcall(index.analyze_file, path, lang)
+  if ok and analysis then
+    io.write(index.encode({ n, index.entry(analysis, path) }))
+  end
+  if uv.os_getppid() ~= parent then -- Neovim was closed
+    return
+  end
+end
