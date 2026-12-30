@@ -221,7 +221,8 @@ vim.treesitter.query.add_predicate('tsl-after-include?', function(match, _, sour
 end, { force = true })
 
 return {
-  declaration = declaration, -- these four are shared with the C++ pack
+  declaration = declaration,
+  storage = storage, -- these five are shared with the C++ pack
   around = around,
   declared = declared,
   rule = rule,

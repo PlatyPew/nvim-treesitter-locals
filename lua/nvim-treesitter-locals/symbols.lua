@@ -2465,8 +2465,8 @@ function Links:join_overrides()
       if method == nil then -- in Java and C++ a field overrides nothing
         method = is_function(loc.kind) or lang ~= 'java' and not pack.merge_exports
       end
-      -- JavaScript: `B.m()` is a static method, though `b.m()` may be another one (Java has one or the other)
-      for _, type in ipairs(method == false and pack.group == 'ecma' and resolve(loc.file, loc.recv) or {}) do
+      -- (one name can be both: `B.m()` and `b.m()` in JavaScript, overloads in C++ and Java)
+      for _, type in ipairs(loc.occ.virtual == false and lang ~= 'java' and resolve(loc.file, loc.recv) or {}) do
         static[type] = true
       end
       for _, type in ipairs(method and (next(traits) and vim.tbl_keys(traits) or resolve(loc.file, loc.recv)) or {}) do
@@ -2481,6 +2481,9 @@ function Links:join_overrides()
       unclear[type] = unclear[type] or next(slots, next(slots)) ~= nil
     end
   end
+  for type in pairs(pack.merge_exports and static or {}) do
+    at[type] = virtual[type] and at[type] -- C++: `int B::m() {}` does not say that it is static
+  end
 
   local all, families = {}, {}
   for type, groups in pairs(at) do
@@ -2493,10 +2496,11 @@ function Links:join_overrides()
   for type in pairs(all) do
     local chain = rust and { [type] = true } or reach(type, 'supers', { [type] = true })
     -- C++: two bases of a class have nothing to do with each other, unless it overrides both
-    local linked_up = not pack.merge_exports or at[type] and meet(chain, virtual)
+    local linked_up = not pack.merge_exports or at[type]
     local whole
     for super in pairs(linked_up and chain or {}) do
-      for group in pairs(at[super] or {}) do
+      local virtually = not pack.merge_exports or meet(reach(super, 'supers', { [super] = true }), virtual)
+      for group in pairs(virtually and at[super] or {}) do
         local family = families[group] or { groups = { [group] = true } }
         whole = whole or family
         for other in pairs(family ~= whole and family.groups or { [group] = true }) do

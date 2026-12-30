@@ -2046,6 +2046,20 @@ describe('imports', function()
         { ['a.ts'] = 'interface S { make(): void }\nclass B implements S { make() {} static make() {} }\nB.make();\n' },
         'a.ts', 0, 14, 'a.ts:0:14', 2,
       },
+      { -- a static method overrides nothing, wherever its body is
+        {
+          ['a.hpp'] = 'struct A { virtual int m(); };\nstruct B : A { static int m(int); };\nstruct C : A { int m(); };\n',
+          ['a.cpp'] = '#include "a.hpp"\nint B::m(int i) { return i; }\nint C::m() { return B::m(1); }\n',
+        }, 'a.hpp', 0, 23, 'a.cpp:2:7 a.hpp:0:23 a.hpp:2:19', 1,
+      },
+      { -- nor is one overridden that is not virtual itself
+        { ['a.cpp'] = 'class A { int m(); };\nstruct B : A { virtual int m(); };\nstruct C : B { int m(); };\n' },
+        'a.cpp', 1, 27, 'a.cpp:1:27 a.cpp:2:19', 1,
+      },
+      { -- in Python they do override
+        { ['a.py'] = 'class A:\n  @staticmethod\n  def m(): pass\nclass B(A):\n  @classmethod\n  def m(cls): super().m()\nB.m()\n' },
+        'a.py', 2, 6, 'a.py:2:6 a.py:5:22 a.py:5:6 a.py:6:2', 0,
+      },
       { -- two classes of one name: which one is based on `A`?
         { ['a.py'] = 'class A:\n  def m(self): pass\ndef f():\n  class L(A):\n    pass\ndef g():\n  class L:\n    def m(self): pass\n' },
         'a.py', 1, 6, 'a.py:1:6', 0,

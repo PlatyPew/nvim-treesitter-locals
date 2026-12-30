@@ -365,13 +365,13 @@ leaves them alone and tells you how many.
   JavaScript, Python, Rust and TypeScript). It is all of them or none: when one
   of the classes is also based on something outside the project, which may
   define the method too, or on something unclear, the others are left alone and
-  counted. So are they in C++ when nothing says `virtual` or `override`, for
-  static methods in Java, JavaScript and TypeScript, where a class has or
-  inherits both a static method and another one of the name (JavaScript,
-  TypeScript), and for the implicit interfaces of Go. Uses on
-  something of unknown type (`some_variable.name()`), which may well be of a
-  type from outside the project, are left alone and counted as soon as there
-  is more than one such method.
+  counted. So are they in C++ when nothing in the class or above it says
+  `virtual` or `override`, for static methods in C++, Java, JavaScript and
+  TypeScript, where a class has or inherits both a static method and another
+  one of the name (all of these but Java), and for the implicit interfaces of
+  Go. Uses on something of unknown type (`some_variable.name()`), which may
+  well be of a type from outside the project, are left alone and counted as
+  soon as there is more than one such method.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
   calls in the same file whose function is known. Other calls of something with
   the name of that function (or, for a constructor, of its class) are left
