@@ -452,40 +452,10 @@ function M.funcs_of(entry)
   return type(funcs) == 'number' and unpack_at(entry, funcs) or funcs
 end
 
-local save ---@type fun(index: tsl.Index)
-
----@param index tsl.Index
----@param text string its stored form
-local function write(index, text)
-  if indexes[index.root] ~= index then -- cleared since: another one may be writing by now
-    return
-  end
-  local file = cache_file(index.root)
-  -- ponytail: quitting during this write leaves the file behind; sweep old ones if that adds up.
-  local part = ('%s.%d.part'):format(file, uv.os_getpid())
-  vim.fn.mkdir(vim.fs.dirname(file), 'p')
-  local fd = uv.fs_open(part, 'w', 420) -- 0644
-  if not fd then
-    index.saving = false
-    return
-  end
-  uv.fs_write(fd, text, -1, vim.schedule_wrap(function(_, size)
-    uv.fs_close(fd)
-    local current = indexes[index.root] == index -- else it was cleared
-    if not (current and size == #text and uv.fs_rename(part, file)) then
-      uv.fs_unlink(part)
-    end
-    index.saving = false
-    if current and not index.updating then -- (else it is saved when that is done)
-      save(index)
-    end
-  end))
-end
-
 --- Store the entries that were read from the disk: a header, then a record of path and entry for each,
 --- all with their length in front.
 ---@param index tsl.Index
-function save(index)
+local function save(index)
   if not has_buffer or index.saving or not index.dirty then
     return
   end
@@ -506,13 +476,37 @@ function save(index)
     end
     return i < #paths
   end, function()
-    local text = out:tostring()
+    local plain = out:tostring()
+    out:free()
     local function packed(res)
-      write(index, res.code == 0 and res.stdout or text)
+      if indexes[index.root] ~= index then -- cleared since: another one may be writing by now
+        return
+      end
+      local text = res.code == 0 and res.signal == 0 and res.stdout or plain -- (killed, it has code 0, too)
+      local file = cache_file(index.root)
+      -- ponytail: quitting during this write leaves the file behind; sweep old ones if that adds up.
+      local part = ('%s.%d.part'):format(file, uv.os_getpid())
+      vim.fn.mkdir(vim.fs.dirname(file), 'p')
+      local fd = uv.fs_open(part, 'w', 420) -- 0644
+      if not fd then
+        index.saving = false
+        return
+      end
+      uv.fs_write(fd, text, -1, vim.schedule_wrap(function(_, size)
+        uv.fs_close(fd)
+        local current = indexes[index.root] == index -- else it was cleared
+        if not (current and size == #text and uv.fs_rename(part, file)) then
+          uv.fs_unlink(part)
+        end
+        index.saving = false
+        if current and not index.updating then -- (else it is saved when that is done)
+          save(index)
+        end
+      end))
     end
     for _, packer in ipairs(PACKERS) do
       if vim.fn.executable(packer[1]) == 1 then
-        if not pcall(vim.system, { packer[1], '-1', '-c' }, { stdin = text, timeout = PACK_MS }, vim.schedule_wrap(packed)) then
+        if not pcall(vim.system, { packer[1], '-1', '-c' }, { stdin = plain, timeout = PACK_MS }, vim.schedule_wrap(packed)) then
           packed({})
         end
         return
@@ -584,6 +578,7 @@ local function get(root)
   if f then
     f:close()
   end
+  -- ponytail: before Neovim 0.13 a hanging program whose child holds the pipes is waited for until that ends.
   for _, packer in ipairs(text and PACKERS or {}) do
     if vim.startswith(text, packer[2]) then
       local ok, job = pcall(vim.system, { packer[1], '-dc' }, { stdin = text, timeout = PACK_MS }, vim.schedule_wrap(function(res)
@@ -724,7 +719,7 @@ end
 function M.files(root)
   local index = get(root)
   if index.unpacking then
-    unpacked(index, index.unpacking:wait())
+    unpacked(index, index.unpacking:wait() or {}) -- (nil before Neovim 0.13, when a child of it holds the pipes)
   end
   while load_next(index) do
   end

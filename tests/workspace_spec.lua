@@ -828,12 +828,14 @@ describe('workspace', function()
         return
       end
 
-      it('stores the plain text when that fails', function()
-        vim.system = function(cmd, ...)
-          return system(cmd[1] == packer and { 'false' } or cmd, ...)
-        end
-        assert.is_truthy(vim.fn.readblob((store())):find('Shout', 1, true))
-      end)
+      for what, script in pairs({ fails = 'exit 1', ['is killed'] = 'echo half; kill -9 $$' }) do
+        it('stores the plain text when that ' .. what, function()
+          vim.system = function(cmd, ...)
+            return system(cmd[1] == packer and { 'sh', '-c', script } or cmd, ...)
+          end
+          assert.is_truthy(vim.fn.readblob((store())):find('Shout', 1, true))
+        end)
+      end
 
       it('reads the files again when it cannot be unpacked', function()
         local file, known = store()
@@ -843,6 +845,9 @@ describe('workspace', function()
           damaged = system,
           gone = function(cmd, ...)
             return system(cmd[1] == packer and { 'no-such-program' } or cmd, ...)
+          end,
+          hanging = function(cmd, ...) -- before Neovim 0.13 wait() returns nil when a child of it holds the pipes
+            return cmd[1] == packer and { wait = function() end } or system(cmd, ...)
           end,
         }) do
           local f = assert(io.open(file, 'wb'))
