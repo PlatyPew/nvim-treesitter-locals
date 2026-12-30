@@ -1452,7 +1452,8 @@ local function resolve(index, from, import_path)
 
   -- a file by its name: sub/util.zig, "lib/list.h"
   local ext = import_path:match('%.([%w_+-]+)$')
-  local ext_of = ext and lang_of('x.' .. ext)
+  -- (`a.name` in Python: to look for a filetype takes long, and its files have no longer extension)
+  local ext_of = ext and not (group == 'python' and #ext > 3) and lang_of('x.' .. ext)
   if ext_of and langs.group(ext_of) == group then
     for _, dir in ipairs({ here, index.root }) do
       local path = vim.fs.normalize(dir .. '/' .. import_path)
