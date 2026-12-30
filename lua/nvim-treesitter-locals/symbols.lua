@@ -2415,7 +2415,7 @@ end
 local function enclosing(funcs, loc)
   local best
   for _, f in ipairs(funcs) do
-    local inside = f.range and f.range[1] <= loc.row and loc.row <= f.range[2] and not (f.row == loc.row and f.col == loc.col)
+    local inside = f.range and f.range[1] <= loc.row and loc.row <= f.range[2] and not (f.row == loc.row and f.col >= loc.col)
     if inside and (not best or f.range[1] >= best.range[1]) then
       best = f
     end

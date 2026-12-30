@@ -801,6 +801,12 @@ describe('workspace', function()
     assert.equals('helper@6:2 leaf@7:4', calls(await(symbols.outgoing_calls, buf, { 5, 11 })))
   end)
 
+  it('credits a call to the function before it when several are on one line', function()
+    project({ ['a.js'] = 'function a() {}\nconst h = { open: () => a(), close: () => 1 };\n' })
+    local call = await(symbols.incoming_calls, open('a.js'), { 0, 9 })[1]
+    assert.equals('open', call.item.name)
+  end)
+
   it('uses unsaved buffer contents', function()
     local b = open('b.lua')
     vim.api.nvim_buf_set_lines(b, -1, -1, false, { "Shout('z')" })
