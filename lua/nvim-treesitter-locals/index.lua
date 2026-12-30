@@ -897,22 +897,23 @@ function M.update(root, cb, fresh, typing)
       listed(paths)
     end
   end)
+  -- reading a stored index and starting the scan have turns of their own: with a slice of this they block too long
   local function load()
-    sliced(function()
-      return load_next(index)
-    end, function()
-      loaded = true
-      if paths then
-        vim.defer_fn(function() -- this event-loop turn may have been long enough
-          listed(paths)
-        end, 0)
-      end
-    end)
+    vim.defer_fn(function()
+      sliced(function()
+        return load_next(index)
+      end, function()
+        loaded = true
+        if paths then
+          vim.defer_fn(function()
+            listed(paths)
+          end, 0)
+        end
+      end)
+    end, 0)
   end
   if index.unpacking then
-    index.unpacked = function() -- collecting megabytes of output took its time, too
-      vim.defer_fn(load, 0)
-    end
+    index.unpacked = load
   else
     load()
   end
