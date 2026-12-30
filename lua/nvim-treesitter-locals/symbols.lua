@@ -2667,13 +2667,18 @@ end
 ---@param loc tsl.Location
 ---@return tsl.Location
 local function enclosing(funcs, loc)
-  local best
+  local best, behind
   for _, f in ipairs(funcs) do
-    local inside = f.range and f.range[1] <= loc.row and loc.row <= f.range[2] and not (f.row == loc.row and f.col >= loc.col)
-    if inside and (not best or f.range[1] >= best.range[1]) then
+    local inside = f.range and f.range[1] <= loc.row and loc.row <= f.range[2]
+    if inside and f.row == loc.row and f.col > loc.col then
+      behind = (not behind or f.col < behind.col) and f or behind
+    elseif inside and not (f.row == loc.row and f.col == loc.col) and (not best or f.range[1] >= best.range[1]) then
       best = f
     end
   end
+  -- in front of the name (`Foo make()`, `A::A()`), or of a function handed over: `wrap(function f() {})`
+  -- ponytail: ranges are whole rows, so the second `Foo` in `Foo a() {} Foo b() {}` counts for `a`
+  best = best or behind
   best = best or { name = vim.fs.basename(loc.file), kind = 'file', row = 0, col = 0, end_col = 0, range = { 0, 0 } }
   return vim.tbl_extend('force', best, { file = loc.file, bufnr = loc.bufnr })
 end

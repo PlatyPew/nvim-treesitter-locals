@@ -884,6 +884,22 @@ describe('workspace', function()
     assert.equals('open', call.item.name)
   end)
 
+  it('credits what is in front of the name of a function to it', function()
+    project({
+      ['Foo.java'] = 'class Foo {}\nclass B {\n  Foo make() { return null; } int next() { return 1; }\n}\n',
+      ['a.cpp'] = 'struct A { A(int n); };\nA::A(int n) {\n}\n',
+      ['b.js'] = 'function wrap() {}\nfunction outer() {\n  wrap(function inner() {\n  });\n}\n',
+    })
+    local function callers(file, pos)
+      return vim.tbl_map(function(call)
+        return call.item.name .. ' ' .. call.item.kind
+      end, (await(symbols.incoming_calls, open(file), pos)))
+    end
+    assert.same({ 'make method' }, callers('Foo.java', { 0, 6 }))
+    assert.same({ 'A method' }, callers('a.cpp', { 0, 7 }))
+    assert.same({ 'outer function' }, callers('b.js', { 0, 9 }))
+  end)
+
   it('uses unsaved buffer contents', function()
     local b = open('b.lua')
     vim.api.nvim_buf_set_lines(b, -1, -1, false, { "Shout('z')" })
