@@ -36,6 +36,7 @@ local M = {}
 ---@field names table<string, true> all names in these rows
 
 local whole ---@type tsl.Whole?
+local params ---@type vim.treesitter.Query?
 
 -- Top-level nodes worth it. What is typed in others (a type, a table) can change what the rest means in more
 -- ways than are compared.
@@ -190,6 +191,7 @@ local function rest_of(first, last, was, start)
     }, { __index = def })
   end
 
+  local hidden = {} -- names of locals: not seen from the part, but they tell that `x.` is not the module x
   for _, sym in ipairs(whole.analysis.symbols) do
     local defs, ref = {}, vim.iter(sym.refs):find(outside)
     for _, def in ipairs(sym.defs) do
@@ -199,7 +201,9 @@ local function rest_of(first, last, was, start)
     end
     if ref or defs[1] then
       rest.names[sym.name] = true
-      if sym.vis ~= 'local' or sym.kind == 'field' or sym.kind == 'method' then -- (locals are not seen from the part)
+      local shown = sym.vis ~= 'local' or sym.kind == 'field' or sym.kind == 'method'
+      if shown or defs[1] and not hidden[sym.name] then
+        hidden[sym.name] = hidden[sym.name] or not shown
         local copy = {
           name = sym.name,
           kind = sym.kind,
@@ -360,6 +364,14 @@ function M.analyze(bufnr, root, text, lang, row, col)
   })
   if not analysis or defines(analysis, first, last) ~= rest.defines then
     return nil
+  end
+  if lang == 'python' then -- `f(name=1)` elsewhere defines the parameter that the parser does not see
+    params = params or vim.treesitter.query.parse(lang, '(parameters) @parameters')
+    for _, node in params:iter_captures(root, text, first, last + 1) do
+      if node:has_error() then
+        return nil
+      end
+    end
   end
   local typed = lang == 'python' and analysis:at(row, col)
   if typed and typed.def and typed.sym.kind == 'parameter' and rest.names[typed.sym.name] then

@@ -1386,6 +1386,17 @@ describe('workspace', function()
     assert.same({ 'Shout', 'Shown' }, labels())
   end)
 
+  it('completes members like the full analysis while a function is typed in', function()
+    vim.fn.writefile({ 'local M = {}', 'function M.trim() end', 'return M' }, root .. '/util.lua')
+    vim.fn.writefile({ 'local function f()', '  local util = 1', 'end', 'local function g()', '', 'end', 'print(f, g)' }, root .. '/v.lua')
+    local buf = open('v.lua')
+    complete_at(buf, 4, '  p', 'p')
+    -- `util` is something else in this file, if only in another function
+    for _, item in ipairs(complete_at(buf, 4, '  util.', 'util.')) do
+      assert.equals(3, item.sort, item.label)
+    end
+  end)
+
   it('extracts and inlines a variable', function()
     local refactor = require('nvim-treesitter-locals.refactor')
     local function text(buf)
