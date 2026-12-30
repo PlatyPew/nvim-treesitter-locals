@@ -316,22 +316,9 @@ local function handled(old, new)
   return false
 end
 
--- What we left files with once they had been renamed, to know a second report of the same rename: the
--- moves by project and the hash of the text by path, by the key of `moves_of`.
-local left = {} ---@type table<string, { moves: table<string, table<string, string>>, text: table<string, string> }>
-
---- Forget the renames of which a file is back at its old name: the next report is of a new rename.
-local function forget_undone()
-  for key, was in pairs(left) do
-    for _, moves in pairs(was.moves) do
-      if vim.iter(pairs(moves)):any(function(old)
-        return uv.fs_lstat(old) ~= nil
-      end) then
-        left[key] = nil
-      end
-    end
-  end
-end
+-- Hashes of the files a rename moved, as we left them, by the key of `moves_of`: a second report of it
+-- must not edit their imports again. What it has to tell is told again.
+local written = {} ---@type table<string, table<string, string>>
 
 --- Load the buffer of a file that is to be edited, which may fail: an error in the explorer would stop
 --- the rename.
@@ -569,7 +556,7 @@ end
 handlers['workspace/willRenameFiles'] = function(_, params, reply)
   local by_root, key = moves_of(params)
   local answer, edits = {}, {}
-  forget_undone()
+  written[key] = nil
   asked[key] = next(by_root) and true or nil
   for _, file in pairs(pending_in(by_root)) do
     local was = file.was
@@ -609,15 +596,13 @@ local function did_rename(params)
       -- (the same file under both: only the letter case changed)
       if not is or was and was.ino ~= is.ino then
         moves[old] = nil
-        vim.notify(('nvim-treesitter-locals: imports of %s not updated, there is another file now'):format(vim.fn.fnamemodify(old, ':~:.')), vim.log.levels.WARN)
+        vim.notify(('nvim-treesitter-locals: imports of %s not updated, %s'):format(short(old), is and 'there is another file now' or 'it was not renamed'), vim.log.levels.WARN)
       end
     end
     by_root[root] = next(moves) and moves or nil
   end
-  forget_undone()
-  local again = left[key] ~= nil
-  left[key] = left[key] or { moves = by_root, text = {} }
-  local hashes = left[key].text
+  written[key] = written[key] or {}
+  local hashes = written[key]
   local restored, lost = restore(by_root)
 
   each_move(by_root, answer, function(root, moves, move)
@@ -651,9 +636,7 @@ local function did_rename(params)
     for path in pairs(files) do
       note_pending(path)
     end
-    if not again or next(edits) or #restored[root] > 0 or lost[root] then
-      require('nvim-treesitter-locals.ui').moved(vim.tbl_keys(files), told)
-    end
+    require('nvim-treesitter-locals.ui').moved(vim.tbl_keys(files), told)
   end, function() end)
 end
 

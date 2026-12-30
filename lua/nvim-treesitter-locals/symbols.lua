@@ -1872,32 +1872,9 @@ end
 -- What the name of a module file may look like, where it need not be a name of the language.
 local MODULE_NAME = { lua = '^[%w_\128-\255][%w_\128-\255-]*$', ecma = '^[%w_$@\128-\255][%w_$@.\128-\255-]*$' }
 
-local NEWLINE = { unix = '\n', dos = '\r\n', mac = '\r' }
-
---- Whether an unmodified buffer is, byte for byte, what is on disk; the last newline may be missing.
----@param buf integer
----@param path string
----@return boolean
-local function is_saved(buf, path)
-  local bo, f = vim.bo[buf], io.open(path, 'rb')
-  local raw = f and f:read('*a')
-  if f then
-    f:close()
-  end
-  if not raw or bo.modified then
-    return false
-  end
-  local lines, newline = api.nvim_buf_get_lines(buf, 0, -1, false), NEWLINE[bo.fileformat]
-  local text = (bo.bomb and '\239\187\191' or '') .. table.concat(lines, newline)
-  local function encoded(str)
-    local utf8 = bo.fileencoding == '' or bo.fileencoding == 'utf-8'
-    return utf8 and str or vim.iconv(str, 'utf-8', bo.fileencoding)
-  end
-  return raw == encoded(text) or raw == encoded(text .. newline)
-end
-
 --- Whether a file was changed by another program since its buffer was read or written, and that until
 --- one of these is done again. An unmodified buffer may be read now ('autoread').
+--- See `note_version` in init.lua.
 ---@param path string
 ---@return boolean
 local function outdated(path)
@@ -1912,16 +1889,17 @@ local function outdated(path)
       changed = true
     end,
   })
-  vim.cmd.checktime(buf) -- (finds a change once, see `note_version` in init.lua)
+  vim.cmd.checktime(buf) -- (finds a change once)
   api.nvim_del_autocmd(id)
+  local version, saves = index.stamp(path), vim.fn.undotree(buf).save_last
   if changed then
-    vim.b[buf].ts_locals_version = ''
+    vim.b[buf].ts_locals_version = { '', saves }
   end
-  local version = index.stamp(path)
-  if vim.b[buf].ts_locals_version ~= version and is_saved(buf, path) then
-    vim.b[buf].ts_locals_version = version -- no BufWritePost: saved by an autocommand, or with :noautocmd
-  end
-  return (vim.b[buf].ts_locals_version or version) ~= version or api.nvim_buf_get_changedtick(buf) ~= tick
+  local noted = vim.b[buf].ts_locals_version or { version }
+  -- saved since then without BufWritePost, by an autocommand say: the file is ours, unless a handler of
+  -- the user kept a later change from us
+  local ours = noted[1] == version or noted[2] ~= saves and #api.nvim_get_autocmds({ event = 'FileChangedShell' }) == 0
+  return not ours or api.nvim_buf_get_changedtick(buf) ~= tick
 end
 
 --- What to edit when the module under `pos` and its file get another name, or the reason they cannot.
@@ -1959,7 +1937,7 @@ function M.rename_module(bufnr, pos, new_name, cb)
     elseif vim.uv.fs_lstat(new) or vim.fn.bufloaded(new) == 1 then
       return cb(('%s already exists'):format(vim.fn.fnamemodify(new, ':~:.')))
     elseif outdated(old) then -- the rename saves the buffer
-      return cb(('%s was changed on disk since it was opened: read it again with :e! or keep your text with :w!, then try again'):format(vim.fn.fnamemodify(old, ':~:.')))
+      return cb(('%s may have been changed on disk by another program: keep your text with :w!, or read the file again with :e!, then try again'):format(vim.fn.fnamemodify(old, ':~:.')))
     end
 
     local res = move.edits(idx, { [old] = new })

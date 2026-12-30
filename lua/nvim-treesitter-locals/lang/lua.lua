@@ -6,6 +6,10 @@ local IDENT = '^[%a_][%w_]*$'
 local REQUIRE = [[(function_call
   name: (identifier) @_fn (#eq? @_fn "require")
   arguments: (arguments . (string content: (string_content) @import.path) .))]]
+local PCALL = [[(function_call
+  name: (identifier) @_pcall (#eq? @_pcall "pcall")
+  arguments: (arguments . (identifier) @_fn (#eq? @_fn "require")
+    . (string content: (string_content) @import.path) .))]]
 
 --- `local f = function` / `M.f = function`: a single name assigned a function literal.
 local function assigns_function(list)
@@ -370,7 +374,7 @@ return {
     (assignment_statement (variable_list
       name: (dot_index_expression table: "global" field: (identifier) @local.definition.var)))
   ]],
-  imports = REQUIRE .. [[
+  imports = REQUIRE .. PCALL .. [[
     (variable_declaration (assignment_statement
       (variable_list . name: (identifier) @import.name .)
       (expression_list . value: [
@@ -379,10 +383,7 @@ return {
       ] .)))
     (variable_declaration (assignment_statement
       (variable_list . name: (identifier) . name: (identifier) @import.name .)
-      (expression_list . value: (function_call
-        name: (identifier) @_pcall (#eq? @_pcall "pcall")
-        arguments: (arguments . (identifier) @_fn (#eq? @_fn "require")
-          . (string content: (string_content) @import.path) .)) .)))
+      (expression_list . value: ]] .. PCALL .. [[ .)))
 
     ; what `require` gives: the first value the file returns
     (chunk (return_statement (expression_list . [

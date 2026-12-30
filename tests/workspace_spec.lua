@@ -1091,12 +1091,25 @@ describe('imports', function()
           ['lua/a/b.lua'] = 'return {}\n',
           ['lua/a/init.lua'] = "return require('a.b')\n",
           ['m.lua'] = "local b = require('a.b')\nlocal a = require \"a\"\nlocal c = require('a/b')\n",
+          ['n.lua'] = "local a = require('a.init')\nif pcall(require, 'a.b') then end\n",
         },
         { ['lua/a/b.lua'] = 'lua/a/x/c.lua', ['lua/a/init.lua'] = 'lua/z/init.lua' },
         {
           ['lua/a/init.lua'] = "return require('a.x.c')\n",
           ['m.lua'] = "local b = require('a.x.c')\nlocal a = require \"z\"\nlocal c = require('a/x/c')\n",
+          ['n.lua'] = "local a = require('z.init')\nif pcall(require, 'a.x.c') then end\n",
         },
+      },
+      {
+        'python: a name that others reach through `from pkg import module`',
+        {
+          ['p/__init__.py'] = '',
+          ['p/a.py'] = 'from . import b\n',
+          ['p/b.py'] = 'c = 1\n',
+          ['n.py'] = 'from p import a\na.b.c\n',
+        },
+        { ['p/b.py'] = 'p/z.py' },
+        { ['p/a.py'] = 'from . import z as b\n' },
       },
     }
     for _, case in ipairs(cases) do
@@ -1168,6 +1181,19 @@ describe('imports', function()
     assert.same({}, out)
     assert.equals(2, move.skipped)
     assert.same({ root .. '/base.json' }, move.configs)
+
+    -- a folder without `__init__.py` may be an installed package; files the index does not know
+    out, move = moved({
+      ['logging/setup.py'] = '',
+      ['m.py'] = 'import logging\nlogging.info(1)\nfrom logging import INFO\nfrom logging import setup, INFO\n',
+      ['n.py'] = 'from logging.setup import run\n',
+      ['p/__init__.py'] = '',
+      ['p/d.py'] = 'from ._speed import f\nfrom . import _speed\n',
+      ['p/_speed.so'] = '',
+      ['lua/a/m.lua'] = "local x = require('a.ffi_gen')\n",
+    }, { logging = 'logs', ['p/_speed.so'] = 'p/_fast.so', ['lua/a'] = 'lua/z' })
+    assert.same({ ['n.py'] = 'from logs.setup import run\n' }, out)
+    assert.equals(6, move.skipped)
   end)
 
   --- Our client, attached to a file of a project.
@@ -1335,6 +1361,8 @@ describe('imports', function()
       explore(client, 'a.ts', 'util.ts')
       assert.equals('Left 1 imports that may need an edit.', explore(client, 'util.ts', 'a.ts', unannounced))
     end
+    assert.equals(0, vim.fn.rename(root .. '/a.ts', root .. '/util.ts')) -- undone behind our back
+    assert.equals('Left 1 imports that may need an edit.', explore(client, 'util.ts', 'a.ts', true))
   end)
 
   it('lets a rename pass when an importer has a swap file', function()
@@ -1611,19 +1639,24 @@ describe('imports', function()
   end)
 
   it('renames a module that was saved without BufWritePost', function()
-    for _, format in ipairs({ 'fileformat=unix', 'fileformat=dos fileencoding=latin1' }) do
+    for _, theirs in ipairs({ false, true }) do
       for _, rename in ipairs({ require('nvim-treesitter-locals.rename').smart_rename_ts, vim.lsp.buf.rename }) do
         served({ ['helper.py'] = 'x = 1', ['a.py'] = 'import helper' }, 'a.py')
         vim.cmd.split(root .. '/helper.py')
-        vim.cmd('setlocal ' .. format)
         vim.api.nvim_buf_set_lines(0, -1, -1, false, { "y = 'é'" })
         local save = vim.api.nvim_create_autocmd('User', { command = 'silent update' }) -- as autosave does, not nested
         vim.api.nvim_exec_autocmds('User', { pattern = 'Save' })
         vim.api.nvim_del_autocmd(save)
+        vim.api.nvim_buf_set_lines(0, -1, -1, false, { 'z = 2' }) -- and edited again
+        if theirs then -- another program's change that Neovim has told of already
+          vim.fn.writefile({ 'theirs' }, root .. '/helper.py')
+          vim.cmd('silent! checktime')
+        end
         vim.cmd.close()
         local told = press(rename, 0, 8, 'aid', true)
-        assert.is_truthy(told:find('Renamed', 1, true), format .. ': ' .. told)
-        assert.same({ ['a.py'] = 'import aid' }, state().unsaved)
+        assert.is_truthy(told:find(theirs and 'changed on disk' or 'Renamed', 1, true), told)
+        assert.same(theirs and 'theirs' or nil, state().disk['helper.py'])
+        assert.same(theirs and { ['helper.py'] = "x = 1\ny = 'é'\nz = 2" } or { ['a.py'] = 'import aid' }, state().unsaved)
         vim.cmd('silent! %bwipeout!')
       end
     end

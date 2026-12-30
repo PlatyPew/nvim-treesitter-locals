@@ -247,6 +247,15 @@ local function lua_dir(root, path)
   return last and path:sub(1, last - 1)
 end
 
+--- Whether the file at a path without extension moves; one the index does not know (compiled, say).
+---@param mv tsl.Mover
+---@param at string
+local function itself(mv, at)
+  return vim.iter(pairs(mv.moves)):any(function(old)
+    return vim.startswith(old, at .. '.')
+  end)
+end
+
 --- What an import path can mean exactly: a relative one, one that starts at a folder known as the
 --- start of such paths, or one a config maps. An empty list: whatever `index.resolve` finds for it is
 --- a guess.
@@ -338,12 +347,13 @@ local function ways(mv, from, to, group, path, files)
       return dir
     end)
   end
-  local file = group == 'lua' and only(files)
-  local lua = file and lua_dir(root, file)
-  if lua then
-    add(lua, function(at)
-      return lua_dir(root, at)
-    end)
+  for file in pairs(group == 'lua' and (next(files) and files or mv.moves) or {}) do
+    local lua = lua_dir(root, file)
+    if lua then
+      add(lua, function(at)
+        return lua_dir(root, at)
+      end)
+    end
   end
   return out
 end
@@ -507,10 +517,7 @@ local function respell(mv, from, to, group, path, target)
   local hidden = top and dirname(top) .. '/' .. path:gsub('%.', '/')
   if hidden and not module_at(mv.before, hidden) and not mv.before.dirs[hidden] and (not init or basename(init) == '__init__.py') then
     local new = mv.map(hidden)
-    local itself = vim.iter(pairs(mv.moves)):any(function(old)
-      return vim.startswith(old, hidden .. '.')
-    end)
-    if itself or not init and new ~= hidden then
+    if itself(mv, hidden) or not init and new ~= hidden then
       return nil -- (a folder without `__init__.py` may be only a part of the package)
     elseif init and new == hidden and near then
       return path
@@ -535,18 +542,14 @@ local function respell(mv, from, to, group, path, target)
   local place = group == 'ecma' and not rel and next(files) == nil and asset(mv.before, dirname(from), path)
   if place then
     touched = mv.map(place) ~= place
-  elseif group == 'ecma' and not rel and next(files) == nil then
+  elseif group ~= 'python' and not rel and next(files) == nil then
     for _, way in ipairs(list) do
-      touched = touched or mv.map(way.at) ~= way.at or vim.iter(pairs(mv.moves)):any(function(old)
-        return vim.startswith(old, way.at .. '.')
-      end)
+      touched = touched or mv.map(way.at) ~= way.at or itself(mv, way.at)
     end
   elseif rel and not file then
     touched = touched or mv.map(list[1].at) ~= list[1].at
-    for old in pairs(mv.moves) do
-      if next(files) == nil and vim.startswith(old, list[1].at .. '.') then
-        return nil
-      end
+    if next(files) == nil and itself(mv, list[1].at) then
+      return nil
     end
   end
   for _, way in ipairs(group == 'python' and list or {}) do
@@ -599,7 +602,8 @@ local function respell(mv, from, to, group, path, target)
       exact = true
       local at = target or mv.map(way.at)
       local text = mv.after.dirs[at] and write(way, at)
-      if text then
+      -- (Python takes any installed package of that name first, unless it is a part of a package)
+      if text and (rel or init or target or text == path) then
         return text
       end
     end
@@ -712,11 +716,13 @@ local function respell_from(mv, from, to, path, imports)
     package = package or before.dirs[way.at] and way.at
   end
 
+  -- a folder without `__init__.py`: only the files in it tell it from an installed package
+  local certain = path:find('^%.') or select(2, first_of(mv, before, from, path))
   local target, others, names, wanted = nil, false, {}, {}
   for i, import in pairs(imports) do
     local name = import.item or import.name
     local at = package and package .. '/' .. name
-    local file = at and (module_at(before, at) or before.dirs[at] and at)
+    local file = at and (module_at(before, at) or certain and before.dirs[at] and at)
     local bound = file and binding(mv, at)
     if bound == 'star' and renamed(mv, at) then
       return nil
@@ -731,6 +737,9 @@ local function respell_from(mv, from, to, path, imports)
       wanted[basename(module)] = new ~= at and before.files[file] and new or nil
     else
       others = true
+      if at and itself(mv, at) and binding(mv, at) ~= 'own' then
+        return nil
+      end
       local files, rest = index.resolve_path(before, from, join(path, name))
       for thing in pairs(not package and #rest == 0 and things(files, name) or {}) do
         if mv.map(thing) ~= thing then
@@ -739,7 +748,9 @@ local function respell_from(mv, from, to, path, imports)
       end
     end
   end
-  if not target or target == package and dirname(from) == dirname(to) then
+  if others and not certain and (next(names) or target and target ~= package) then
+    return nil
+  elseif not target or target == package and dirname(from) == dirname(to) then
     return respell(mv, from, to, 'python', path), names
   elseif others and target ~= mv.map(package) then
     return nil
@@ -1065,7 +1076,19 @@ function M.edits(idx, moves, known)
     local source = table.concat(lines, '\n')
     local ok, analysis = pcall(index.analyze_text, source, 'python')
     ok = ok and analysis ~= nil and vim.deep_equal(analysis.imports, before.files[from].imports)
+    local module = basename(module_path(from))
     rebind(ok and analysis or nil, source, job.whole, job.froms, function(name)
+      for file, syms in pairs(before.names[name] or {}) do -- `module.name` after `from pkg import module`
+        for _, sym in ipairs(file ~= from and syms or {}) do
+          for _, ref in ipairs(sym.refs) do
+            if ref.at == 'imp' and (ref.recv == module or vim.iter(ref.via or {}):any(function(i)
+              return before.files[file].imports[i].item == module
+            end)) then
+              return true
+            end
+          end
+        end
+      end
       return vim.iter(users[from] or {}):any(function(user)
         return user.file ~= from
           and (not user.name or user.name == name or vim.iter((before.names[name] or {})[user.file] or {}):any(function(sym)

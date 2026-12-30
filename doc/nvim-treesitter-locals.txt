@@ -176,6 +176,12 @@ rename. It works in projects of which you have opened a supported file.
 - Only imports that certainly mean the file are edited. You are told how many
   others were left, which files have an import that now means the moved file by
   accident, and which `tsconfig.json` still names the old path.
+- Python takes an installed package before a folder without `__init__.py`:
+  when such a folder is renamed, `import folder` and `from folder import name`
+  are left and counted. Imports of the files in it are edited, so check them
+  if an installed package has a file of the same path.
+- In Lua only `require('a.b')` and `pcall(require, 'a.b')` are seen, not
+  `xpcall`, another name for `require`, or a path put together by code.
 - Edited buffers are left unsaved (|:wall|), unless the explorer saves them.
   When such a file is moved again its unsaved text is kept, or you are warned.
 - When another language server says it handles renames of the file, or wants to
@@ -200,7 +206,9 @@ name of a module in an import renames its file too: `helper` in
   in the middle of a path, and one that stands for a folder (`index`, `init`,
   `__init__`); for a Python name that would hide a folder without `__init__.py`
   that is imported. Also when another program changed the file since it was
-  opened, until you read it again (|:e!|) or write it (|:w!|).
+  opened, until you write it (|:w!|) or read it again (|:e!|). If you have a
+  |FileChangedShell| autocommand, a save that fired no |BufWritePost| counts as
+  such a change.
 - All of this is checked again after you agreed: the rename is cancelled when
   other files need an edit by then.
 - When the file cannot be renamed, nothing is changed. When it cannot be saved

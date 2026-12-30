@@ -54,6 +54,9 @@ One engine: given the index and a map of old to new paths, return the edits, and
   Otherwise skip and count. `import logging` must stay when `app/logging.py` is renamed.
 - Python uses follow: `helper.greet()` after `import helper`. If the new name is already taken in
   that file, write `import new as helper`.
+- Python prefers an installed package to a folder without `__init__.py`, so an import of such a folder
+  is skipped and counted. Known limit: one of a file in it (`folder.mod`) is edited.
+- Known limit: Lua modules loaded in another way than `require('x')` or `pcall(require, 'x')` are missed.
 - When `paths` in a config names the moved file itself, warn: the config needs the edit.
 
 File to imports (LSP `workspace/willRenameFiles`, `didRenameFiles`):
@@ -65,7 +68,7 @@ File to imports (LSP `workspace/willRenameFiles`, `didRenameFiles`):
 - An explorer that only reports after the move works too, and nothing is edited twice.
 - Stand down when another server's filters and workspace folder cover the file. Reply `{}`, not
   nil: oil stops asking other servers on nil.
-- If importers could not be updated in time, warn.
+- If importers could not be updated in time, warn. A rename reported twice may be warned of twice.
 
 Import to file (the usual rename keys and LSP rename, cursor on a module name in an import):
 

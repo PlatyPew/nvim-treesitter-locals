@@ -119,12 +119,14 @@ local function attach(buf)
 end
 
 --- Remember which version of its file a buffer holds: Neovim tells of a change by another program only
---- once, and a module rename saves the buffer.
+--- once, and a module rename saves the buffer. With the number of times it was saved, which grows
+--- without BufWritePost, too.
 ---@param buf integer
-local function note_version(buf)
+---@param foreign? boolean the file is not what the buffer was read from or written to
+local function note_version(buf, foreign)
   local name = api.nvim_buf_get_name(buf)
   if api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == '' and name ~= '' then
-    vim.b[buf].ts_locals_version = require('nvim-treesitter-locals.index').stamp(name)
+    vim.b[buf].ts_locals_version = { foreign and '' or require('nvim-treesitter-locals.index').stamp(name), vim.fn.undotree(buf).save_last }
   end
 end
 
@@ -146,6 +148,16 @@ function M.setup(opts)
         -- (`:w other` leaves the buffer as far from its own file as it was)
         if args.event == 'BufReadPost' or vim.uv.fs_realpath(args.match) == vim.uv.fs_realpath(api.nvim_buf_get_name(args.buf)) then
           note_version(args.buf)
+        end
+      end,
+    })
+    api.nvim_create_autocmd('FileChangedShellPost', {
+      group = group,
+      callback = function(args)
+        local noted = vim.b[args.buf].ts_locals_version
+        -- (after BufReadPost, when the file was read again)
+        if noted and noted[1] ~= require('nvim-treesitter-locals.index').stamp(api.nvim_buf_get_name(args.buf)) then
+          note_version(args.buf, true)
         end
       end,
     })
