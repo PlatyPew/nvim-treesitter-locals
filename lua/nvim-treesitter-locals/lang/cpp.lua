@@ -103,6 +103,7 @@ local function home(list, source)
 end
 
 --- Whether the initializer `name(...)` of a constructor calls a constructor: of its class or a base.
+--- nil when the constructor stands outside of its class.
 local function initializes_class(init, name, source)
   local fn = init:parent():parent()
   local list = fn:parent()
@@ -110,7 +111,7 @@ local function initializes_class(init, name, source)
     list = list:parent()
   end
   if not list or home(list, source) ~= 'class' then
-    return false
+    return nil
   end
   for child, field in list:parent():iter_children() do
     if field == 'name' and word(child, source) == name then
@@ -374,8 +375,13 @@ return vim.tbl_extend('force', c, {
     if TEMPLATE[parent:type()] then
       parent = parent:parent()
     end
-    if parent:type() == 'field_initializer' and initializes_class(parent, name, source) then
-      return { member = false } -- so does the call of one
+    if parent:type() == 'field_initializer' then
+      local class = initializes_class(parent, name, source)
+      if class then
+        return { member = false } -- so does the call of one
+      elseif class == nil then
+        return { member = false, ns = 'mod', fallback = true } -- a member or a class: no variable, parameter or function
+      end
     end
     rule = c.ref(node, name, source)
     if rule and rule.ns == 'tag' then

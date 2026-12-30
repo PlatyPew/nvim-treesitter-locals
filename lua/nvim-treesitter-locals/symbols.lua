@@ -1322,7 +1322,8 @@ local function link(idx, from, from_lang, defs_only, overrides)
       collect(all, path, path == file and from.bufnr or nil, vim.tbl_filter(function(s)
         return (pack.qualified or (s.vis == 'member') == member)
           and index.shared(s, path, lang)
-          and not (occ.ns and is_value(s) and s.vis ~= 'extern')
+          -- (in C++ a member may be a value in one owner and a field in another)
+          and (not occ.ns or not is_value(s) or s.vis == 'extern' or s.vis == 'member' and pack.merge_exports)
           and (same_ns(s.ns, sym.ns, lang == from_lang)
             -- Rust: `use` imports a name from every namespace
             or s.ns == 'macro' and sym.imports ~= nil or sym.ns == 'macro' and s.imports ~= nil

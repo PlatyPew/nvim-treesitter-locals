@@ -2005,6 +2005,8 @@ describe('imports', function()
       ['m.hpp'] = 'class API M {\npublic:\n  M(int n);\n  M();\n  void f() { M(); }\n};\n', -- (the parser takes these for calls)
       ['m.cpp'] = '#include "m.hpp"\nM::M(int n) {}\n',
       ['a.cpp'] = '#include "a.hpp"\nA::A(int n) {}\nA::~A() {}\nA a(1);\n',
+      ['d.hpp'] = '#include "a.hpp"\nclass D : A { int v; D(int v); D(); };\nnamespace n { int v; }\n',
+      ['d.cpp'] = '#include "d.hpp"\nD::D(int v) : A(4), v(v) {}\nD::D() : D(1) {}\n',
     })
     for _, case in ipairs({
       { 'a.hpp', 2, 2, 'definition', 'a.cpp:1:3' },
@@ -2020,12 +2022,15 @@ describe('imports', function()
       { 'a.cpp', 1, 0, 'definition', 'a.hpp:0:6' },
       { 'a.cpp', 3, 0, 'definition', 'a.hpp:0:6' },
       { 'a.cpp', 1, 3, 'types', 'a.hpp:0:6' },
+      { 'd.cpp', 1, 14, 'definition', 'a.hpp:0:6' },
+      { 'd.cpp', 1, 20, 'definition', 'd.hpp:1:18' },
+      { 'd.cpp', 2, 9, 'definition', 'd.hpp:1:6' },
     }) do
       local file, row, col, op, expected = unpack(case)
       assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
     end
     local _, locs, skipped = await(symbols.rename, open('a.hpp'), { 2, 2 }, 'B')
-    assert.equals('a.cpp:1:0 a.cpp:1:3 a.cpp:2:0 a.cpp:2:4 a.cpp:3:0 a.hpp:0:6 a.hpp:2:2 a.hpp:3:3 fwd.hpp:0:6', fmt(locs))
+    assert.equals('a.cpp:1:0 a.cpp:1:3 a.cpp:2:0 a.cpp:2:4 a.cpp:3:0 a.hpp:0:6 a.hpp:2:2 a.hpp:3:3 d.cpp:1:14 d.hpp:1:10 fwd.hpp:0:6', fmt(locs))
     assert.equals(0, skipped)
   end)
 
