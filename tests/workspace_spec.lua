@@ -1597,6 +1597,21 @@ describe('workspace', function()
     assert.equals('', offered('cc.cpp', cpp:format('', '', 'ot|')))
   end)
 
+  it('completes after `super` what the base class got from its own bases', function()
+    local js = '%sclass Mid extends Top { own() {} }\nclass Low extends Mid {\n  low() {\n    super.|\n  }\n}\nclass Other { other() {} }\n'
+    local top = 'class Top { greet() {} hello() {} }\n'
+    for _, ext in ipairs({ 'js', 'ts', 'tsx' }) do
+      assert.equals('greet hello own', offered('sup.' .. ext, js:format(top)))
+    end
+    assert.equals('greet hello own', offered('sup_top.js', 'export ' .. top, 'sup.js', js:format("import { Top } from './sup_top';\n")))
+    assert.equals('greet hello own', offered('sup/Low.java', 'package sup;\nclass Top { int greet; void hello() {} private int no; }\n'
+      .. 'class Mid extends Top { void own() {} }\nclass Low extends Mid {\n  void low() {\n    super.|\n  }\n}\nclass Other { void other() {} }\n'))
+    local py = 'class Top:\n    def greet(self): pass\n    def hello(self): pass\nclass Mid(Top):\n    def own(self): pass\n'
+      .. 'class Low(Mid):\n    def low(self):\n        %s.|\nclass Other:\n    def other(self): pass\n'
+    assert.equals('greet hello own', offered('sup.py', py:format('super()')))
+    assert.equals('greet hello own', offered('sup.py', py:format('super(Low, self)')))
+  end)
+
   it('offers what the module exports, and nothing else, inside of an import', function()
     local base = 'import os\nclass Base:\n    def load(self): pass\ndef first(): pass\ndef second(): pass\n'
     assert.equals('Base first second', offered('pk/base.py', base, 'pk/child.py', 'from pk.base import |\nfake = 1\n'))

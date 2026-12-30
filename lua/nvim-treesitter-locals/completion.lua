@@ -36,7 +36,7 @@ local BARE = { java = true, cpp = true }
 ---@param lang string
 ---@return string? prefix nil when no name can be typed here (a number)
 ---@return string? sep the member access operator before the prefix
----@return string? recv the name before the operator; the path in `require('path').`
+---@return string? recv the name before the operator; the path in `require('path').`; `super()` in Python
 ---@return string? first the name the chain in front of the operator starts with (`a` in `a.b.`)
 local function context(bufnr, pos, lang)
   local line = api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''
@@ -59,6 +59,7 @@ local function context(bufnr, pos, lang)
   end
   local required = head:match('%f[%w_]require%s*%(?%s*["\']([^"\']+)["\']%s*%)?$')
   local first = head:match('[%w_.:\128-\255]*$'):match('^[%w_\128-\255]+')
+  required = required or lang == 'python' and head:find('%f[%w_.]super%s*%([^()]*%)$') and 'super()' or nil
   return prefix, sep, required or recv ~= '' and recv or nil, first
 end
 
@@ -332,14 +333,18 @@ function M.complete(bufnr, pos, cb, dropped)
     return owners
   end
 
-  --- Offer the members of `owner`, a class of this file, and of all it is based on.
-  local function lineage(idx, owner, sort)
-    for _, place in ipairs(idx and idx.files[file] and symbols.lineage(idx, file, owner, analysis.bases) or {}) do
+  --- Offer the members of `owner`, a class of this file, and of all it is based on. `super`: only what `super`
+  --- reaches, which is not the class itself (`own`) and nothing private.
+  --- Returns whether anything it is based on was found.
+  local function lineage(idx, owner, sort, super)
+    local places = idx and idx.files[file] and symbols.lineage(idx, file, owner, analysis.bases) or {}
+    for i, place in ipairs(places) do
       local here = place.file == file
-      offer(here and analysis.symbols or starting(idx, place.file), function(sym)
-        return owned(sym, place.name, here, place.name ~= owner) and sort
+      offer(not (super == 'own' and i == 1) and (here and analysis.symbols or starting(idx, place.file)) or {}, function(sym)
+        return owned(sym, place.name, here, super or place.name ~= owner) and sort
       end, not here and place.file or nil, idx.root)
     end
+    return #places > 1
   end
 
   local function names(idx)
@@ -484,6 +489,11 @@ function M.complete(bufnr, pos, cb, dropped)
       -- what the pack makes of the receiver can say more than its text: the type of a variable
       local occ = analysis:at(row, start)
       local seen_as = occ and occ.recv
+      local own = recv == 'super()' and enclosing()[1]
+      local base = recv == 'super' and ITEMS[group] and seen_as
+      if (own or base) and lineage(idx, own or base, 1, own and 'own' or 'base') then
+        return
+      end
       for _, name in ipairs(recv and { recv, seen_as } or { seen_as }) do
         for _, import in ipairs(analysis.imports) do
           if import.name == name then
