@@ -10,6 +10,9 @@ local UP = { token_tree = true, scoped_identifier = true, use_as_clause = true, 
 -- case is taken as a constant or unit variant, lower case as a binding
 local CONST_PATTERN = { tuple_pattern = true, tuple_struct_pattern = true, slice_pattern = true, reference_pattern = true, field_pattern = true, match_pattern = true, or_pattern = true }
 
+-- what `Self` stands for: the field with the name, by item
+local SELF = { impl_item = 'type', trait_item = 'name', struct_item = 'name', enum_item = 'name', union_item = 'name' }
+
 --- Name of the type, trait or inline module whose body `list` (a declaration_list) is; the whole
 --- type when it does not end in a name (`[i32]`, `(A, B)`).
 local function owner(list, source)
@@ -280,6 +283,20 @@ return {
   -- `module::name` reaches a top-level item of module.rs; items of two files are never one symbol
   qualified = true,
   keywords = KEYWORDS,
+
+  -- the type or trait around `Self`
+  stands_for = function(node, bufnr)
+    local item = node and text(node, bufnr) == 'Self' and node or nil
+    while item and not SELF[item:type()] do
+      item = item:parent()
+    end
+    local name = item and item:field(SELF[item:type()])[1]
+    local inner = name
+    while inner do -- `A` of `m::A<T>`, `&A`
+      name, inner = inner, inner:field('name')[1] or inner:field('type')[1] or inner:field('trait')[1]
+    end
+    return name and { name:start() }
+  end,
 
   def = function(node, kind, name, source)
     local parent = node:parent()

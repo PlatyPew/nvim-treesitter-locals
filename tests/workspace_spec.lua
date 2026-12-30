@@ -1886,6 +1886,22 @@ describe('imports', function()
     end
   end)
 
+  it('goes from `Self` in Rust to the type or trait around it, and renames nothing there', function()
+    project({
+      ['src/lib.rs'] = 'mod p;\ntrait T { fn t() -> Self; }\nimpl<X> T for p::P<X> { fn t() -> Self { dbg!(Self::new()) } }\nstruct N { next: Box<Self> }\n',
+      ['src/p.rs'] = 'pub struct P<X>(X);\n',
+    })
+    local buf = open('src/lib.rs')
+    local function go(op, row, col)
+      return fmt(await(symbols[op], buf, { row, col }))
+    end
+    assert.same({ 'lib.rs:1:6', 'p.rs:0:11', 'p.rs:0:11', 'lib.rs:3:7', 'lib.rs:2:0', '' }, {
+      go('definition', 1, 20), go('definition', 2, 34), go('definition', 2, 46), go('definition', 3, 21), go('implementation', 1, 20), go('references', 2, 34),
+    })
+    assert.is_nil(symbols.prepare_rename(buf, { 2, 34 }))
+    assert.is_string((await(symbols.rename, buf, { 2, 34 }, 'Q')))
+  end)
+
   it('goes from a typedef without a body to the struct it names', function()
     for _, ext in ipairs({ 'c', 'cpp' }) do
       project({

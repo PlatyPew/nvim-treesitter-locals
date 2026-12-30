@@ -84,6 +84,7 @@
 ---  constructor: the name of the class, and the arguments
 ---@field facts? fun(root: TSNode, known?: table): table what the `def` hook found out for the `ref` hook, for a part of
 ---  the file to be analyzed; `known`: as it was found in the whole file, a moment ago
+---@field stands_for? fun(node: TSNode?, bufnr: integer): integer[]? position of the name that a keyword stands for (`Self`)
 ---@field def? fun(node: TSNode, kind: string, name: string, source: integer|string): tsl.DefRule|false|nil
 ---  false: not a definition (still a reference when the query captured it as one too)
 ---@field ref? fun(node: TSNode, name: string, source: integer|string): tsl.RefRule|false|nil

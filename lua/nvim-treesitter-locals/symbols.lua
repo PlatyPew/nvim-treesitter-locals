@@ -1345,7 +1345,7 @@ end
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(occ?: tsl.Occ, analysis?: tsl.Analysis, locs?: tsl.Location[], idx?: tsl.Index, links?: tsl.Links)
----@param defs_only? boolean leave out the references in other files
+---@param defs_only? boolean leave out the references in other files, and take `Self` for the type it is (Rust)
 ---@param rename? boolean with a fresh index (see index.update), and methods that override each other as one
 local function linked(bufnr, pos, cb, defs_only, rename)
   if index.undecided(bufnr) then
@@ -1354,6 +1354,11 @@ local function linked(bufnr, pos, cb, defs_only, rename)
     end)
   end
   local occ, analysis = origin(bufnr, pos)
+  local stands_for = not occ and defs_only and analysis and langs.get(analysis.lang).stands_for
+  local at = stands_for and stands_for(vim.treesitter.get_node({ bufnr = bufnr, pos = pos }), bufnr)
+  if at then
+    occ, analysis = origin(bufnr, at)
+  end
   if not occ or not analysis then
     return cb(nil, analysis)
   end
