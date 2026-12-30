@@ -10,17 +10,16 @@ local CONTAINERS = {
 
 local text = vim.treesitter.get_node_text
 
-local last = {} -- the tree `file_alias` read last, and what it found
+local last = {} ---@type { root: TSNode?, alias: string? } the tree `file_alias` read last, and what it found
 
 --- Name bound to the file itself, `L` in `const L = @This();` at the top level.
--- Asked for every top-level function and field, so the scan is remembered. A freed tree can leave its
--- id to the next one: the text (or the buffer and its tick) has to be the same too.
+-- Asked for every top-level function and field, so the scan is remembered. The root is kept, not its
+-- id: a freed tree can leave its id to the next one.
 local function file_alias(root, source)
-  local id, tick = root:id(), type(source) == 'number' and vim.api.nvim_buf_get_changedtick(source) or 0
-  if last.id == id and last.source == source and last.tick == tick then
+  if last.root and last.root:equal(root) then
     return last.alias
   end
-  last = { id = id, source = source, tick = tick }
+  last = { root = root }
   for child in root:iter_children() do
     if child:type() == 'variable_declaration' then
       local value = child:named_child(child:named_child_count() - 1)
