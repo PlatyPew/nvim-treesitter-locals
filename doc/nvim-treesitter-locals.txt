@@ -146,7 +146,7 @@ language server:
   Declaration         |vim.lsp.buf.declaration()|
   References          |vim.lsp.buf.references()|, grr
   Implementation      |vim.lsp.buf.implementation()|, gri
-  Type hierarchy      |vim.lsp.buf.typehierarchy()|
+  Type hierarchy      |vim.lsp.buf.typehierarchy()| with "subtypes" or "supertypes"
   Call hierarchy      |vim.lsp.buf.incoming_calls()|, |vim.lsp.buf.outgoing_calls()|
   Rename              |vim.lsp.buf.rename()|, grn (whole project with `cross_file`)
   Code actions        |vim.lsp.buf.code_action()|, gra (extract / inline variable)
@@ -322,6 +322,11 @@ overridden method), it leaves them alone and tells you how many.
   the name of that function (or, for a constructor, of its class) are left
   alone and counted. Calls under another name (an import alias, a subclass,
   `functools.partial`) go unnoticed.
+- In Lua, `d.name = v` is counted when the file gives `d` a value of unknown
+  type: `C.new()`, `x or C.new()`, `list[1]`, `setmetatable({}, C)`. It goes
+  unnoticed when `d` is a global that only another file sets, or when the
+  object is reached through a field (`self.item.name = v`, or
+  `local d = self.item`): plain tables are written like that too.
 - Declaration is a prototype or forward declaration where the language has
   them, otherwise the import that brings the name into the file.
 - Imports are followed to the file they name (`require('a.b')`,

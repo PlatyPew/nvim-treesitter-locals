@@ -60,7 +60,7 @@ With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answe
 
 - `K` hover, `grn` rename, `grr` references, `gri` implementations, `gra` extract or inline variable
 - Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`)
-- `vim.lsp.buf.typehierarchy()` lists the subtypes or supertypes of a type
+- `vim.lsp.buf.typehierarchy('subtypes')` or `('supertypes')` lists the subtypes or supertypes of a type
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
 
 When a real language server supports a request, `ts-locals` leaves that request to it, so there are no duplicate results.

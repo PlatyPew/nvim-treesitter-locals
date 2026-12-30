@@ -968,6 +968,15 @@ describe('imports', function()
         ['a.lua'] = "local C = {}\nC.name = 'c'\nfunction C.new() return setmetatable({}, { __index = C }) end\nreturn C\n",
         ['b.lua'] = "local d = require('a').new()\nd.name = 'q'\nlocal own = {}\nown.name = 1\n",
       } },
+      { 'a.lua', 2, 'a.lua:1:2', 7, {
+        ['a.lua'] = "local C = {}\nC.name = 'c'\nC.__index = C\nreturn C\n",
+        ['b.lua'] = "local C = require('a')\nlocal a\na = C.new()\na.name = 1\nb = C.new()\nb.name = 1\n"
+          .. 'local c = x or C.new()\nc.name = 1\nlocal d = setmetatable({}, C)\nd.name = 1\nlocal e = l[1]\ne.name = 1\n'
+          .. 'local ok, f = pcall(C.new)\nf.name = 1\nlocal g = a\ng.name = function() end\n',
+        ['plain.lua'] = 'local a\na = {}\na.name = 1\nb = b or {}\nb.name = 1\nlocal c = setmetatable({}, { __call = f })\nc.name = 1\n'
+          .. 'local M = {}\nM.name = 1\nfunction M:set() self = self or M.new() self.name = 2 end\n'
+          .. 'function M.new() local o = setmetatable({}, M) o.name = 3 return o end\nreturn M\n',
+      } },
       { 'a.py', 14, 'a.py:1:14 a.py:1:28', 2, {
         ['a.py'] = 'class C:\n  def f(self, size): return size\nC().f(size=3)\n',
         ['b.py'] = 'import a\na.C().f(size=3)\nother(size=1)\n',

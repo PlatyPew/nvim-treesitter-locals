@@ -87,6 +87,7 @@ local BINDINGS = [[
   (function_declaration) @fn
   (function_definition) @fn
   (for_statement) @loop
+  (assignment_statement) @set
   (function_call name: (identifier) @_fn (#eq? @_fn "setmetatable")) @meta
 ]]
 
@@ -100,10 +101,13 @@ local BINDINGS = [[
 ---@field import? boolean bound to a module
 ---@field class? TSNode its metatable
 ---@field owner? string
+---@field set? TSNode[] every value it is given
+---@field unknown? boolean see is_unknown
 
 --- What binds the names of a file: every local, parameter and loop variable by name, in source
---- order, and the names of its imports. The last file is kept: the hooks run once per name.
-local file ---@type { root: TSNode, names: table<string, tsl.lua.Binding[]>, imports: table<string, true> }
+--- order, the globals it sets, and the names of its imports. The last file is kept: the hooks run
+--- once per name.
+local file ---@type { root: TSNode, names: table<string, tsl.lua.Binding[]>, globals: table<string, tsl.lua.Binding>, imports: table<string, true> }
 
 --- Binding of `name` visible at a byte.
 -- ponytail: linear in the file's bindings of that name; bisect if thousands of them show up slow.
@@ -130,7 +134,7 @@ local function read_bindings(node, source)
   if file and file.root:id() == root:id() then -- `file.root` is alive, so its id is not reused
     return
   end
-  file = { root = root, names = {}, imports = {} }
+  file = { root = root, names = {}, globals = {}, imports = {} }
   local function add(name, binding)
     file.names[name] = file.names[name] or {}
     table.insert(file.names[name], binding)
@@ -143,7 +147,7 @@ local function read_bindings(node, source)
     end
   end
   local query = vim.treesitter.query.parse('lua', BINDINGS)
-  local calls = {}
+  local calls, sets = {}, {}
   for id, item in query:iter_captures(root, source) do
     local cap = query.captures[id]
     if cap == 'var' then
@@ -172,12 +176,29 @@ local function read_bindings(node, source)
       end
     elseif cap == 'meta' then
       calls[#calls + 1] = item
+    elseif cap == 'set' then
+      sets[#sets + 1] = item
     end
   end
   for _, list in pairs(file.names) do
     table.sort(list, function(a, b)
       return a.s < b.s
     end)
+  end
+  for _, stmt in ipairs(sets) do
+    local values = stmt:named_child(1) and stmt:named_child(1):field('value') or {}
+    for i, name in ipairs(stmt:named_child(0):field('name')) do
+      if name:type() == 'identifier' then
+        local text = get_text(name, source)
+        local binding = find(text, end_of(stmt))
+        if not binding then
+          file.globals[text] = file.globals[text] or {}
+          binding = file.globals[text]
+        end
+        binding.set = binding.set or {}
+        table.insert(binding.set, values[i] or values[#values]) -- `local ok, d = pcall(new)`
+      end
+    end
   end
   for _, call in ipairs(calls) do -- `setmetatable(x, Class)`, `x = setmetatable({}, Class)`
     local args = call:field('arguments')[1]
@@ -260,11 +281,36 @@ local function object_owner(b, name, source)
   return b.class and not top and class_owner(b.class, source) or nil
 end
 
---- Whether `tbl` is a variable set to what a call gave (`local d = a.new()`): an object of unknown type.
-local function is_result(tbl, source)
-  local binding = tbl:type() == 'identifier' and find(get_text(tbl, source), start_of(tbl))
-  local value = binding and not binding.import and binding.value
-  return value and value:type() == 'function_call' and get_text(value:field('name')[1], source) ~= 'setmetatable' or false
+local OPAQUE = { function_call = true, bracket_index_expression = true, vararg_expression = true }
+
+--- Whether a variable is ever given an object of unknown type (`d = a.new()`, `x or a.new()`, `list[1]`,
+--- `setmetatable({}, Class)`), so that `d.name = v` may set the member of any class.
+-- ponytail: not when another file sets the global, nor for fields (`self.item.name = v`): plain tables
+-- are written like that too. See the Accuracy section of the help file.
+local function is_unknown(tbl, source)
+  local name = tbl:type() == 'identifier' and get_text(tbl, source)
+  local binding = name and (find(name, start_of(tbl)) or file.globals[name])
+  -- the object of a method is known, whatever `self = self or ...` gives it
+  if not binding or binding.import or binding.fn or name == 'self' and not binding.at then
+    return false
+  end
+  local function opaque(value)
+    local vtype = value:type()
+    if vtype == 'binary_expression' or vtype == 'parenthesized_expression' then
+      return vim.iter(value:iter_children()):any(opaque)
+    elseif vtype == 'identifier' then
+      return is_unknown(value, source)
+    elseif vtype == 'function_call' and get_text(value:field('name')[1], source) == 'setmetatable' then
+      local class = value:field('arguments')[1]:named_child(1)
+      return class and class_owner(class, source) and not (binding.at and object_owner(binding, name, source)) or false
+    end
+    return OPAQUE[vtype] or false
+  end
+  if binding.unknown == nil then
+    binding.unknown = false -- for `a = b; b = a`
+    binding.unknown = vim.iter(binding.set or {}):any(opaque)
+  end
+  return binding.unknown
 end
 
 --- Owner of the table that `name` stands for at a byte. A name that hides an import is not it.
@@ -430,7 +476,7 @@ return {
     if tbl then
       local fn = assigns_function(parent:parent())
       local owner = recv_of(tbl, source)
-      return { member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = owner, loose = not fn and is_result(tbl, source) }
+      return { member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = owner, loose = is_unknown(tbl, source) }
     elseif ptype == 'field' and is_field(node, 'name') then
       if node:type() ~= 'string' and node:prev_sibling() then
         return false -- `{ [name] = v }`: the value of a variable
