@@ -2538,17 +2538,27 @@ function M.workspace(bufnr, query, cb)
     end, M.document(bufnr)))
   end
   index.update(root, function(idx)
-    local locs = {}
+    local found = {} ---@type table<string, tsl.Symbol[]>
     for name, by_path in pairs(idx.names) do
       if name:lower():find(query, 1, true) then
         for path, syms in pairs(by_path) do
-          collect(locs, path, nil, vim.tbl_filter(function(s)
-            return s.vis == 'export' or s.vis == 'member'
-          end, syms), is_def)
+          for _, sym in ipairs(syms) do
+            if #sym.defs > 0 and (sym.vis == 'export' or sym.vis == 'member') then
+              found[path] = found[path] or {}
+              table.insert(found[path], sym)
+            end
+          end
         end
       end
     end
-    cb(vim.list_slice(sorted(locs, ''), 1, MAX_WORKSPACE_SYMBOLS))
+    local locs = {}
+    for path, syms in vim.spairs(found) do
+      vim.list_extend(locs, sorted(collect({}, path, nil, syms, is_def), ''))
+      if #locs >= MAX_WORKSPACE_SYMBOLS then
+        break
+      end
+    end
+    cb(vim.list_slice(locs, 1, MAX_WORKSPACE_SYMBOLS))
   end)
 end
 

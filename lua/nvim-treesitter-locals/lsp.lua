@@ -32,9 +32,16 @@ function M.has_server(bufnr, method)
   return false
 end
 
+local last, last_uri ---@type string?, string? thousands of locations in a row may be in one file
+
 ---@param loc tsl.Location
 local function uri_of(loc)
-  return loc.bufnr and vim.uri_from_bufnr(loc.bufnr) or vim.uri_from_fname(loc.file)
+  if loc.bufnr then
+    return vim.uri_from_bufnr(loc.bufnr)
+  elseif loc.file ~= last then
+    last, last_uri = loc.file, vim.uri_from_fname(loc.file)
+  end
+  return last_uri
 end
 
 -- Positions are byte columns: the server negotiates the utf-8 position encoding.
