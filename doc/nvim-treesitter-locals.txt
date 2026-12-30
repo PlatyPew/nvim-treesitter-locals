@@ -281,7 +281,8 @@ Keys of the `keymaps` option. Each maps a key of your choice, buffer-locally:
   `smart_rename`             Rename symbol (LSP, treesitter fallback)
   `smart_rename_ts`          Rename symbol (treesitter only)
   `goto_implementation`      Go to the subtypes of a type, or the methods that
-                           override one (LSP, treesitter fallback)
+                           override one, else to the body of the symbol (LSP,
+                           treesitter fallback)
   `goto_implementation_ts`   Go to implementation (treesitter only)
   `list_usages`              List all usages, definitions excluded. This is what
                            `goto_implementation` did in earlier versions
@@ -390,7 +391,8 @@ overridden method), it leaves them alone and tells you how many.
 - Implementation and type hierarchy follow the base classes, interfaces and
   traits that declarations name, in C++, Java, JavaScript, Python, Rust and
   TypeScript. Implementation lists subtypes however far down, type hierarchy
-  one level at a time. Methods are matched by name only, overloads too; a
+  one level at a time. What has none is its own implementation: the body, not
+  a prototype. Methods are matched by name only, overloads too; a
   field set in a subclass is not listed. For `obj.name` with an unknown `obj`
   the overrides of every candidate are. Types of one name in the same file
   count as one. Bases outside the project, anonymous classes in Java, and the
@@ -442,8 +444,9 @@ navigation.goto_previous_usage({bufnr})
     Next / previous usage in the buffer, wrapping around.
 
 navigation.goto_implementation({bufnr})
-    Go to the subtypes of a type, or the methods that override one: a language
-    server when one is attached, treesitter otherwise.
+    Go to the subtypes of a type, or the methods that override one, and when
+    there are none to the body of the symbol: a language server when one is
+    attached, treesitter otherwise.
 
 navigation.goto_implementation_ts({bufnr})
     Go to implementation (treesitter only).

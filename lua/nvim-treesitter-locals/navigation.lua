@@ -13,7 +13,7 @@ end
 --   M.goto_declaration,    M.goto_declaration_ts: a prototype, or the import that brings the symbol
 --                          into the file
 --   M.goto_implementation, M.goto_implementation_ts: the subtypes of a type, the methods that
---                          override a method
+--                          override a method, else the body of the symbol
 local TARGETS = { definition = 'Definition', declaration = 'Declaration', implementation = 'Implementations' }
 
 for target, title in pairs(TARGETS) do

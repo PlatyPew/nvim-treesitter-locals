@@ -122,7 +122,7 @@ local IMPORTS = {
       ["r/Lib.java"] = "package r;\npublic class Lib {}\n",
     },
     "r/Lib.java", 1, 13, "implementation",
-    "",
+    "Lib.java:1:13",
   },
   {
     "cpp: implicit-this member in an out-of-line body binds to the class in the included header, not a same-named field elsewhere",
@@ -1655,6 +1655,24 @@ describe('imports', function()
       assert.equals(expected, fmt(await(symbols[op], buf, { row, col })))
     end)
   end
+
+  it('goes to the body when nothing implements the symbol', function()
+    local function implementation(files, file, row, col)
+      project(files)
+      return fmt(await(symbols.implementation, open(file), { row, col }))
+    end
+    local c = { ['a.h'] = 'int len(int n);\nint gone(void);\n', ['a.c'] = '#include "a.h"\nint len(int n) { return n; }\n' }
+    assert.equals('a.c:1:4', implementation(c, 'a.h', 0, 4))
+    assert.equals('', implementation(c, 'a.h', 1, 4)) -- defined nowhere
+    assert.equals('a.cpp:1:7', implementation({
+      ['a.hpp'] = 'struct A { int legs() const; };\n',
+      ['a.cpp'] = '#include "a.hpp"\nint A::legs() const { return 4; }\n',
+    }, 'a.hpp', 0, 15))
+    local py = { ['a.py'] = 'class A:\n    def m(self): pass\nclass B(A):\n    def m(self): pass\n', ['b.py'] = 'from a import B\nfrom lib import C\n' }
+    assert.equals('a.py:3:8', implementation(py, 'a.py', 3, 8))
+    assert.equals('a.py:2:6', implementation(py, 'b.py', 0, 14))
+    assert.equals('', implementation(py, 'b.py', 1, 16)) -- of a library
+  end)
 
   it('edits or reports the methods of derived classes when it renames one', function()
     local function rename(files, file, col, unsaved)

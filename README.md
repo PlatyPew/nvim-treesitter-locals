@@ -41,7 +41,7 @@ No keys are set by default. Give any of these a key in `keymaps`:
 | `goto_next_usage`        | Next usage in the buffer                                        |
 | `goto_previous_usage`    | Previous usage in the buffer                                    |
 | `smart_rename` *         | Rename                                                          |
-| `goto_implementation` *  | Go to the subtypes of a type, or the methods that override one  |
+| `goto_implementation` *  | Go to subtypes or overriding methods, else to the body          |
 | `list_usages`            | List all usages, without definitions                            |
 | `find_references_xref` * | List all usages and definitions                                 |
 | `signature_help` *       | Show the signature of the current call (normal and insert mode) |

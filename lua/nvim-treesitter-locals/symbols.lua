@@ -2393,13 +2393,23 @@ function M.subtypes(bufnr, pos, cb)
 end
 
 --- What implements the symbol under `pos`: every subtype of a type, or the methods of that name in the
---- subtypes of the one a method belongs to.
+--- subtypes of the one a method belongs to. Without any, the symbol itself where it has a body.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.implementation(bufnr, pos, cb)
   linked(bufnr, pos, function(occ, _, locs, idx, links)
     local file = index.path(bufnr)
+    local function reply(found)
+      if #found > 0 then
+        return cb(found)
+      end
+      M.definition(bufnr, pos, function(defs)
+        cb(vim.tbl_filter(function(loc)
+          return loc.occ and real_def(loc) and not loc.decl -- (a module has no `occ`)
+        end, defs))
+      end)
+    end
     local function is_method(loc)
       return real_def(loc) and loc.vis == 'member' and is_function(loc.kind) and loc.recv ~= nil
     end
@@ -2410,7 +2420,7 @@ function M.implementation(bufnr, pos, cb)
         for type in pairs(types) do
           reach(type, 'subs', out)
         end
-        cb(all and declared(all, out, file) or {})
+        reply(all and declared(all, out, file) or {})
       end)
     end
 
@@ -2440,7 +2450,7 @@ function M.implementation(bufnr, pos, cb)
         out[#out + 1] = meet(supers, targets) and loc or nil
       end
     end
-    cb(sorted(out, file))
+    reply(sorted(out, file))
   end, true)
 end
 

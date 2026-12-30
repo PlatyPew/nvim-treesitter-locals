@@ -23,8 +23,8 @@ local M = {}
 ---@field goto_previous_usage? string|false Previous usage (wraps around)
 ---@field smart_rename? string|false Rename symbol (LSP -> treesitter fallback)
 ---@field smart_rename_ts? string|false Rename symbol (treesitter only)
----@field goto_implementation? string|false Go to subtypes or overriding methods (LSP -> treesitter fallback)
----@field goto_implementation_ts? string|false Go to subtypes or overriding methods (treesitter only)
+---@field goto_implementation? string|false Go to subtypes or overriding methods, else to the body (LSP -> treesitter fallback)
+---@field goto_implementation_ts? string|false Go to subtypes or overriding methods, else to the body (treesitter only)
 ---@field list_usages? string|false List all usages, definitions excluded
 ---@field find_references_xref? string|false List all occurrences, definitions included (LSP -> treesitter fallback)
 ---@field find_references_xref_ts? string|false List all occurrences (treesitter only)
