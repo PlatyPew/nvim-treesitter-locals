@@ -498,7 +498,8 @@ return {
       local declared = stmt:type() == 'variable_declaration'
         or stmt:type() == 'assignment_statement' and stmt:parent():type() == 'variable_declaration'
       if declared then
-        return { ns = ns, private = true, ordered = true, kind = assigns_function(parent) and 'function' or nil }
+        local forward = stmt:type() == 'variable_declaration' -- `local f`
+        return { ns = ns, private = true, ordered = true, forward = forward, kind = assigns_function(parent) and 'function' or nil }
       elseif stmt:type() == 'assignment_statement' then
         -- `self = v` in a method writes its parameter (or local): a reference
         return not ns and { weak = true, kind = assigns_function(parent) and 'function' or nil }

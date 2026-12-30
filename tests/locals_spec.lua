@@ -370,6 +370,8 @@ describe('completion while a function is typed in', function()
     { 'lua', 'local function f()\n  vim.fil = 1\n  $\nend\nfunction vim.fil() end\n', { '|', 'vim.f|' } },
     -- a global that the function defines further down is used elsewhere
     { 'lua', 'local function f()\n  $\n  today = 1\nend\nlocal function g()\n  print(today)\nend\n', { '|', 'to|' } },
+    -- the function that a local gets after it was declared
+    { 'lua', 'local walk\nlocal function g()\n  walk()\nend\nfunction walk()\n  $\nend\n', { '|', 'wa|' } },
     -- objects without a name are told by their position, and this one moves to where the other was
     { 'javascript', 'function f() {\n$\n}\nfunction g() {\n  foo({ size: 1 });\n}\n', { '  foo({ m() { | } });', '\n\n\n  foo({ m() { this.s| } });' } },
     -- a file that is a struct: its members have their bare names

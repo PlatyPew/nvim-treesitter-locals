@@ -777,7 +777,8 @@ function M.analyze(root, source, lang, part)
       sym.kind, sym.vis = kind, vis -- defined here as well as imported
     end
     sym.module = rule.module or sym.module
-    add_occ(sym, item, def)
+    local occ = add_occ(sym, item, def)
+    sym.forward = rule.forward and occ or nil
   end
 
   --- Definitions of a member by owner.
@@ -898,7 +899,12 @@ function M.analyze(root, source, lang, part)
         if sym.later then
           return nil -- this one stands first and is the definition; the one below is a use of it
         end
-        add_occ(sym, item)
+        local kind = rule.kind or item.d.kind
+        local forward = kind == 'function' and (sym.forward or sym.defs[1] and sym.defs[1].decl and sym.defs[1])
+        if forward then
+          forward.decl = true
+        end
+        add_occ(sym, item, forward and { kind = kind, range = decl_range(item.node) } or nil)
       else
         define(item, rule)
       end

@@ -16,6 +16,7 @@
 ---@field module? boolean a top-level name other files see through an import only (`export const x`),
 ---  in a language where some top-level names are global
 ---@field decl? boolean declaration without a body (prototype, `extern`); real definitions win
+---@field forward? boolean a variable without a value: a function that a weak definition gives it is its definition
 ---@field ordered? boolean override declare-before-use ordering for this definition
 ---@field ns? string extra namespace, for names that never clash with ordinary ones (labels). It holds
 ---  across files too, but for `module` and `import`: the names of a file as others see them. One with

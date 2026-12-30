@@ -1993,6 +1993,25 @@ describe('imports', function()
     assert.equals(0, skipped)
   end)
 
+  it('goes to the function that a Lua local is given after it was declared', function()
+    project({
+      ['a.lua'] = 'local walk, w2\nlocal function visit(n) return walk(n), w2() end\nfunction walk(n) return visit(n) end\nw2 = function() end\n'
+        .. 'local n\nn = 1\nlocal f = print\nf = function() end\nf(n)\n',
+    })
+    for _, case in ipairs({
+      { 1, 31, 'definition', 'a.lua:2:9' },
+      { 2, 9, 'definition', 'a.lua:2:9' },
+      { 1, 31, 'declaration', 'a.lua:0:6' },
+      { 1, 40, 'definition', 'a.lua:3:0' },
+      { 8, 2, 'definition', 'a.lua:4:6' },
+      { 8, 2, 'implementation', 'a.lua:4:6' },
+      { 8, 0, 'definition', 'a.lua:6:6' },
+    }) do
+      local row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open('a.lua'), { row, col })), vim.inspect(case))
+    end
+  end)
+
   it('finds what a Zig file has from an import of its own', function()
     project({
       ['Timer.zig'] = 'const Self = @This();\npub fn init() Self {}\n',
