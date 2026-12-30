@@ -1043,12 +1043,12 @@ describe('imports', function()
   end)
 
   --- Rename a file as snacks.nvim does, which throws its buffer away. Returns what we told the user.
-  local function explore(client, old, new)
+  local function explore(client, old, new, unannounced)
     local told, notify = {}, vim.notify
     vim.notify = function(msg)
       told[#told + 1] = msg
     end
-    local reply = client:request_sync('workspace/willRenameFiles', renames(old, new), 5000, 0)
+    local reply = unannounced and { result = {} } or client:request_sync('workspace/willRenameFiles', renames(old, new), 5000, 0)
     local ok, err = pcall(vim.lsp.util.apply_workspace_edit, reply.result, 'utf-8')
     vim.fn.mkdir(vim.fs.dirname(root .. '/' .. new), 'p')
     assert.equals(0, vim.fn.rename(root .. '/' .. old, root .. '/' .. new))
@@ -1072,6 +1072,7 @@ describe('imports', function()
       ['m.py'] = 'import h; x = "\233"; h.g()',
       ['h.py'] = '',
       ['again.ts'] = import,
+      ['stale.ts'] = import,
     }, 'main.ts')
     vim.cmd.edit(root .. '/again.ts')
     await(symbols.references, 0, { 0, 9 })
@@ -1080,12 +1081,17 @@ describe('imports', function()
     vim.fn.writefile({ '// new', import }, root .. '/again.ts')
     vim.cmd.edit(root .. '/again.ts')
     assert.equals(tick, vim.b.changedtick)
+    -- indexed from a buffer that another program made older than the file
+    vim.cmd.edit(root .. '/stale.ts')
+    vim.fn.writefile({ '// new', import }, root .. '/stale.ts')
+    await(symbols.references, 0, { 0, 9 })
+    vim.cmd.bwipeout()
     explore(client, 'util.ts', 'a.ts')
     explore(client, 'h.py', 'hello.py')
     import = "import { u } from './a';"
     assert.same(
-      { import, '/* éé */ ' .. import, 'import hello; x = "é"; hello.g()', '// new\n' .. import },
-      { text('bom.ts'), text('latin1.ts'), text('m.py'), text('again.ts') }
+      { import, '/* éé */ ' .. import, 'import hello; x = "é"; hello.g()', '// new\n' .. import, '// new\n' .. import },
+      { text('bom.ts'), text('latin1.ts'), text('m.py'), text('again.ts'), text('stale.ts') }
     )
   end)
 
@@ -1126,6 +1132,28 @@ describe('imports', function()
     local client = served({ ['util.ts'] = '', ['main.ts'] = "import './util';" }, 'main.ts')
     vim.bo.modifiable = false
     assert.equals('Left 1 imports that may need an edit.', explore(client, 'util.ts', 'a.ts'))
+    for _, unannounced in ipairs({ false, true }) do -- the same rename again is not the same report again
+      explore(client, 'a.ts', 'util.ts')
+      assert.equals('Left 1 imports that may need an edit.', explore(client, 'util.ts', 'a.ts', unannounced))
+    end
+  end)
+
+  it('lets a rename pass when an importer has a swap file', function()
+    local client = served({ ['util.ts'] = '', ['main.ts'] = "import './util';", ['o.ts'] = '' }, 'o.ts')
+    local directory = vim.o.directory
+    vim.o.directory, vim.o.swapfile = root, true
+    vim.cmd.edit(root .. '/main.ts')
+    vim.cmd.preserve()
+    local swap = vim.fn.swapname('%')
+    local left = vim.fn.readblob(swap)
+    vim.cmd.bwipeout()
+    vim.fn.writefile(left, swap)
+    local ok, told = pcall(explore, client, 'util.ts', 'a.ts')
+    vim.cmd('silent! %bwipeout!')
+    vim.o.directory, vim.o.swapfile = directory, false
+    assert.is_true(ok, told)
+    assert.equals('Left 1 imports that may need an edit.', told)
+    assert.equals("import './util';", text('main.ts'))
   end)
 
   it('leaves file renames to a server that handles them', function()

@@ -18,7 +18,7 @@ local M = {}
 ---@field imports tsl.Import[]
 ---@field exports? table<string, true> see tsl.Analysis
 ---@field bases table<string, string[]>
----@field sec? integer mtime the entry was built from (absent: built from a modified buffer)
+---@field sec? integer mtime the entry was built from (absent: built from a buffer)
 ---@field nsec? integer
 ---@field size? integer
 ---@field tick? integer changedtick, when built from a loaded buffer
@@ -33,7 +33,7 @@ local M = {}
 ---@field unread table<string, integer> language without a usable parser -> number of its files
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 12 -- bump when the stored shape or the analysis changes
+local VERSION = 13 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -406,7 +406,9 @@ local function loaded_buffers()
   return bufs
 end
 
---- Loaded buffers win over the disk: they may hold unsaved changes.
+--- Loaded buffers win over the disk: they may hold unsaved changes. Their entries get no mtime, even
+--- when unmodified: the file may be newer than the buffer. So they are not stored, and the file is
+--- read once the buffer is gone.
 ---@param index tsl.Index
 local function overlay_buffers(index)
   for path, buf in pairs(loaded_buffers()) do
@@ -418,11 +420,6 @@ local function overlay_buffers(index)
         if ok and analysis then
           entry = M.entry(analysis, path)
           entry.buf, entry.tick = buf, tick
-          local st = not vim.bo[buf].modified and uv.fs_stat(path)
-          if st then
-            entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
-            index.dirty = true
-          end
           set_file(index, path, entry)
         end
       end

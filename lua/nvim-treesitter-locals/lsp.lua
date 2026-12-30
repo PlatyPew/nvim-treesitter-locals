@@ -274,6 +274,44 @@ local function handled(old, new)
   return false
 end
 
+-- What we left files with once they had been renamed, to know a second report of the same rename: the
+-- moves by project and the hash of the text by path, by the key of `moves_of`.
+local left = {} ---@type table<string, { moves: table<string, table<string, string>>, text: table<string, string> }>
+
+--- Forget the renames of which a file is back at its old name: the next report is of a new rename.
+local function forget_undone()
+  for key, was in pairs(left) do
+    for _, moves in pairs(was.moves) do
+      if vim.iter(pairs(moves)):any(function(old)
+        return uv.fs_lstat(old) ~= nil
+      end) then
+        left[key] = nil
+      end
+    end
+  end
+end
+
+--- Load the buffer of a file that is to be edited, which may fail: an error in the explorer would stop
+--- the rename.
+---@param path string
+---@return boolean whether it can be edited
+local function editable(path)
+  local buf = vim.fn.bufadd(path)
+  if not api.nvim_buf_is_loaded(buf) then
+    local shortmess = vim.o.shortmess
+    vim.o.shortmess = shortmess .. 'A' -- the message about a swap file would hold up the rename
+    local ok = pcall(vim.fn.bufload, buf)
+    vim.o.shortmess = shortmess
+    local swap = api.nvim_buf_is_loaded(buf) and vim.fn.swapname(buf) or ''
+    -- the usual name was taken: the file is open elsewhere, or was in a crash
+    if not ok or swap ~= '' and not vim.endswith(swap, '.swp') then
+      api.nvim_buf_delete(buf, { force = true, unload = true })
+      return false
+    end
+  end
+  return vim.bo[buf].modifiable
+end
+
 --- The renames that are ours to follow, by project, and a key for all of them.
 ---@param params lsp.RenameFilesParams
 ---@return table<string, table<string, string>> by_root old to new paths
@@ -335,9 +373,8 @@ local function each_move(by_root, answer, cb, done)
 end
 
 -- Renames that were announced, by their key: true while the edits are computed, then what we answered
--- by project. And the text we left files with once they had happened, by key and path.
+-- by project.
 local asked = {} ---@type table<string, true|table<string, tsl.Move>>
-local left = {} ---@type table<string, table<string, string>>
 
 -- Files whose import edits were not saved yet: the buffer, `index.stamp` of the file without them and,
 -- once it is about to move, the text of the buffer. Explorers throw that buffer away.
@@ -376,8 +413,7 @@ local function restore(by_root)
   for _, file in pairs(moved) do
     local root, new, was = file.root, file.new, file.was
     local buf = vim.fn.bufadd(new)
-    pcall(vim.fn.bufload, buf) -- (a swap file)
-    local free = api.nvim_buf_is_loaded(buf) and vim.bo[buf].modifiable and not api.nvim_buf_is_loaded(was.buf)
+    local free = editable(new) and not api.nvim_buf_is_loaded(was.buf)
     local same = index.stamp(new) == was.stamp -- never saved, nor changed by others
     if not vim.bo[buf].modified and not vim.deep_equal(was.lines, api.nvim_buf_get_lines(buf, 0, -1, false)) then
       if was.lines and same and free then
@@ -397,6 +433,7 @@ end
 handlers['workspace/willRenameFiles'] = function(_, params, reply)
   local by_root, key = moves_of(params)
   local answer, edits = {}, {}
+  forget_undone()
   asked[key] = next(by_root) and true or nil
   for _, file in pairs(pending_in(by_root)) do
     local was = file.was
@@ -408,9 +445,9 @@ handlers['workspace/willRenameFiles'] = function(_, params, reply)
     for path, list in pairs(move.edits) do
       if map(path) ~= path then
         -- explorers throw the buffer of a moved file away: its own imports have to wait
-      elseif vim.bo[vim.fn.bufadd(path)].modifiable then
+      elseif editable(path) then
         edits[path] = list
-      else -- an error in the explorer would stop the rename; `did_rename` counts it
+      else -- `did_rename` counts it
         move.edits[path] = nil
       end
     end
@@ -441,8 +478,10 @@ local function did_rename(params)
     end
     by_root[root] = next(moves) and moves or nil
   end
+  forget_undone()
   local again = left[key] ~= nil
-  left[key] = left[key] or {}
+  left[key] = left[key] or { moves = by_root, text = {} }
+  local hashes = left[key].text
   local restored, lost = restore(by_root)
 
   each_move(by_root, answer, function(root, moves, move)
@@ -460,11 +499,10 @@ local function did_rename(params)
     told.skipped = told.skipped + (lost[root] or 0)
     for path, list in pairs(move.edits) do
       local at = map(path)
-      local buf = vim.fn.bufadd(at)
       local stale = path ~= at and text(path) or {} -- a buffer with the old name
-      if vim.fn.sha256(table.concat(text(at), '\n')) == left[key][at] then
+      if vim.fn.sha256(table.concat(text(at), '\n')) == hashes[at] then
         -- reported twice
-      elseif #stale > 0 and not vim.deep_equal(stale, text(at)) or not vim.bo[buf].modifiable then
+      elseif #stale > 0 and not vim.deep_equal(stale, text(at)) or not editable(at) then
         told.skipped = told.skipped + #list
       else
         edits[at], files[at] = list, true
@@ -472,7 +510,7 @@ local function did_rename(params)
     end
     vim.lsp.util.apply_workspace_edit(M.move_edits(edits), 'utf-8')
     for at in pairs(edits) do
-      left[key][at] = vim.fn.sha256(table.concat(text(at), '\n'))
+      hashes[at] = vim.fn.sha256(table.concat(text(at), '\n'))
     end
     for path in pairs(files) do
       note_pending(path)
