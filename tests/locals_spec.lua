@@ -224,3 +224,116 @@ it('highlights on CursorHold in the buffers it is enabled for', function()
   highlight.disable(buf) -- no error once the buffer is gone
   vim.api.nvim_buf_delete(other, { force = true })
 end)
+
+describe('completion while a function is typed in', function()
+  local completion, analyze = require('nvim-treesitter-locals.completion'), locals.analyze
+  local full -- analyses of a whole file
+
+  before_each(function()
+    locals.analyze = function(root, source, lang, part)
+      full = full + (part and 0 or 1)
+      return analyze(root, source, lang, part)
+    end
+  end)
+  after_each(function()
+    locals.analyze = analyze
+    vim.cmd('silent! %bwipeout!')
+  end)
+
+  --- What is offered at the `|` of `text`, in `buf` or a new buffer: 'label/kind/rank ...'
+  local function complete(lang, text, buf)
+    if not buf then
+      buf = vim.api.nvim_create_buf(false, true)
+      vim.bo[buf].filetype = lang
+    end
+    local lines, row, col = vim.split(text, '\n'), 0, nil
+    for i, line in ipairs(lines) do
+      if line:find('|', 1, true) then
+        row, col = i - 1, line:find('|', 1, true) - 1
+        lines[i] = line:gsub('|', '')
+      end
+    end
+    -- only the lines that differ, as an edit would
+    local old = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    local first, last = 1, 0
+    while first <= #lines and lines[first] == old[first] do
+      first = first + 1
+    end
+    while last < math.min(#lines, #old) - first + 1 and lines[#lines - last] == old[#old - last] do
+      last = last + 1
+    end
+    vim.api.nvim_buf_set_lines(buf, first - 1, #old - last, false, vim.list_slice(lines, first, #lines - last))
+    local out = {}
+    completion.complete(buf, { row, col }, function(items)
+      for _, item in ipairs(items) do
+        out[#out + 1] = ('%s/%s/%d'):format(item.label, item.kind, item.sort)
+      end
+    end)
+    return table.concat(out, ' '), buf
+  end
+
+  --- Complete each of `texts` in one buffer, then each in a buffer of its own, which takes a full analysis.
+  local function compare(lang, texts)
+    local got, buf = {}, nil
+    full = 0
+    for i, text in ipairs(texts) do
+      got[i], buf = complete(lang, text, buf)
+    end
+    local count = full
+    for i, text in ipairs(texts) do
+      assert.equals((complete(lang, text)), got[i], text)
+    end
+    return count, got
+  end
+
+  -- language, file with a `$` where `words` are typed one after the other, words
+  local TYPED = {
+    { 'c', 'struct pt { int xpos; };\nint total;\nint f(struct pt *arg) {\n  int xloc;\n  $\n}\nstatic void tail(void) {\n  total = later();\n}\nint later(void);\n', { 'xlo', 'tot', 'arg->xp' } },
+    { 'cpp', 'struct Pt { int xpos; void go(); int own; };\nint total;\nvoid Pt::go() {\n  int xloc;\n  $\n}\nvoid tail() {\n  total = 1;\n}\nint later();\nint more();\n', { 'xlo', 'ow', 'tot', 'this->xp' } },
+    { 'go', 'package p\n\ntype Pt struct { Xpos int }\n\nvar total int\n\nfunc f(arg Pt) {\n\txloc := 1\n\t$\n}\n\nfunc later() {\n\ttotal = 1\n}\n', { 'xlo', 'tot', 'arg.Xp' } },
+    { 'java', 'class A {\n  int total;\n  void f(int arg) {\n    int xloc;\n    $\n  }\n}\nclass B {\n  int later;\n}\n', { 'xlo', 'tot', 'this.to' } },
+    { 'javascript', 'const api = { deep: { xpos: 1 } };\nlet total;\nfunction f(arg) {\n  let xloc;\n  $\n}\nfunction later() {\n  total = 1;\n}\n', { 'xlo', 'tot', 'api.deep.xp' } },
+    { 'lua', 'local M = {}\nlocal total = 1\nfunction M.f(arg)\n  local xloc\n  $\nend\nfunction M.later()\n  count = total\nend\nreturn M\n', { 'xlo', 'tot', 'M.la' } },
+    { 'python', 'class A:\n    def go(self):\n        self.xpos = 1\n\ntotal = 1\n\ndef f(arg):\n    xloc = 1\n    $\n\ndef later():\n    return total\n', { 'xlo', 'tot', 'arg.xp' } },
+    { 'rust', 'struct Pt { xpos: i32 }\nstatic TOTAL: i32 = 1;\nfn f(arg: Pt) {\n  let xloc = 1;\n  $\n}\nfn later() {\n  f(TOTAL);\n}\n', { 'xlo', 'TOT', 'arg.xp' } },
+    { 'typescript', 'interface Pt { xpos: number }\nlet total: Pt;\nexport function f(arg: Pt) {\n  let xloc;\n  $\n}\nfunction later() {\n  total = null;\n}\n', { 'xlo', 'tot', 'arg.xp' } },
+    { 'zig', 'const Pt = struct { xpos: i32 };\nvar total: i32 = 1;\nfn f(arg: Pt) void {\n  const xloc = 1;\n  $\n}\nfn later() void {\n  total = 2;\n}\n', { 'xlo', 'tot', 'arg.xp' } },
+  }
+
+  it('analyzes only that function again, and offers the same', function()
+    for _, case in ipairs(TYPED) do
+      local lang, file, words = unpack(case)
+      local texts = {}
+      for _, word in ipairs(words) do
+        for i = 1, #word do
+          if not word:sub(i, i):find('[-:]') then
+            texts[#texts + 1] = file:gsub('%$', (word:sub(1, i):gsub('%%', '%%%%')) .. '|')
+          end
+        end
+      end
+      local count, got = compare(lang, texts)
+      assert.is_true(got[#got] ~= '', lang)
+      if lang ~= 'java' then
+        assert.equals(1, count, lang)
+      end
+    end
+  end)
+
+  it('knows what else changed', function()
+    local lua = '%s\nlocal total = 1\nlocal function f(arg)\n  %s\nend\nlocal function g()\n  %s\nend\n'
+    compare('lua', {
+      lua:format('local last = 1', 't|', 'print(today)'),
+      lua:format('local tone = 1', 't|', 'print(today)'), -- outside
+      lua:format('local tone = 1', '', 'function today() end; t|'), -- the other function defines a global
+      lua:format('local tone = 1', 't|', 'function today() end'),
+      lua:format('local tone = 1', 'today = 1; t|', 'function today() end'), -- this one does, first
+      lua:format('local tone = 1', 'local total = f; t|', 'function today() end'), -- a local hides one of the file
+      lua:format('local tone = 1', 'if t| then', 'function today() end'), -- the function has no end
+      lua:format('local tone = 1', 'function today() end; t|', 'print(today)'),
+      lua:format('local tone = 1', 't|', 'print(today)'), -- not any more
+    })
+    -- the class is that of another function's attribute, the parameter is used elsewhere
+    local python = 'class A:\n    pass\n\ndef f(%s):\n    %s\n\ndef g(a):\n    f(size=1)\n    return A().si\n'
+    compare('python', { python:format('b', 'A.x = b|'), python:format('siz|', 'pass'), python:format('size|', 'pass'), python:format('a', 'A.size = 1; a.s|') })
+  end)
+end)

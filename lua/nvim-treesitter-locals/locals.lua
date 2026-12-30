@@ -74,6 +74,14 @@ local M = {}
 ---@field impls? { trait: string, scope: integer[] }[] Rust: where the `impl` of each trait is, see
 ---  tsl.Symbol.scope. Set when there is any `impl`, which may be far from the type
 
+---@class tsl.Top what names mean at the top level, for the analysis of a part of the file (see partial.lua)
+---@field syms table<string, tsl.Symbol[]> by name, with the namespace in front
+---@field members table<string, tsl.Symbol>
+---@field externs table<string, tsl.Symbol>
+---@field owned? table<string, tsl.Occ> members of the file itself that are seen by their bare name
+---@field recv? string owner of those
+---@field facts? table what the language pack found out about the whole file
+
 ---@class tsl.Analysis
 ---@field lang string
 ---@field imports tsl.Import[]
@@ -81,6 +89,7 @@ local M = {}
 ---@field bases table<string, tsl.Bases> owner -> the base classes its declaration names
 ---@field symbols tsl.Symbol[]
 ---@field occs tsl.Occ[] sorted by position
+---@field top? tsl.Top nil for a part of a file
 local Analysis = {}
 Analysis.__index = Analysis
 
@@ -301,18 +310,28 @@ end
 ---@param root TSNode
 ---@param source integer|string buffer or text the tree was parsed from
 ---@param lang string
----@return tsl.Analysis? nil when the language has no locals query
-function M.analyze(root, source, lang)
+---@param part? tsl.Part analyze only these rows, which hold whole children of `root`
+---@return tsl.Analysis? nil when the language has no locals query, or when all of the file is needed after all
+function M.analyze(root, source, lang, part)
   local stock = langs.locals(lang)
   if not stock then
     return nil
   end
   local pack, shorthand, colons = langs.get(lang), grammar_has(lang, 'shorthand_'), grammar_has(lang, '"::"')
 
+  local first, stop = part and part.first, part and part.last + 1
+  local function outside(node)
+    local row = part and node:start()
+    return part and (row < first or row >= stop)
+  end
+  if pack.facts and part then
+    pack.facts(root, part.top.facts)
+  end
+
   -- 1. Collect captures. Keyed by node id: one node is often captured by several patterns.
   local scope_nodes, defs, refs, phrases = {}, {}, {}, {}
   local function collect(query, boost)
-    for _, match, metadata in query:iter_matches(root, source) do
+    for _, match, metadata in query:iter_matches(root, source, first, stop) do
       local where
       for k, v in pairs(metadata) do
         if type(k) == 'string' and k:find('^definition%..*%.scope$') then
@@ -323,7 +342,8 @@ function M.analyze(root, source, lang)
         local cap = query.captures[id]
         for _, node in ipairs(nodes) do
           local nid = node:id()
-          if cap == 'local.scope' then
+          if outside(node) then -- also matched when only a part of the pattern is in these rows
+          elseif cap == 'local.scope' then
             scope_nodes[nid] = node
           elseif cap == 'local.reference' then
             refs[nid] = node
@@ -424,6 +444,10 @@ function M.analyze(root, source, lang)
   -- languages where members are reached by bare name (Java, C++): a free name may be an inherited one
   local implicit = vim.tbl_contains(vim.tbl_values(pack.member_scopes or {}), 'both')
   local symbols, occs, members, externs, shorts = {}, {}, {}, {}, {}
+  if part then -- what the rest of the file defines, once it is asked for
+    root_scope.syms, root_scope.recv, root_scope.owned = part.syms(symbols), part.top.recv, setmetatable({}, { __index = part.top.owned })
+    members, externs = part.members(symbols), part.externs(symbols)
+  end
   local bound = {} ---@type table<integer, tsl.Symbol> what the names seen so far mean, by position
 
   local owner_id ---@type fun(name: string, scope: table, pos: integer): string?
@@ -824,6 +848,10 @@ function M.analyze(root, source, lang)
         item.d = nil
       else
         item.rule = rule or {}
+        local scope = item.rule.scope
+        if part and type(scope) == 'userdata' and scope:parent() and outside(scope) then
+          item.skip, item.d = true, nil -- the parameter of another function (`x` of `f(x=1)` in Python)
+        end
       end
     end
     if item.d and not item.rule.weak then
@@ -843,6 +871,9 @@ function M.analyze(root, source, lang)
         sym = lookup(item.scope, key, item.s)
       end
       if sym then
+        if sym.later then
+          return nil -- this one stands first and is the definition; the one below is a use of it
+        end
         add_occ(sym, item)
       else
         define(item, rule)
@@ -861,9 +892,6 @@ function M.analyze(root, source, lang)
     end
     return a.col < b.col
   end)
-  for _, sym in ipairs(symbols) do
-    sym.from, sym.s0 = nil, nil
-  end
 
   -- 5. The base classes in the head of a class-like declaration.
   local bases = {} ---@type table<string, tsl.Bases>
@@ -938,12 +966,20 @@ function M.analyze(root, source, lang)
   end
 
   local analysis = setmetatable({ lang = lang, symbols = symbols, occs = occs, imports = {}, bases = bases }, Analysis)
+  analysis.top = not part and {
+    syms = root_scope.syms,
+    members = members,
+    externs = externs,
+    owned = root_scope.owned,
+    recv = root_scope.recv or nil,
+    facts = pack.facts and pack.facts(root),
+  } or nil
   -- 6. Imports: read them, find the symbols they bind, then the members reached through those.
   local imports, exports = analysis.imports, nil
   local import_query = langs.query(lang, 'imports')
   if import_query then
     local named = {} -- by position of the path: some statement binds a name to it
-    for _, match, metadata in import_query:iter_matches(root, source) do
+    for _, match, metadata in import_query:iter_matches(root, source, first, stop) do
       local path, item, names, seen, as, angled = nil, nil, {}, nil, nil, nil
       for id, nodes in pairs(match) do
         local cap = import_query.captures[id]
@@ -956,7 +992,8 @@ function M.analyze(root, source, lang)
             ecol, e = col + #text, s + #text
           end
           local at = { row, math.max(ecol - #text, col), ecol, s = s, e = e }
-          if cap == 'import.path' then
+          if outside(node) then -- as above
+          elseif cap == 'import.path' then
             path, seen = text:gsub('^["\'<`]', ''):gsub('["\'>`]$', ''), at
             angled = text:find('^<') and true or nil
           elseif cap == 'import.name' or cap == 'import.alias' then
@@ -1019,7 +1056,7 @@ function M.analyze(root, source, lang)
         occ = text == import.name and o.sym.name == text and o.sym.vis ~= 'member' and o or nil
       end
     end
-    sym = occ and occ.sym or externs[import.name]
+    sym = occ and occ.sym or import.name and externs[import.name]
     if sym then
       sym.imports = sym.imports or {}
       table.insert(sym.imports, i)

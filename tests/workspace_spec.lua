@@ -1302,9 +1302,10 @@ describe('workspace', function()
       -- the word becomes one that the parser takes for something else
       assert.equals('break_at break 1', typed('  local function f(break_at) brea end', 33))
       assert.equals('break_at break 1', typed('  local function f(break_at) break end', 34))
-      -- the index is not taken for up to date
-      assert.equals(' 1', typed('  typed_a = 1', 9))
+      -- the function defines something new for others: then the whole file is analyzed after it
+      assert.equals(' 2', typed('  typed_a = 1', 9))
       assert.equals(' 0', typed('  typed_ab = 1', 10))
+      -- the index is not taken for up to date
       local names = await(index.update, root).names
       assert.is_nil(names.typed_a)
       assert.is_table(names.typed_ab)

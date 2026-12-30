@@ -4,6 +4,7 @@
 
 local api = vim.api
 local locals = require('nvim-treesitter-locals.locals')
+local partial = require('nvim-treesitter-locals.partial')
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
 
@@ -67,7 +68,6 @@ end
 ---@field lang string
 ---@field before string the text in front of the word
 ---@field after string the text behind the cursor
----@field shape? string the types of all nodes
 
 local last ---@type tsl.Typing? of the last word that stands nowhere else in its file
 
@@ -83,19 +83,32 @@ local function repeated(text, word, at)
   return false
 end
 
+--- `text` with an `x` at byte `at`, and its tree.
+---@param tree TSTree of `text`
+local function with_name(tree, text, at, row, col, lang)
+  text = text:sub(1, at) .. 'x' .. text:sub(at + 1)
+  -- Neovim parses only what changed in a buffer, but has no public function to do so in a string
+  local ok, new = pcall(function()
+    tree = tree:edit(at, at, at + 1, row, col, row, col, row, col + 1) or tree
+    return (vim._create_ts_parser(lang):parse(tree, text, true))
+  end)
+  return text, (ok and new or vim.treesitter.get_string_parser(text, lang):parse()[1]):root()
+end
+
 --- Syntax tree and symbol table for completing at `pos`. With no name typed yet (`a.`) the parser
 --- takes the next name in the file for the member, so one is put in for it.
 --- While a word is typed they stay those of its first letters, together with the text and cursor of
 --- then. They tell the same as long as the tree has the same nodes and nothing else has that name.
 --- `require` is analyzed again: it makes the name of a variable that of an import.
 -- ponytail: names a file imports from itself may be those of an earlier letter, until the next request.
----@return tsl.Typing typing, boolean? again it is the one of an earlier call
+---@return tsl.Typing typing, boolean? again what others see of the file is as it was in an earlier call
 local function analyze(bufnr, pos, parser, prefix, sep)
   local text = table.concat(api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
   local at = api.nvim_buf_get_offset(bufnr, pos[1]) + pos[2]
+  local tree = parser:trees()[1]:copy() -- (Neovim 0.11.0 to 0.11.2 change the one of the parser with each edit)
   ---@type tsl.Typing
   local typing = {
-    root = parser:trees()[1]:copy():root(), -- (Neovim 0.11.0 to 0.11.2 change the one of the parser with each edit)
+    root = tree:root(),
     text = text,
     col = pos[2],
     bufnr = bufnr,
@@ -103,23 +116,24 @@ local function analyze(bufnr, pos, parser, prefix, sep)
     before = text:sub(1, at - #prefix),
     after = text:sub(at + 1),
   }
-  if sep and prefix == '' then
-    typing.text = typing.before .. 'x' .. typing.after
-    typing.root = vim.treesitter.get_string_parser(typing.text, typing.lang):parse()[1]:root()
-    typing.analysis = locals.analyze(typing.root, typing.text, typing.lang)
-    return typing
-  end
   local start = at - #prefix + 1
   local alone = prefix ~= '' and prefix ~= 'require' and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
-  if alone and last and last.bufnr == bufnr and last.lang == typing.lang and last.before == typing.before and last.after == typing.after then
-    last.shape, typing.shape = last.shape or last.root:sexpr(), typing.root:sexpr()
-    if last.shape == typing.shape then
-      return last, true
-    end
+  if alone and last and last.bufnr == bufnr and last.lang == typing.lang and last.before == typing.before and last.after == typing.after
+    and partial.same(last.root, typing.root, pos[1]) then
+    return last, true
   end
-  typing.analysis = locals.get(bufnr)
+  local nameless = sep and prefix == ''
+  if nameless then
+    typing.text, typing.root = with_name(tree, text, at, pos[1], pos[2], typing.lang)
+  end
+  typing.analysis = partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
+  local again = typing.analysis ~= nil
+  if not again then
+    typing.analysis = nameless and locals.analyze(typing.root, typing.text, typing.lang) or not nameless and locals.get(bufnr) or nil
+    partial.keep(bufnr, typing.root, typing.text, typing.analysis)
+  end
   last = alone and typing or last
-  return typing
+  return typing, again
 end
 
 --- Whether the text before `pos` is prose: a comment or a string.
@@ -188,10 +202,25 @@ function M.complete(bufnr, pos, cb, dropped)
     end)
   end
 
+  --- Whether `a` is defined further up than `b`: of two symbols with one name only one is offered.
+  local function above(a, b)
+    local x, y = a.defs[1], b.defs[1]
+    if not (x and y) then
+      return y ~= nil and x == nil
+    end
+    return x.row < y.row or x.row == y.row and x.col < y.col
+  end
+
   --- Defined symbols of one file; `rank(sym)` is the sort rank or nil to leave it out.
   --- Returns false when the cap on names from other files was hit.
   local taken = 0
   local function offer(syms, rank, path, root)
+    if not path then
+      syms = vim.tbl_filter(function(sym)
+        return sym.defs[1] and vim.startswith(sym.name, prefix)
+      end, syms)
+      table.sort(syms, above)
+    end
     for _, sym in ipairs(syms) do
       local sort = sym.defs[1] and not seen[sym.name] and vim.startswith(sym.name, prefix) and rank(sym)
       if sort then
@@ -258,7 +287,9 @@ function M.complete(bufnr, pos, cb, dropped)
   local function names(idx)
     local ordered = pack.ordered ~= nil
     local visible = {}
-    for _, sym in ipairs(analysis.symbols) do
+    for _, sym in ipairs(vim.tbl_filter(function(sym)
+      return sym.vis ~= 'member' and vim.startswith(sym.name, prefix)
+    end, analysis.symbols)) do
       local sc = sym.scope
       local inside = not sc
         or (sc[1] < row or sc[1] == row and sc[2] <= col) and (row < sc[3] or row == sc[3] and col <= sc[4])
@@ -267,7 +298,7 @@ function M.complete(bufnr, pos, cb, dropped)
         or vim.iter(sym.defs):any(function(def)
           return def.row < row or def.row == row and def.end_col < start
         end)
-      if sym.vis ~= 'member' and inside and declared and elsewhere(sym) then
+      if inside and declared and elsewhere(sym) then
         visible[#visible + 1] = sym
       end
     end
@@ -276,7 +307,10 @@ function M.complete(bufnr, pos, cb, dropped)
       return sym.scope and sym.scope[1] * 1e6 + sym.scope[2] or -1
     end
     table.sort(visible, function(a, b)
-      return depth(a) > depth(b)
+      if depth(a) ~= depth(b) then
+        return depth(a) > depth(b)
+      end
+      return above(b, a)
     end)
     for _, sym in ipairs(visible) do
       add(sym.name, sym.kind, sym.vis == 'local' and 1 or 2)

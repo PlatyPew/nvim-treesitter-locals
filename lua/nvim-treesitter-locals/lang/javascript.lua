@@ -404,6 +404,16 @@ return {
   packages = true, -- './m' is a file, 'react' is not
   group = 'ecma', -- .js, .ts and .tsx files import each other
   qualified = true, -- `import * as ns` / `require()`: `ns.name` is a top-level name of the module
+  -- filled by the def hook, read by the ref hook
+  facts = function(root, known)
+    local info = tree_info(root)
+    for _, kind in ipairs(known and { 'paths', 'spaces' } or {}) do
+      for name in pairs(known[kind]) do
+        info[kind][name] = true
+      end
+    end
+    return { paths = info.paths, spaces = info.spaces }
+  end,
   ident = '^#?[%a_$\128-\255][%w_$\128-\255]*$',
   member_scopes = { internal_module = 'both' }, -- TS `namespace NS { ... }`: `NS.name`
 
