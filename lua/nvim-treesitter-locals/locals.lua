@@ -522,12 +522,13 @@ function M.analyze(root, source, lang, part)
   end
 
   --- Innermost visible symbol for a name used at byte `pos` inside `scope`, and the scope it is in.
-  --- `types`: only a type; `path`: something that can stand before `::`, never a variable or function.
+  --- `types`: only a type; `path`: something that can stand before `::`, never a variable or function
+  --- (in Rust a 'parameter' is that of a type).
   local function lookup(scope, key, pos, types, path)
     local s = scope
     while s do
       local sym = visible(s.syms[key], pos)
-      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter' or sym.kind == 'function')) then
+      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter' and lang ~= 'rust' or sym.kind == 'function')) then
         sym = nil
       end
       -- members of a 'member' scope (a Python class body) are not visible in nested scopes
@@ -653,7 +654,7 @@ function M.analyze(root, source, lang, part)
         end
         r.at = not head and not is_local and 'free'
           or not is_local and (deep or TYPES[head.kind] or not left) and 'name'
-          or is_local and TYPES[head and head.kind] and 'name'
+          or head and is_local and (path or TYPES[head.kind]) and 'name'
           or 'val'
       end
     end

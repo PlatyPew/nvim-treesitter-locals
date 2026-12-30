@@ -1949,6 +1949,11 @@ describe('imports', function()
         }, 'src/a.rs', 0, 17, 'a.rs:0:17 b.rs:2:18 b.rs:5:17', 3,
       },
       {
+        { -- through a type parameter
+          ['src/lib.rs'] = 'trait T { fn m(); }\nstruct A;\nimpl T for A { fn m() {} }\nfn u<X: T>() { X::m(); A::m() }\n',
+        }, 'src/lib.rs', 0, 13, 'lib.rs:0:13 lib.rs:2:18 lib.rs:3:26', 1,
+      },
+      {
         { -- here one name in one file is both
           ['src/lib.rs'] = 'trait T { fn m(&self); }\nstruct A;\nimpl A { fn m(&self) {} }\nimpl T for A { fn m(&self) {} }\n',
         }, 'src/lib.rs', 0, 13, 'lib.rs:0:13', 2,
