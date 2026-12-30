@@ -689,6 +689,7 @@ describe('workspace', function()
     assert.equals(0, marks())
     assert.equals(0, marks('CursorHold'))
     vim.lsp.buf_detach_client(buf, id)
+    fake_server('highlights again', { documentHighlightProvider = true }) -- nobody has asked this one
     assert.equals(2, marks('CursorHold'))
     local ours = vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1]
     assert(vim.wait(1000, function() -- its answers are drawn into the buffer, which is about to go

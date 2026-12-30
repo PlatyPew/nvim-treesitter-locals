@@ -62,6 +62,13 @@ function M.enable(bufnr)
       end
     end,
   })
+  api.nvim_create_autocmd('LspDetach', { -- the server that comes after it may not be asked
+    group = group,
+    buffer = bufnr,
+    callback = function()
+      asked = false
+    end,
+  })
   api.nvim_create_autocmd({ 'CursorMoved', 'InsertEnter' }, {
     group = group,
     buffer = bufnr,
