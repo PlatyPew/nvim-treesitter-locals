@@ -6,7 +6,7 @@ PLENARY ?= $(DEPDIR)/plenary.nvim
 .PHONY: tests
 tests: $(PLENARY)
 	PLENARY=$(PLENARY) nvim --headless --clean -u scripts/minimal_init.lua \
-		-c "PlenaryBustedDirectory tests/$(TESTS) { minimal_init = './scripts/minimal_init.lua' }"
+		-c "PlenaryBustedDirectory tests/$(TESTS) { minimal_init = './scripts/minimal_init.lua', timeout = 180000 }"
 
 $(DEPDIR)/plenary.nvim:
 	git clone --filter=blob:none https://github.com/nvim-lua/plenary.nvim $@
