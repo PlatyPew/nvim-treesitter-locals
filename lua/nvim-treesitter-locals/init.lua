@@ -118,7 +118,10 @@ local function attach(buf, now)
   if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= '' or vim.bo[buf].filetype == '' then
     return
   end
-  if not now and vim.v.vim_did_enter == 0 and #api.nvim_list_uis() > 0 then
+  local commands = vim.iter(vim.v.argv):any(function(arg) -- they run before the first screen, and may ask our server
+    return arg == '-c' or arg:sub(1, 1) == '+'
+  end)
+  if not now and not commands and vim.v.vim_did_enter == 0 and #api.nvim_list_uis() > 0 then
     -- Neovim starts: show the file first. Later on, a request sent right after a file is opened has to
     -- find our server.
     return vim.schedule(function()

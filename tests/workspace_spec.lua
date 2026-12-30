@@ -625,6 +625,11 @@ describe('workspace', function()
     vim.fn.jobwait({ job }, 5000)
     vim.fn.jobstop(job)
     assert.same({ 'entered: 1' }, vim.fn.readfile(out))
+    -- a command for the file runs before that
+    job = vim.fn.jobstart({ vim.v.progpath, '--clean', '-n', '-u', init, root .. '/a.lua', '-c', 'echo' }, { pty = true })
+    vim.fn.jobwait({ job }, 5000)
+    vim.fn.jobstop(job)
+    assert.same({ 'entered: 0' }, vim.fn.readfile(out))
   end)
 
   it('asks a language server first, and treesitter when none is attached', function()
@@ -711,6 +716,31 @@ describe('workspace', function()
     assert.is_string((await(symbols.rename, buf, { 4, 9 }, '1x')))
     -- `s` would be captured by the parameter of the same name
     assert.is_string((await(symbols.rename, buf, { 4, 15 }, 'Shout')))
+  end)
+
+  it('answers for a buffer that is gone, and renames nothing in a file that has just changed', function()
+    local index, buf = require('nvim-treesitter-locals.index'), open('b.lua')
+    local update, before = index.update, nil
+    index.update = function(r, cb, ...)
+      return update(r, function(idx)
+        before()
+        cb(idx)
+      end, ...)
+    end
+    local ok, err = pcall(function()
+      before = function()
+        vim.fn.writefile(vim.list_extend({ '-- new' }, vim.fn.readfile(root .. '/a.lua')), root .. '/a.lua')
+      end
+      assert.matches('a.lua has changed', (await(symbols.rename, buf, { 3, 0 }, 'Yell')))
+      before = function()
+        vim.cmd('silent! %bwipeout!')
+      end
+      for _, what in ipairs({ 'definition', 'declaration', 'references', 'incoming_calls', 'outgoing_calls' }) do
+        assert.same({ what, {} }, { what, (await(symbols[what], open('b.lua'), { 3, 0 })) })
+      end
+    end)
+    index.update = update
+    assert(ok, err)
   end)
 
   it('starts a new session from a cache that does not repeat field names', function()

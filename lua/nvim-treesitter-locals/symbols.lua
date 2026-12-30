@@ -1304,6 +1304,9 @@ local function linked(bufnr, pos, cb, defs_only, fresh)
   end
 
   with_index(bufnr, analysis, function(idx)
+    if not api.nvim_buf_is_valid(bufnr) then -- closed while this waited: there is nothing to say, but an answer is due
+      return cb(nil, { imports = {}, symbols = {} })
+    end
     local locs, links = link(idx, { file = file, bufnr = bufnr, row = occ.row, col = occ.col, sym = sym, occ = occ }, analysis.lang, defs_only)
     if not locs then -- the buffer has a syntax tree the index has not
       return cb(occ, analysis, sorted(collect({}, file, bufnr, { sym }), file))
@@ -1882,6 +1885,12 @@ function M.rename(bufnr, pos, new_name, cb)
             end
           end
         end
+      end
+    end
+    for _, loc in ipairs(idx and edits or {}) do -- another program may write while the index is brought up to date
+      local e = idx.files[loc.file]
+      if e.sec and index.stamp(loc.file) ~= ('%d.%d.%d'):format(e.sec, e.nsec, e.size) then
+        return cb(('%s has changed, rename cancelled: try again'):format(vim.fn.fnamemodify(loc.file, ':~:.')))
       end
     end
     for path, list in pairs(by_file) do

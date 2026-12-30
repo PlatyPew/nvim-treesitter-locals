@@ -104,11 +104,11 @@ function M.root(source)
   return root
 end
 
---- Absolute, symlink-free path of a buffer's file ('' for unnamed buffers).
+--- Absolute, symlink-free path of a buffer's file ('' for unnamed buffers and those that are gone).
 ---@param bufnr integer
 ---@return string
 function M.path(bufnr)
-  local name = api.nvim_buf_get_name(bufnr)
+  local name = api.nvim_buf_is_valid(bufnr) and api.nvim_buf_get_name(bufnr) or ''
   return name == '' and '' or uv.fs_realpath(name) or vim.fs.normalize(name)
 end
 
