@@ -2101,6 +2101,26 @@ describe('imports', function()
     assert.equals(1, skipped) -- `root.Timer`
   end)
 
+  it('takes a Zig constant for the name of an imported file that it stands for', function()
+    project({
+      ['l.zig'] = 'pub const Node = struct { v: i32 };\npub fn add(a: i32) i32 {\n    return a;\n}\n',
+      ['m.zig'] = 'const Node = l.Node;\nconst add = l.add;\nconst l = @import("l.zig");\nvar a: Node = undefined;\nconst n = add(1);\nvar add2 = l.add;\nconst x: l.Node = a;\n',
+    })
+    for _, case in ipairs({
+      { 'm.zig', 3, 7, 'definition', 'l.zig:0:10' },
+      { 'm.zig', 3, 7, 'declaration', 'm.zig:0:6' },
+      { 'm.zig', 6, 6, 'definition', 'm.zig:6:6' },
+      { 'l.zig', 1, 7, 'references', 'l.zig:1:7 m.zig:1:14 m.zig:1:6 m.zig:4:10 m.zig:5:13' },
+      { 'm.zig', 4, 10, 'references', 'l.zig:1:7 m.zig:1:14 m.zig:1:6 m.zig:4:10 m.zig:5:13' },
+    }) do
+      local file, row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
+    end
+    local _, locs, skipped = await(symbols.rename, open('l.zig'), { 1, 7 }, 'sum')
+    assert.equals('l.zig:1:7 m.zig:1:14 m.zig:1:6 m.zig:4:10 m.zig:5:13', fmt(locs))
+    assert.equals(0, skipped)
+  end)
+
   it('renames a method with its overrides and implementations, or none of them', function()
     local function rename(files, file, row, col)
       project(files)
@@ -2614,13 +2634,13 @@ describe('imports', function()
           ['src/zig/conf.zon'] = '',
           ['src/dep.zig'] = '',
           ['src/std.zig'] = '',
-          ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("util.zig").f;\nconst g = @import("./util.zig");\n',
+          ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("util.zig").f;\nconst g = @import("./util.zig");\nconst h = g.h;\n',
           ['src/b.zig'] = 'const T = if (x) @import("zig/util.zig") else @import("std");\ntest {\n    _ = @import("zig/util.zig");\n}\n',
         },
         { ['src/zig/util.zig'] = 'src/tool.zig', ['src/std.zig'] = 'src/my.zig' },
         {
           ['src/zig/util.zig'] = 'const d = @import("dep.zig");\nconst c = @import("zig/conf.zon");\n',
-          ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("../tool.zig").f;\nconst g = @import("../tool.zig");\n',
+          ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("../tool.zig").f;\nconst g = @import("../tool.zig");\nconst h = g.h;\n',
           ['src/b.zig'] = 'const T = if (x) @import("tool.zig") else @import("std");\ntest {\n    _ = @import("tool.zig");\n}\n',
         },
       },

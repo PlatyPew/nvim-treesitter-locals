@@ -97,6 +97,10 @@ return {
       (#eq? @_f "@import"))
     ((builtin_function (builtin_identifier) @_f (arguments . (string (string_content) @import.path))) @import.alias
       (#eq? @_f "@import") (#not-has-parent? @import.alias variable_declaration))
+    ; `const T = m.T;`, where `m` is an import
+    ; ponytail: at the top level only, where it cannot be a copy of a variable; not through two names (`m.sub.T`)
+    (source_file (variable_declaration "const" . (identifier) @import.alias . "=" .
+      (field_expression object: (identifier) @import.module member: (identifier) @import.item)))
     ; `const Self = @This();`: the file is that struct
     (source_file (variable_declaration (identifier) @export . (builtin_function (builtin_identifier) @_f)
       (#eq? @_f "@This")))

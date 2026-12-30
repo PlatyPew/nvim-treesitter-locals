@@ -60,6 +60,8 @@
 ---  exports as a whole (`M` in `return M`): importers reach the members of that one.
 ---  `(#set! import.star)`: the name stands for the module, not for its default export
 ---  (`import * as m`).
+---  `@import.module` instead of the path: a name in this file that an import binds to a module, for a
+---  top-level name that is only another one for `@import.item` in there (`const T = m.T;` in Zig).
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes
 ---@field declare? string format for a new local variable, with `%s` for name and value

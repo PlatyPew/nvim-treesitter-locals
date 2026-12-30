@@ -1011,8 +1011,9 @@ function M.analyze(root, source, lang, part)
   local import_query = langs.query(lang, 'imports')
   if import_query then
     local named = {} -- by position of the path: some statement binds a name to it
+    local through = {} -- `const T = m.T;`: what is known of it, and where `m` stands
     for _, match, metadata in import_query:iter_matches(root, source, first, stop) do
-      local path, item, names, seen, as, angled = nil, nil, {}, nil, nil, nil
+      local path, item, names, seen, as, angled, module = nil, nil, {}, nil, nil, nil, nil
       for id, nodes in pairs(match) do
         local cap = import_query.captures[id]
         for _, node in ipairs(nodes) do
@@ -1032,6 +1033,8 @@ function M.analyze(root, source, lang, part)
             names[#names + 1] = { text = text, pos = at, alias = cap == 'import.alias' or nil }
           elseif cap == 'import.item' then
             item = { text = text, pos = at }
+          elseif cap == 'import.module' then
+            module = at
           elseif cap == 'import.as' then
             as = text
           elseif cap == 'export' then
@@ -1047,6 +1050,9 @@ function M.analyze(root, source, lang, part)
             exports[occ and occ.recv or text:match(NAME) or ''] = true
           end
         end
+      end
+      if module then
+        through[#through + 1] = { module, { name = names[1].text, item = item.text, alias = true, pos = names[1].pos, item_pos = item.pos } }
       end
       for i = 1, path and math.max(#names, 1) or 0 do
         local name = names[i]
@@ -1072,6 +1078,19 @@ function M.analyze(root, source, lang, part)
     for i = #imports, 1, -1 do
       if not imports[i].name and named[imports[i].path_pos.s] then
         table.remove(imports, i)
+      end
+    end
+    for _, alias in ipairs(through) do
+      local import = alias[2]
+      local occ, own = analysis:at(alias[1][1], alias[1][2]), analysis:at(import.pos[1], import.pos[2])
+      local def = occ and occ.sym.kind == 'import' and #occ.sym.defs == 1 and occ.sym.defs[1]
+      local from = def and vim.iter(imports):find(function(other)
+        return other.pos and other.pos[1] == def.row and other.pos[2] == def.col
+      end)
+      if from and not from.item and own and #own.sym.defs == 1 then
+        import.path = from.path
+        own.sym.kind, own.sym.vis = 'import', 'extern'
+        imports[#imports + 1] = import
       end
     end
   end
