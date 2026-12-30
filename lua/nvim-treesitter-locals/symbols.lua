@@ -1588,14 +1588,94 @@ local function body_of(idx, loc, file)
   return nearest(idx, file, from and from.sym, defs, defs)
 end
 
+--- The name node of a location, in a syntax tree of the text up to there or to the end of the declaration.
+---@param loc tsl.Location
+---@param lang string
+---@return TSNode? name
+---@return string text
+local function name_node(loc, lang)
+  local lines = M.read_lines(loc.file, loc.bufnr, 0, loc.range and loc.range[2] or loc.row)
+  local text = table.concat(lines, '\n') .. '\n'
+  local root = vim.treesitter.get_string_parser(text, lang):parse()[1]:root()
+  return root:named_descendant_for_range(loc.row, loc.col, loc.row, loc.end_col), text
+end
+
+--- The call of a constructor whose name, `this` or `super` is under `pos`: where a name of the class is,
+--- and the number of arguments.
+---@param bufnr integer
+---@param pos integer[]
+---@return integer[]? at, integer? count
+local function construction(bufnr, pos)
+  local analysis = not index.undecided(bufnr) and locals.get(bufnr, pos)
+  local construct = analysis and langs.get(analysis.lang).construct
+  for col = pos[2], construct and math.max(pos[2] - 1, 0) or math.huge, -1 do
+    local range = { pos[1], col, pos[1], col + 1 }
+    local tree = locals.parser(bufnr):language_for_range(range):tree_for_range(range)
+    local node = tree and tree:root():named_descendant_for_range(unpack(range))
+    local name, args = nil, nil
+    if node then
+      name, args = construct(node)
+    end
+    if name and args then
+      local count = 0
+      for arg in args:iter_children() do
+        count = count + (arg:named() and not arg:type():find('comment') and 1 or 0)
+      end
+      return { name:start() }, count
+    end
+  end
+end
+
+--- The constructors of a class that take `count` arguments, all when none does, the class without any.
+---@param class tsl.Location
+---@param locs tsl.Location[] all occurrences of the class
+---@param count integer
+---@param lang string
+---@return tsl.Location[]
+local function constructors(class, locs, count, lang)
+  local all = vim.tbl_filter(function(loc)
+    return loc.occ.range and not loc.def and not loc.weak and loc.file == class.file and class.range[1] <= loc.row and loc.row <= class.range[2]
+  end, class.range and locs or {})
+  local name, text = nil, nil
+  if #all > 0 then
+    name, text = name_node(class, lang)
+  end
+  local decl = name and name:parent()
+  if not decl then
+    return { class }
+  end
+  local root, header, fits = decl:tree():root(), decl:field('parameters')[1], {}
+  local function consider(loc, params)
+    local n, rest = 0, false
+    for param in (params and params:iter_children() or function() end) do
+      n = n + (param:type() == 'formal_parameter' and 1 or 0)
+      rest = rest or param:type() == 'spread_parameter'
+    end
+    fits[#fits + 1] = (n == count or rest and n < count) and loc or nil
+  end
+  local whole = false -- whether the body of a record has the constructor that its header stands for
+  for _, loc in ipairs(all) do
+    local node = root:named_descendant_for_range(loc.row, loc.col, loc.row, loc.end_col)
+    local params = node and node:parent() and node:parent():field('parameters')[1] or header -- (`R { ... }`)
+    whole = whole or header ~= nil and vim.treesitter.get_node_text(params, text) == vim.treesitter.get_node_text(header, text)
+    consider(loc, params)
+  end
+  if header and not whole then
+    all[#all + 1] = class
+    consider(class, header)
+  end
+  return #fits > 0 and fits or all
+end
+
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
---- over imports.
+--- over imports. A call that creates an object leads to the constructor.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
----@param class? boolean for the name of a constructor its class
+---@param class? boolean for a constructor, or a call of one, its class
 function M.definition(bufnr, pos, cb, class)
-  linked(bufnr, pos, function(occ, analysis, locs, idx)
+  local at, count = construction(bufnr, pos)
+  linked(bufnr, at or pos, function(occ, analysis, locs, idx)
     local defs, decls, imports = split_defs(locs, not class and occ or nil)
     local file = index.path(bufnr)
     defs = nearest(idx, file, occ and occ.sym, locs, defs)
@@ -1643,6 +1723,15 @@ function M.definition(bufnr, pos, cb, class)
         defs = bodies
         break
       end
+    end
+    if occ.range and not occ.def and not occ.kind and not class then -- the name of a Java constructor
+      return cb(vim.tbl_filter(function(loc)
+        return loc.file == file and loc.row == occ.row and loc.col == occ.col
+      end, locs))
+    elseif count and not class then
+      defs = vim.iter(defs):map(function(loc)
+        return constructors(loc, locs, count, analysis.lang)
+      end):flatten():totable()
     end
     local own = vim.tbl_filter(function(loc) -- other files import it as well
       return loc.file == file

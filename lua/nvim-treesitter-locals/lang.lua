@@ -80,6 +80,8 @@
 ---@field group? string languages sharing a group see each other's symbols (default: the language)
 ---@field keywords? string space separated reserved words, rejected as new names by rename
 ---@field ident? string Lua pattern a new name must match (default: letters, digits, `_`)
+---@field construct? fun(node: TSNode): TSNode?, TSNode? for the name (`D` in `new D(1)`) or keyword (`this(1)`) that calls a
+---  constructor: the name of the class, and the arguments
 ---@field facts? fun(root: TSNode, known?: table): table what the `def` hook found out for the `ref` hook, for a part of
 ---  the file to be analyzed; `known`: as it was found in the whole file, a moment ago
 ---@field def? fun(node: TSNode, kind: string, name: string, source: integer|string): tsl.DefRule|false|nil

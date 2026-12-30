@@ -363,7 +363,7 @@ function M.signature(bufnr, pos, cb)
     construct(best and {} or locs, function()
       cb(best)
     end)
-  end)
+  end, true)
 end
 
 ---@param sig tsl.Signature

@@ -200,6 +200,8 @@ local function super_type(node, source)
   return outer
 end
 
+local CLASSES = langs.set('class_declaration enum_declaration record_declaration') -- what has constructors
+
 ---@type tsl.Pack
 return {
   query = [[
@@ -273,6 +275,30 @@ return {
     .. ' extends false final finally float for goto if implements import instanceof int interface long native new'
     .. ' null package private protected public return short static strictfp super switch synchronized this throw'
     .. ' throws transient true try void volatile while',
+
+  construct = function(node)
+    local call = node:parent()
+    local name, class = node, nil
+    if call and call:type() == 'explicit_constructor_invocation' and is_field(node, 'constructor') then
+      class = call:parent()
+      while class and not CLASSES[class:type()] do
+        class = class:parent()
+      end
+      name = class and class:field(node:type() == 'super' and 'superclass' or 'name')[1]
+      name = name and name:type() == 'superclass' and name:named_child(0) or name
+      while name and name:named_child_count() > 0 do -- `a.B<T>`
+        name = name:named_child(name:type() == 'generic_type' and 0 or name:named_child_count() - 1)
+      end
+    else
+      while call and (call:type() == 'generic_type' or call:type() == 'scoped_type_identifier' and not node:next_sibling()) do
+        node, call = call, call:parent()
+      end
+      if name:type() ~= 'type_identifier' or not call or call:type() ~= 'object_creation_expression' or not is_field(node, 'type') then
+        return nil
+      end
+    end
+    return name, call:field('arguments')[1]
+  end,
 
   scope = function(node)
     if node:tree() ~= tree then

@@ -2012,6 +2012,35 @@ describe('imports', function()
     end
   end)
 
+  it('goes to the Java constructor that takes as many arguments', function()
+    project({
+      ['p/D.java'] = 'package p;\npublic class D {\n  D() { this(1); }\n  D(int a) {}\n  D(int a, int b, int... c) {}\n  static D mk() { return new D(1); }\n}\n',
+      ['p/E.java'] = 'package p;\nclass E extends D {\n  E() { super(1, /* b */ 2); }\n  Object o = new D(1, 2, 3, 4);\n  Object q = new E(1, 2);\n  Object n = new None(), g = new E<None>(1);\n}\nclass None {}\n',
+      ['p/R.java'] = 'package p;\nrecord R(int a, int b) {\n  R(int a) { this(a, 0); }\n}\nrecord S(int a) {\n  S { new R(1); new S(1); }\n}\n',
+    })
+    for _, case in ipairs({
+      { 'p/D.java', 5, 29, 'definition', 'D.java:3:2' },
+      { 'p/D.java', 4, 2, 'definition', 'D.java:4:2' },
+      { 'p/D.java', 2, 8, 'definition', 'D.java:3:2' },
+      { 'p/D.java', 2, 8, 'types', 'D.java:1:13' },
+      { 'p/E.java', 2, 8, 'definition', 'D.java:4:2' },
+      { 'p/E.java', 3, 17, 'definition', 'D.java:4:2' },
+      { 'p/E.java', 4, 17, 'definition', 'E.java:2:2' }, -- none takes two: all of them
+      { 'p/E.java', 5, 17, 'definition', 'E.java:7:6' },
+      { 'p/E.java', 5, 35, 'definition', 'E.java:7:6' }, -- a type argument
+      { 'p/E.java', 1, 16, 'definition', 'D.java:1:13' },
+      { 'p/R.java', 2, 13, 'definition', 'R.java:1:7' },
+      { 'p/R.java', 5, 10, 'definition', 'R.java:2:2' },
+      { 'p/R.java', 5, 20, 'definition', 'R.java:5:2' },
+    }) do
+      local file, row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
+    end
+    assert.equals('D(int a)', await(require('nvim-treesitter-locals.signature').signature, open('p/D.java'), { 5, 32 }).label)
+    local _, locs = await(symbols.rename, open('p/E.java'), { 3, 17 }, 'Z')
+    assert.equals('D.java:1:13 D.java:2:2 D.java:3:2 D.java:4:2 D.java:5:29 D.java:5:9 E.java:1:16 E.java:3:17', fmt(locs))
+  end)
+
   it('finds what a Zig file has from an import of its own', function()
     project({
       ['Timer.zig'] = 'const Self = @This();\npub fn init() Self {}\n',
