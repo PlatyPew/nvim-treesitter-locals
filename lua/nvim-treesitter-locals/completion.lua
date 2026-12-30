@@ -7,6 +7,7 @@ local locals = require('nvim-treesitter-locals.locals')
 local partial = require('nvim-treesitter-locals.partial')
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
+local symbols = require('nvim-treesitter-locals.symbols')
 
 local M = {}
 
@@ -26,6 +27,8 @@ local COLON = { lua = true }
 -- up (`alias`) never is; elsewhere (`import store`, `use crate::store`) the path tells.
 local MODULES = { lua = true, go = true, zig = true }
 local ITEMS = { java = true, ecma = true }
+-- Languages where the members of the class around the cursor, inherited ones too, have their bare names.
+local BARE = { java = true }
 
 --- What is being typed at `pos`.
 ---@param bufnr integer
@@ -195,10 +198,10 @@ function M.complete(bufnr, pos, cb, dropped)
     return false
   end
 
-  --- Whether a member is defined on `owner`. `here`: a symbol of the buffer.
-  local function owned(sym, owner, here)
+  --- Whether a member is defined on `owner`. `here`: a symbol of the buffer; `public`: others can reach it.
+  local function owned(sym, owner, here, public)
     return sym.vis == 'member' and vim.iter(sym.defs):any(function(def)
-      return def.recv == owner and not (here and typed(def))
+      return def.recv == owner and not (here and typed(def)) and not (public and def.private)
     end)
   end
 
@@ -235,6 +238,17 @@ function M.complete(bufnr, pos, cb, dropped)
     return true
   end
 
+  --- The symbols of a file whose names start with the prefix.
+  local function starting(idx, path)
+    local out, all = {}, idx.files[path].names
+    for i = 1, #all, 2 do
+      if vim.startswith(all[i], prefix) then
+        vim.list_extend(out, index.at(idx, path, all[i]))
+      end
+    end
+    return out
+  end
+
   --- Symbols of every other file of the language group whose name starts with the prefix.
   local function scan(idx, rank)
     incomplete = true -- the answer depends on the prefix
@@ -267,21 +281,28 @@ function M.complete(bufnr, pos, cb, dropped)
     return false
   end
 
-  --- The class, struct or table whose code the cursor is in.
+  --- The classes, structs or tables whose code the cursor is in, innermost first.
   local function enclosing()
-    local best, start
-    for _, sym in ipairs(analysis.symbols) do
-      for _, def in ipairs(sym.defs) do
-        local kind = def.kind or sym.kind
-        local owner = (kind == 'method' or kind == 'function') and def.recv
-          or (kind == 'class' or kind == 'type' or kind == 'enum') and sym.name
-        local inside = owner and def.range and def.range[1] <= row and row <= def.range[2]
-        if inside and (not start or def.range[1] >= start) then
-          best, start = owner, def.range[1]
-        end
+    local owners = {}
+    for _, occ in ipairs(analysis.occs) do
+      local kind = occ.range and occ.range[1] <= row and row <= occ.range[2] and occ.def and (occ.kind or occ.sym.kind)
+      local owner = (kind == 'method' or kind == 'function') and occ.recv
+        or (kind == 'class' or kind == 'type' or kind == 'enum') and occ.sym.name
+      if owner and owner ~= owners[1] then
+        table.insert(owners, 1, owner)
       end
     end
-    return best
+    return owners
+  end
+
+  --- Offer the members of `owner`, a class of this file, and of all it is based on.
+  local function lineage(idx, owner, sort)
+    for _, place in ipairs(idx and idx.files[file] and symbols.lineage(idx, file, owner, analysis.bases) or {}) do
+      local here = place.file == file
+      offer(here and analysis.symbols or starting(idx, place.file), function(sym)
+        return owned(sym, place.name, here, place.name ~= owner) and sort
+      end, not here and place.file or nil, idx.root)
+    end
   end
 
   local function names(idx)
@@ -320,6 +341,9 @@ function M.complete(bufnr, pos, cb, dropped)
     offer(analysis.symbols, function(sym)
       return sym.vis == 'member' and elsewhere(sym) and vim.iter(sym.defs):any(bare) and 2
     end)
+    for _, owner in ipairs(BARE[analysis.lang] and enclosing() or {}) do
+      lineage(idx, owner, 2)
+    end
     if idx and prefix ~= '' then
       scan(idx, function(sym)
         return sym.vis == 'export' and 3
@@ -345,7 +369,7 @@ function M.complete(bufnr, pos, cb, dropped)
       for path in pairs(idx.owners[owner] or {}) do
         if path ~= file and langs.group(idx.files[path].lang) == group then
           found = true
-          offer(index.syms(idx, path), function(sym)
+          offer(starting(idx, path), function(sym)
             return owned(sym, owner) and 1
           end, path, idx.root)
         end
@@ -415,9 +439,10 @@ function M.complete(bufnr, pos, cb, dropped)
   end
 
   local function members(idx)
-    local owner = SELF[recv] and enclosing()
+    local owner = SELF[recv] and enclosing()[1]
     if owner then
       members_of(idx, owner)
+      lineage(idx, owner, 1)
     elseif not SELF[recv] then
       -- what the pack makes of the receiver can say more than its text: the type of a variable
       local occ = analysis:at(row, start)
@@ -485,7 +510,7 @@ function M.complete(bufnr, pos, cb, dropped)
     cb(items, incomplete)
   end
 
-  local root = (sep or prefix ~= '') and index.root(bufnr)
+  local root = (sep or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
   if root then
     -- (a partial analysis defines the same for others as the full one before it)
     local typed = not behind and bufnr or nil

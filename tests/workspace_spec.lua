@@ -1524,6 +1524,36 @@ describe('workspace', function()
     assert.same({ 'renamed' }, labels(2, '  crate::r', 'crate::r'))
   end)
 
+  --- Labels offered at the `|` in the last of `files`, name and text in turn.
+  local function offered(...)
+    local files = { ... }
+    for i = 1, #files, 2 do
+      vim.fn.mkdir(vim.fs.dirname(root .. '/' .. files[i]), 'p')
+      vim.fn.writefile(vim.split((files[i + 1]:gsub('|', '')), '\n'), root .. '/' .. files[i])
+    end
+    local before = files[#files]:match('^[^|]*')
+    local row = select(2, before:gsub('\n', ''))
+    local buf = open(files[#files - 1])
+    await(function(cb)
+      require('nvim-treesitter-locals.index').update(root, cb, true)
+    end)
+    return table.concat(vim.tbl_map(function(item)
+      return item.kind ~= 'keyword' and item.label or nil
+    end, (await(require('nvim-treesitter-locals.completion').complete, buf, { row, #before:match('[^\n]*$') }))), ' ')
+  end
+
+  it('completes members inherited from classes in other files', function()
+    local far, near = 'class Far:\n    def _deep(self): pass\n', 'from pk.far import Far\nclass Near(Far):\n    limit = 3\n    def load(self): pass\n'
+    assert.equals('_deep limit load own', offered('pk/far.py', far, 'pk/near.py', near, 'pk/child.py', 'from pk.near import Near\nclass Child(Near):\n    def own(self):\n        self.|\n'))
+    assert.equals('load', offered('pk/child2.py', 'from pk.near import Near as N\nclass Child2(N):\n    def own(self):\n        self.lo|\n'))
+    far, near = 'export class Far { deep() {} }', "import { Far } from './far';\nexport default class Near extends Far { load() {} }"
+    assert.equals('deep load own', offered('ts/far.ts', far, 'ts/near.ts', near, 'ts/child.ts', "import Base from './near';\nclass Child extends Base {\n  own() {\n    this.|\n  }\n}\n"))
+    far, near = 'package jv;\nclass Far { void walkFar() {} private int walkNot; }', 'package jv;\nclass Near extends Far { int walkNear; }'
+    local java = 'package jv;\nclass Child extends Near {\n  void own() {\n    %s\n  }\n}\n'
+    assert.equals('own walkFar walkNear', offered('jv/Far.java', far, 'jv/Near.java', near, 'jv/Child.java', java:format('this.|')))
+    assert.equals('walkFar walkNear', offered('jv/Child.java', java:format('wal|')))
+  end)
+
   it('extracts and inlines a variable', function()
     local refactor = require('nvim-treesitter-locals.refactor')
     local function text(buf)

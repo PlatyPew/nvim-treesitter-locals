@@ -2261,6 +2261,60 @@ end
 ---@field supers table<tsl.Type, true> what it is directly based on
 ---@field subs table<tsl.Type, true>
 
+--- Where the type that `name` means in `file` is.
+---@param idx tsl.Index
+---@param file string
+---@param name string
+---@param bases table<string, tsl.Bases> of `file`
+---@return tsl.Place[]
+local function type_places(idx, file, name, bases)
+  local own = bases[name]
+  if own and not own.impls then -- declared here, other files may not see it
+    return { { file = file, name = name } }
+  end
+  local out, defs = {}, defs_at(idx, (entity(idx, file, name)))
+  if pack_of(idx, file).merge_exports and vim.iter(defs):all(function(def)
+    return def.decl
+  end) then -- `class Base;` here, the class itself in an included file
+    local places = Links.owner_places({ idx = idx, pack = pack_of(idx, file) }, { file = file, owner = name:match('[^.]*$') })
+    defs = vim.tbl_filter(function(def)
+      return not def.decl
+    end, (defs_at(idx, places)))
+  end
+  for _, def in ipairs(defs) do
+    def = source_of(idx, def)
+    out[#out + 1] = { file = def.file, name = def.name }
+  end
+  return #out == 0 and own and { { file = file, name = name } } or out -- (`impl Trait for String`)
+end
+
+--- Where the type `name` of `file` and everything it is based on are, however far, nearest first.
+---@param idx tsl.Index
+---@param file string
+---@param name string
+---@param bases table<string, tsl.Bases> of `file` as it is now
+---@return tsl.Place[]
+function M.lineage(idx, file, name, bases)
+  local out, seen = { { file = file, name = name } }, { [file .. '\0' .. name] = true }
+  local function add(from, type)
+    for _, place in ipairs(type_places(idx, from, type, from == file and bases or idx.files[from].bases)) do
+      local key = place.file .. '\0' .. place.name
+      out[#out + 1] = not seen[key] and place or nil
+      seen[key] = true
+    end
+  end
+  add(file, name) -- a method outside of its class
+  local i = 1
+  while out[i] do
+    local from = out[i].file
+    for _, base in ipairs((from == file and bases or idx.files[from].bases)[out[i].name] or {}) do
+      add(from, base)
+    end
+    i = i + 1
+  end
+  return out
+end
+
 --- The types of the project by file and name, linked to each other.
 -- ponytail: types of one name in one file are one (`A.In` and `B.In`), telling them apart takes
 -- qualified owners all through the index.
@@ -2283,24 +2337,9 @@ local function types_of(idx)
     return types[key]
   end
   local function resolve(file, name)
-    local own = idx.files[file].bases[name]
-    if own and not own.impls then -- declared here, other files may not see it
-      return { get(file, name) }
-    end
-    local out, defs = {}, defs_at(idx, (entity(idx, file, name)))
-    if pack_of(idx, file).merge_exports and vim.iter(defs):all(function(def)
-      return def.decl
-    end) then -- `class Base;` here, the class itself in an included file
-      local places = Links.owner_places({ idx = idx, pack = pack_of(idx, file) }, { file = file, owner = name:match('[^.]*$') })
-      defs = vim.tbl_filter(function(def)
-        return not def.decl
-      end, (defs_at(idx, places)))
-    end
-    for _, def in ipairs(defs) do
-      def = source_of(idx, def)
-      out[#out + 1] = get(def.file, def.name)
-    end
-    return #out == 0 and own and { get(file, name) } or out -- (`impl Trait for String`)
+    return vim.tbl_map(function(place)
+      return get(place.file, place.name)
+    end, type_places(idx, file, name, idx.files[file].bases))
   end
   for file, entry in pairs(idx.files) do
     for owner, names in pairs(entry.bases) do

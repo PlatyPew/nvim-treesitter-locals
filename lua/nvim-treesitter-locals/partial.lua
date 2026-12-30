@@ -390,6 +390,7 @@ function M.analyze(bufnr, root, text, lang, row, col)
     end
   end
   analysis.imports, analysis.symbols = imports, merge(rest, analysis.symbols, copies)
+  analysis.bases = vim.tbl_extend('keep', analysis.bases, whole.analysis.bases)
   return analysis
 end
 
