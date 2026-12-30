@@ -46,6 +46,7 @@ local ecma = [[
     property: (property_identifier) @local.definition.field))
   (member_expression property: [(property_identifier) (private_property_identifier)] @local.reference)
   (pair_pattern key: (property_identifier) @local.reference)
+  (subscript_expression index: (string . (string_fragment) @local.reference .) (#lua-match? @local.reference "^[%a_$][%w_$]*$"))
 ]]
 -- Not valid for typescript (no JSX there).
 local jsx = [[
@@ -611,10 +612,12 @@ return {
       -- that name around the use still wins; needs a RefRule filter by kind.
       return not tree_info(node).spaces[name] and { scope = 'global' } or nil
     end
-    if ntype == 'property_identifier' then
-      local class = prototype_owner(node, source) -- `P.prototype.run.call(x)`
+    local quoted = ntype == 'string_fragment' -- `a['k']`
+    if ntype == 'property_identifier' or quoted then
+      parent = quoted and parent:parent() or parent
+      local class = not quoted and prototype_owner(node, source) -- `P.prototype.run.call(x)`
         or ptype == 'nested_identifier' and last_name(parent:field('object')[1], source) -- `A.B.C.T`
-      local object = not class and ptype == 'member_expression' and parent:field('object')[1]
+      local object = not class and (quoted or ptype == 'member_expression') and parent:field('object')[1]
       if object and object:type() == 'member_expression' then
         -- `a.b.k`: a literal of this file is known by its whole path, not by any `b`
         local paths = tree_info(node).paths
@@ -623,7 +626,7 @@ return {
       elseif object and object:type() == 'super' then
         class = super_class(object, source)
       end
-      return class and { member = true, recv = class } or nil
+      return (class or quoted) and { member = true, recv = class, loose = quoted } or nil
     end
     -- `module.exports = a`, `module.exports = { a }`, `export default { a }`
     local assign = ptype == 'object' and parent:parent() or parent

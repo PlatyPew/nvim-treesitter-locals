@@ -37,7 +37,7 @@ local M = {}
 ---@field lex? true a member used by its bare name
 ---@field short? 'var'|'key' `{ x }`, both a variable and a key: which of the two this is
 ---@field private? true a member no other file can reach
----@field loose? true see tsl.DefRule
+---@field loose? true see tsl.DefRule and tsl.RefRule
 ---@field virtual? boolean see tsl.DefRule
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 ---@field embed? string see tsl.RefRule
@@ -227,6 +227,9 @@ local function receiver(node, source)
   local sep = node:prev_sibling()
   local stype = sep and sep:type()
   local left = sep and (stype == 'optional_chain' or stype:find('^[.:>?-]+$')) and sep:prev_sibling()
+  if node:type() == 'string_fragment' then -- `left['name']` (JavaScript)
+    left, stype = node:parent():parent():field('object')[1], '.'
+  end
   if not left then
     return nil, nil, nil, stype
   end
@@ -796,7 +799,7 @@ function M.analyze(root, source, lang, part)
   local function refer(item, rule)
     local name = item.name
     local function add(sym, reach)
-      reach.embed = rule.embed
+      reach.embed, reach.loose = rule.embed, rule.loose or nil
       if rule.range then
         reach.range, reach.kind, reach.decl = decl_range(rule.range, true), rule.kind, rule.decl or nil
       end

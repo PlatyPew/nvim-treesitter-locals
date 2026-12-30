@@ -2342,7 +2342,7 @@ describe('imports', function()
     end
   end)
 
-  it('counts uses it cannot link when it renames an attribute or a parameter', function()
+  it('counts uses it cannot link when it renames an attribute, a parameter or a global', function()
     for _, case in ipairs({
       { 'a.py', 2, 'a.py:1:2', 1, {
         ['a.py'] = 'class C:\n  name = "c"\nx = C()\nx.name = "q"\n',
@@ -2370,6 +2370,13 @@ describe('imports', function()
       { 'a.py', 21, 'a.py:1:21 a.py:1:40', 1, {
         ['a.py'] = 'class C:\n  def __init__(self, size): self.size = size\n',
         ['b.py'] = 'import a\na.C(size=3)\n',
+      } },
+      { 'a.ts', 14, 'a.ts:1:14 a.ts:2:4 a.ts:3:5', 1, {
+        ['a.ts'] = '\nconst cfg = { host: 1 };\ncfg.host;\ncfg["host"];\nf()["host"];\n',
+      } },
+      { 'a.lua', 9, 'a.lua:1:9 b.lua:0:0', 2, {
+        ['a.lua'] = '\nfunction Run() end\n_G.Run()\n',
+        ['b.lua'] = 'Run()\n_G.Run()\nx.Run()\n',
       } },
     }) do
       local file, col, edits, count, files = unpack(case)

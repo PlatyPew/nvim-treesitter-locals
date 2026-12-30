@@ -38,6 +38,7 @@
 ---@field ns? string
 ---@field key? string `{ name }` in JavaScript, which also defines a member: name of its owner
 ---@field types? boolean names a type: a variable of that name does not hide it (C++ `struct stat`)
+---@field loose? boolean members: a string (`x['name']`), which may be no name of the project at all
 ---@field embed? string the type is also a member of this owner, under its own name (Go)
 ---@field range? TSNode the reference names a function without being its definition: the whole
 ---  declaration of a constructor, which belongs to the symbol of its class

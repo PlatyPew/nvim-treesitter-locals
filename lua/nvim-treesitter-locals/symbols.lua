@@ -1269,7 +1269,7 @@ local function narrow(all, start, idx, pack, overrides)
           fits = top and { [top] = true } or fits
         end
         keep = nothing or meet(fits, links.targets)
-        loc.weak = (how == 'doubt' or res or count > 1 or unlikely) and true or nil
+        loc.weak = (how == 'doubt' or res or count > 1 or unlikely or loc.occ.loose) and true or nil
       end
     end
     if keep then
@@ -2105,6 +2105,22 @@ local function keyword_arguments(idx, analysis, sym)
   return count
 end
 
+--- How often the global `name` is reached through the table of all globals (`_G.name` in Lua).
+---@param idx tsl.Index
+---@param name string
+---@return integer
+local function through_globals(idx, name)
+  local count = 0
+  for path, syms in index.each(idx, name) do
+    for _, s in ipairs(idx.files[path].lang == 'lua' and syms or {}) do
+      for _, occ in ipairs(s.vis == 'member' and vim.list_extend(vim.list_slice(s.defs), s.refs) or {}) do
+        count = count + (occ.recv == '_G' and 1 or 0)
+      end
+    end
+  end
+  return count
+end
+
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
 --- other definitions that may have to be renamed as well,
@@ -2195,6 +2211,9 @@ function M.rename(bufnr, pos, new_name, cb)
       left, overrides = left_behind(links, skipped > 0)
     end
     skipped = skipped + set + left
+    if links and analysis.lang == 'lua' and sym.vis ~= 'member' then
+      skipped = skipped + through_globals(idx, sym.name)
+    end
 
     local owners = {} -- of the members that are renamed
     for key, group in pairs(links and links.groups or {}) do
