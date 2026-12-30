@@ -753,7 +753,6 @@ end
 
 ---@class tsl.PathConfig
 ---@field rules tsl.PathRule[] the ones to try first in front; `baseUrl` is the pattern `*`
----@field files string[] the config and those it extends
 ---@field paths? table<string, string[]>
 ---@field paths_file? string the config that wrote `paths`
 ---@field base? string absolute `baseUrl`
@@ -769,12 +768,12 @@ local function read_config(index, file)
   if configs[file] then
     return configs[file]
   end
-  configs[file] = { rules = {}, files = {} } -- for a config that extends itself
+  configs[file] = { rules = {} } -- for a config that extends itself
   -- fields of a wrong type raise an error, here or in the functions they are handed to
   local ok, config = pcall(function()
     local cfg = vim.json.decode(JSONC:match(read(index, file)))
     local dir = vim.fs.dirname(file)
-    local config = { rules = {}, files = { file }, references = {} }
+    local config = { rules = {}, references = {} }
 
     for _, name in ipairs(type(cfg.extends) == 'table' and cfg.extends or { cfg.extends }) do
       local found
@@ -794,7 +793,6 @@ local function read_config(index, file)
         if base.paths then
           config.paths, config.paths_file = base.paths, base.paths_file
         end
-        vim.list_extend(config.files, base.files)
       end
     end
 
@@ -838,28 +836,26 @@ local function read_config(index, file)
   return configs[file]
 end
 
---- How the tsconfig.json or jsconfig.json nearest to `dir` maps import paths to files, and the
---- configs that say so. Of the rules of one `config`, the first that matches an import counts.
+--- How the tsconfig.json or jsconfig.json nearest to `dir` maps import paths to files.
+--- Of the rules of one `config`, the first that matches an import counts.
 ---@param index tsl.Index
 ---@param dir string
----@return tsl.PathRule[] rules, string[] configs
+---@return tsl.PathRule[]
 function M.config_paths(index, dir)
   local file = nearest(index, dir, { 'tsconfig.json', 'jsconfig.json' })
   if not file then
-    return {}, {}
+    return {}
   end
   local config = read_config(index, file)
   if config.paths or config.base then
-    return config.rules, config.files
+    return config.rules
   end
-  local rules, files = {}, vim.list_extend({}, config.files)
+  local rules = {}
   for _, path in ipairs(config.references or {}) do
     local found = config_at(index, path)
-    local other = found and read_config(index, found) or { rules = {}, files = {} }
-    vim.list_extend(rules, other.rules)
-    vim.list_extend(files, other.files)
+    vim.list_extend(rules, found and read_config(index, found).rules or {})
   end
-  return rules, files
+  return rules
 end
 
 --- What the `*` of a pattern stands for when it matches `text` ('' for a pattern without one).

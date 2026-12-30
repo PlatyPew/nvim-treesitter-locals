@@ -1049,7 +1049,7 @@ end
 ---@param found table<string, true>
 local function stale_configs(mv, from, found)
   local dir = dirname(from)
-  for _, rule in ipairs((index.config_paths(mv.before, dir))) do
+  for _, rule in ipairs(index.config_paths(mv.before, dir)) do
     local _, with = mv.map(rule.source)
     for _, target in ipairs(rule.targets) do
       local folder = target:match('^(.*)/[^/]*%*')
