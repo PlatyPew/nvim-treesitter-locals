@@ -336,6 +336,10 @@ entity = cached('entity', function(idx, file, name, depth)
   end
   local first, rest = name:match('^(.-)%.(.+)$')
   if first and not owns(idx, file, name) then -- `mod.Base`
+    local path = name:match('^(.+)%.'):gsub('%.', '::') -- `crate::mod::Base`: listed as an import of `crate::mod`
+    first = vim.iter(idx.files[file].imports):any(function(import)
+      return import.name == path
+    end) and path or first
     local places, external = entity(idx, file, first, depth)
     local out = {}
     for _, place in ipairs(places) do

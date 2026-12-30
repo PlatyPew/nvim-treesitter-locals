@@ -707,6 +707,39 @@ describe('imports', function()
     end)
   end
 
+  it('edits or reports the methods of derived classes when it renames one', function()
+    local function rename(files, file, col, unsaved)
+      project(files)
+      for name, text in pairs(unsaved or {}) do
+        vim.cmd.edit(root .. '/' .. name)
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, '\n'))
+        vim.bo.filetype = vim.filetype.match({ buf = 0 })
+      end
+      vim.cmd.edit(root .. '/' .. file)
+      vim.bo.filetype = vim.filetype.match({ buf = 0 })
+      local err, locs, skipped = await(symbols.rename, vim.api.nvim_get_current_buf(), { 1, col }, 'zz')
+      vim.cmd('silent! %bwipeout!')
+      return { err or fmt(locs), skipped }
+    end
+    assert.same({ 'a.rs:1:5', 1 }, rename({
+      ['a.rs'] = 'trait Sup {\n  fn m(&self);\n}\ntrait S where Self: Sup {\n  fn m(&self);\n}\n',
+    }, 'a.rs', 5))
+    assert.same({ 'shape.rs:1:5', 1 }, rename({
+      ['src/lib.rs'] = 'mod shape;\nmod sq;\n',
+      ['src/shape.rs'] = 'pub trait Shape {\n  fn m(&self);\n}\n',
+      ['src/sq.rs'] = 'use crate::shape::Shape;\nstruct Sq;\nimpl crate::shape::Shape for Sq {\n  fn m(&self) {}\n}\n',
+    }, 'src/shape.rs', 5))
+    assert.same({ 'base.py:1:6', 1 }, rename({
+      ['base.py'] = 'class Base:\n  def m(self): pass\n',
+      ['sub.py'] = '',
+    }, 'base.py', 6, {
+      ['sub.py'] = 'from base import Base\nclass Sub( # note\n  Base,\n):\n  def m(self): pass',
+    }))
+    assert.same({ 'a.ts:1:2 a.ts:4:15', 0 }, rename({
+      ['a.ts'] = 'class R {\n  m() {}\n}\nabstract class A extends R {\n  run() { this.m(); }\n}\n',
+    }, 'a.ts', 2))
+  end)
+
   it('follows an edited tsconfig', function()
     local index = require('nvim-treesitter-locals.index')
     project({

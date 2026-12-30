@@ -17,7 +17,7 @@ local M = {}
 ---@field funcs tsl.Location[] every function definition (see M.funcs)
 ---@field imports tsl.Import[]
 ---@field exports? table<string, true> see tsl.Analysis
----@field bases table<string, string[]>
+---@field bases table<string, tsl.Bases>
 ---@field sec? integer mtime the entry was built from (absent: built from a buffer)
 ---@field nsec? integer
 ---@field size? integer
@@ -33,7 +33,7 @@ local M = {}
 ---@field unread table<string, integer> language without a usable parser -> number of its files
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 13 -- bump when the stored shape or the analysis changes
+local VERSION = 14 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted

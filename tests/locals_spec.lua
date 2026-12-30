@@ -145,3 +145,33 @@ describe('language pack', function()
     end)
   end
 end)
+
+-- What a declaration is based on: { language, source, "owner@row:col of its name: bases" }.
+local BASES = {
+  { 'java', 'sealed class A extends p.B<C> implements I permits P {}', 'A@0:13: p.B I' }, -- not `permits`
+  { 'java', 'class A extends p.@Ann(X.class) B {}', 'A@0:6: p.B' }, -- not annotations
+  { 'java', 'enum E implements I { ONE { void m() {} } }', 'E@0:5: I, ONE@0:22: E' },
+  { 'typescript', 'class A /* see B */ extends C { // or D\n}', 'A@0:6: C' }, -- not comments
+  { 'python', 'class A(B, mod.C, G[T], metaclass=M): pass', 'A@0:6: B mod.C G' }, -- not keyword arguments
+  { 'cpp', 'struct A final : public ns::B<int>, ::a::b::C {};', 'A@0:7: ns.B a.b.C' }, -- not `final`; `ns::B` is one name
+  { 'typescript', 'abstract class A extends B { abstract m(): void }', 'A@0:15: B' },
+  { 'typescript', 'const K = class extends B {};\nconst L = class M extends B {};', 'K@0:6: B, M@1:16: B' },
+  { 'typescript', '@D({ a: b }) class A extends B<{ x: C }> {}', 'A@0:19: B' }, -- an object in the head
+  { 'typescript', 'const K = class extends B<{ x: C }> { m() {} }', 'K@0:6: B' },
+  { 'rust', 'impl fmt::Display for ns::S<X> where X: Y {}', 'S@0:26: fmt.Display' }, -- empty; only the trait
+  { 'rust', 'trait S: A + ?Sized where Self: Sup, T: Q {}', 'S@0:6: A Sup' }, -- a bound on `Self` is a supertrait
+}
+
+it('names the base classes of a declaration', function()
+  for _, case in ipairs(BASES) do
+    local lang, src, expected = unpack(case)
+    local a = assert(locals.analyze(vim.treesitter.get_string_parser(src, lang):parse()[1]:root(), src, lang))
+    local out = {}
+    for owner, names in vim.spairs(a.bases) do
+      local at = names.at or {}
+      assert.equals(at[2] and at[2] + #owner, at[3], src)
+      out[#out + 1] = ('%s@%s:%s: %s'):format(owner, at[1], at[2], table.concat(names, ' '))
+    end
+    assert.equals(expected, table.concat(out, ', '), src)
+  end
+end)

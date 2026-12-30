@@ -66,11 +66,15 @@ local M = {}
 ---@field pos? integer[] {row, col, end_col} of `name`
 ---@field path_pos? integer[] {row, col, end_col} of `path`
 
+---@class tsl.Bases as written, without type arguments, with `.` for `::`: `Base`, `ns.Base`
+---@field [integer] string
+---@field at? integer[] {row, col, end_col} of the owner's name
+
 ---@class tsl.Analysis
 ---@field lang string
 ---@field imports tsl.Import[]
 ---@field exports? table<string, true> owners whose members are what the file exports (`M` in `return M`)
----@field bases table<string, string[]> owner -> the names in the head of its declaration (base classes)
+---@field bases table<string, tsl.Bases> owner -> the base classes its declaration names
 ---@field symbols tsl.Symbol[]
 ---@field occs tsl.Occ[] sorted by position
 local Analysis = {}
@@ -105,6 +109,11 @@ local STAYS = { var = true, parameter = true, field = true, import = true }
 local MEMBER_NODES = { field_identifier = true, property_identifier = true }
 -- First word of scope node types that own their members (`struct_specifier`, `class_declaration`).
 local OWNERS = { class = true, struct = true, union = true, enum = true, interface = true, trait = true, impl = true }
+-- Nodes in the head of a declaration that hold no base class; the bodies are those of class expressions.
+local NO_BASE = {
+  'comment', 'annotation', 'decorator', 'type_arg', 'type_param', 'template_arg', '^formal_param', '^permits$', '_body$',
+  '^keyword_argument$', '^virtual_specifier$', '^removed_trait_bound$', '^lifetime$', '^string', '^object$', '^where_clause$',
+}
 -- Node types a declaration never grows beyond when looking for its full extent.
 local CONTAINER = '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$|^preproc_if|^preproc_el'
 local containers = vim.split(CONTAINER, '|', { plain = true })
@@ -238,6 +247,25 @@ local function receiver(node, source)
     last = path and last:named_child(last:named_child_count() - 1) or nil
   end
   return left, name(leaf), last and name(last), stype
+end
+
+--- Add the names in `node`, a part of the head of a class, to `out`: `a.b` for the path `a::b`.
+---@param node TSNode
+---@param source integer|string
+---@param out string[]
+local function base_names(node, source, out)
+  local ntype, count = node:type(), node:named_child_count()
+  for _, pat in ipairs(NO_BASE) do
+    if ntype:find(pat) then
+      return
+    end
+  end
+  local names = count == 0 and { ts.get_node_text(node, source):match(NAME) } or {}
+  for i = 0, ntype:find('^subscript') and 0 or count - 1 do -- (`Base[T]`)
+    base_names(node:named_child(i) --[[@as TSNode]], source, names)
+  end
+  -- (`mixin(Base).Inner` has more names than parts: no path)
+  vim.list_extend(out, is_path(ntype) and names[1] and #names <= count and { table.concat(names, '.') } or names)
 end
 
 --- Build the symbol table of a tree.
@@ -476,7 +504,7 @@ function M.analyze(root, source, lang)
   end
 
   local function is_owner(scope)
-    return scope ~= root_scope and (scope.member or OWNERS[scope.node:type():match('^%a+')])
+    return scope ~= root_scope and (scope.member or OWNERS[scope.node:type():gsub('^abstract_', ''):match('^%a+')])
   end
 
   --- Owner of the object the code in `scope` belongs to.
@@ -823,34 +851,65 @@ function M.analyze(root, source, lang)
     sym.from, sym.s0 = nil, nil
   end
 
-  -- 5. What the head of a class-like declaration names besides the class: its bases.
-  local bases = {}
-  for _, scope in ipairs(scopes) do
-    if is_owner(scope) and owner_name(scope) then
-      local decl = scope.node
-      if is_container(decl:type()) then
-        decl = decl:parent()
+  -- 5. The base classes in the head of a class-like declaration.
+  local bases = {} ---@type table<string, tsl.Bases>
+  for _, scope in ipairs(vim.tbl_filter(is_owner, scopes)) do
+    local decl = scope.node
+    if is_container(decl:type()) then
+      decl = decl:parent()
+    end
+    local impl = decl:type() == 'impl_item'
+    local name = decl:field(impl and 'type' or 'name')[1]
+    if not name and decl:type() == 'class' and decl:parent():type() == 'variable_declarator' then
+      name = decl:parent():field('name')[1] -- `const A = class {}`
+    end
+    local body = decl:equal(scope.node) and decl:field('body')[1] or scope.node
+    -- (`impl T for A` is a scope as well as its body)
+    if not decl:equal(body) and (name and not impl or not decl:equal(scope.node)) then
+      local start = select(3, (name or decl):start())
+      local inner = name
+      while inner do -- `A` of `ns::A<T>`, `&A`
+        name, inner = inner, inner:field('name')[1] or inner:field('type')[1] or inner:field('trait')[1]
       end
-      local sr, sc = decl:start()
-      local body = decl:equal(scope.node) and decl:field('body')[1] or scope.node
-      -- (`impl T for A` is a scope as well as its body)
-      if not decl:equal(body) and (decl:field('name')[1] or not decl:equal(scope.node)) then
-        local er, ec, last = body:start()
-        local head = type(source) == 'string' and source:sub(select(3, decl:start()) + 1, last)
-          or type(source) == 'number' and table.concat(vim.api.nvim_buf_get_text(source, sr, sc, er, ec, {}), ' ')
-          or ''
-        head = head:gsub('%b<>', ' '):gsub('%b[]', ' '):gsub('@[%w_.]+', ' ')
-        head = decl:type():find('record') and head:gsub('%b()', ' ') or head
-        local names, own = bases[scope.recv] or {}, scope.recv:match('[^.]*$')
-        for word in head:gmatch('[%a_\128-\255][%w_.$\128-\255]*') do
-          if word ~= own and not langs.is_keyword(pack, word) then
-            names[#names + 1] = word
+      local text = name and ts.get_node_text(name, source) or ''
+      -- the members may know it by a longer name (`Outer.A`), or by that of an object in the head
+      local own = owner_name(scope)
+      if text:find('^[%w_$]+$') and (not own or own:match('[^.]*$') ~= text) then
+        own = text
+      end
+      if own and not own:find('^@') then
+        local found = {}
+        if impl then
+          for _, trait in ipairs(decl:field('trait')) do
+            base_names(trait, source, found)
+          end
+        elseif decl:type() == 'enum_constant' then -- Java: a constant with a body extends its enum
+          found[1] = enclosing_owner(scope.parent)
+        else
+          for child in decl:iter_children() do
+            local from = select(3, child:start())
+            if child:named() and start < from and from < select(3, body:start()) then
+              base_names(child, source, found)
+              for _, bound in ipairs(child:type() == 'where_clause' and child:named_children() or {}) do
+                local left, right = bound:field('left')[1], bound:field('bounds')[1]
+                if left and right and ts.get_node_text(left, source) == 'Self' then -- Rust: a supertrait
+                  base_names(right, source, found)
+                end
+              end
+            end
           end
         end
-        if decl:type() == 'enum_constant' then -- Java: a constant with a body extends its enum
-          names[#names + 1] = enclosing_owner(scope.parent)
+        local names = bases[own] or {}
+        for _, base in ipairs(found) do
+          if base ~= own:match('[^.]*$') and not langs.is_keyword(pack, base) and not vim.list_contains(names, base) then
+            names[#names + 1] = base
+          end
         end
-        bases[scope.recv] = names
+        if not names.at and text:find(NAME) then
+          local row, col, _, end_col = name:range()
+          names.at = { row, col, end_col }
+        end
+        bases[own] = names
       end
     end
   end
