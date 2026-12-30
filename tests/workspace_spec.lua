@@ -2079,6 +2079,27 @@ describe('imports', function()
     assert.is_nil((select(6, await(symbols.rename, open('p/R.java'), { 1, 7 }, 'Z')))) -- not public
   end)
 
+  it('goes between a C++ variable of a class or namespace and its definition outside of it', function()
+    project({
+      ['a.hpp'] = 'class A {\n  static int count;\n  static inline int most = 2;\n};\nnamespace n { extern int level; }\n',
+      ['a.cpp'] = '#include "a.hpp"\nint A::count = 0;\nint n::level = 1;\nint f() { return A::count + n::level + A::most; }\n',
+    })
+    for _, case in ipairs({
+      { 'a.hpp', 1, 13, 'definition', 'a.cpp:1:7' },
+      { 'a.cpp', 1, 7, 'definition', 'a.cpp:1:7' },
+      { 'a.cpp', 3, 20, 'definition', 'a.cpp:1:7' },
+      { 'a.cpp', 1, 7, 'declaration', 'a.hpp:1:13' },
+      { 'a.hpp', 4, 25, 'definition', 'a.cpp:2:7' },
+      { 'a.cpp', 3, 31, 'definition', 'a.cpp:2:7' },
+      { 'a.cpp', 2, 7, 'declaration', 'a.hpp:4:25' },
+      { 'a.cpp', 3, 42, 'definition', 'a.hpp:2:20' },
+      { 'a.hpp', 1, 13, 'references', 'a.cpp:1:7 a.cpp:3:20 a.hpp:1:13' },
+    }) do
+      local file, row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
+    end
+  end)
+
   it('finds what a Zig file has from an import of its own', function()
     project({
       ['Timer.zig'] = 'const Self = @This();\npub fn init() Self {}\n',

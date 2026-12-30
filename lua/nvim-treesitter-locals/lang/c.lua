@@ -222,7 +222,8 @@ end, { force = true })
 
 return {
   declaration = declaration,
-  storage = storage, -- these five are shared with the C++ pack
+  names = names,
+  storage = storage, -- these six are shared with the C++ pack
   around = around,
   declared = declared,
   rule = rule,

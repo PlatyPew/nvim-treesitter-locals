@@ -257,11 +257,18 @@ return vim.tbl_extend('force', c, {
       if kind == 'type' and is_field(top, 'name') and #holder:field('body') > 0 then
         -- `struct A::B { ... }`: a member of A, known by bare name in its own body
         return { member = true, recv = recv, scope = 'local', lexical = CLASS[holder:type()] }
-      elseif recv == name or holder:type() ~= 'function_declarator' or not is_field(top, 'declarator') then
+      elseif recv == name or not c.names(top) then
         return false -- a use `a::f(1)`, or the constructor `A::A() {}` naming its class
       end
-      -- `void A::f() {}`; without a body `friend void A::f();`
-      return { member = true, recv = recv, decl = c.declaration(top):type() == 'declaration' }
+      owner = c.declaration(top)
+      local variable, body = owner:type() == 'declaration', c.around(owner)
+      if holder:type() == 'function_declarator' then
+        -- `void A::f() {}`; without a body `friend void A::f();`
+        return { member = true, recv = recv, decl = variable }
+      elseif not variable or body:type() == 'compound_statement' and not home(body, source) then
+        return false
+      end
+      return { kind = 'field', member = true, recv = recv, decl = c.storage(owner, 'extern') } -- `int A::x = 1;`
     elseif ptype == 'function_definition' or ptype == 'ERROR' and parent:parent() and parent:parent():type() == 'function_definition' then
       owner = ptype == 'ERROR' and parent:parent() or parent
       local what, called = misparsed(owner, source)
@@ -326,9 +333,11 @@ return vim.tbl_extend('force', c, {
     if (at or node):type() == 'field_identifier' then
       -- a member that `x` finds in the class body as well as `this->x`
       rule.lexical = inside == 'class' and CLASS[outer:parent():type()]
-      rule.decl = otype == 'field_declaration' and kind == 'method'
+      local static = c.storage(owner, 'static') -- defined outside of the class, unless `inline` or with a value
+      local elsewhere = static and not c.storage(owner, 'inline') and #owner:field('default_value') == 0
+      rule.decl = otype == 'field_declaration' and (kind == 'method' or elsewhere)
       rule.virtual = kind == 'method' and (langs.has(owner, 'virtual') or langs.has((at or node):parent(), 'virtual_specifier')) or nil
-      if c.storage(owner, 'static') then
+      if static then
         rule.virtual = false
       end
     elseif otype == 'enumerator' then
