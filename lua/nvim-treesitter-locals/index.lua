@@ -367,7 +367,7 @@ end
 local coder = has_buffer and strbuf.new(CODEC)
 
 --- Turn the symbols and functions of an entry into a string. They take ten times the memory as tables, and
---- most are never looked at. The place of a name is negative when nothing other files see is defined there.
+--- most are never looked at. The place of a name is negative when no export or member is defined there.
 ---@param entry tsl.FileEntry
 ---@return tsl.FileEntry entry
 function M.pack(entry)
@@ -390,8 +390,17 @@ function M.pack(entry)
   return entry
 end
 
-local function unpack_at(entry, at)
+local function decode_at(entry, at)
   return coder:set(entry.pack):skip(math.abs(at) - 1):decode()
+end
+
+local function unpack_at(entry, at)
+  local ok, list = pcall(decode_at, entry, at)
+  if not ok or type(list) ~= 'table' then
+    entry.sec = nil -- the stored index was damaged: the next scan reads the file again
+    error('the stored index was damaged, try again', 0)
+  end
+  return list
 end
 
 --- The symbols called `name` in a file: the same tables each time, as long as the file does not change.
@@ -413,7 +422,7 @@ function M.at(index, path, name)
 end
 
 --- The symbols called `name` by path, for a loop.
----@param defined? boolean leave out files that only use the name; some that do may be among the rest
+---@param defined? boolean leave out files that define no such export or member; some of them may be among the rest
 ---@return fun(): string?, tsl.Symbol[]?
 function M.each(index, name, defined)
   local by_path, path, at = index.names[name] or {}, nil, nil

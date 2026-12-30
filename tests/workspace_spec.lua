@@ -810,6 +810,21 @@ describe('workspace', function()
       end)
 
       if not magic[packer] then
+        it('reads a file again whose stored symbols turn out to be damaged', function()
+          local file, known = store()
+          local path = root .. '/a.lua'
+          local at, to = assert(vim.fn.readblob(file):find(known[path].pack, 1, true))
+          local f = assert(io.open(file, 'r+b'))
+          f:seek('set', at - 1)
+          f:write(('\0'):rep(to - at + 1))
+          f:close()
+          local session = new_session()
+          assert.is_false(pcall(session.at, await(session.update, root), path, 'Shout'))
+          local idx = await(function(cb)
+            session.update(root, cb, true)
+          end)
+          assert.equals('Shout', session.at(idx, path, 'Shout')[1].name)
+        end)
         return
       end
 
