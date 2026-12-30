@@ -31,7 +31,9 @@ local M = {}
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
 ---@field cpp? boolean its `.h` files are taken for C++; nil: not known yet
 ---@field unread table<string, integer> language without a usable parser -> number of its files
----@field cache? file* the stored index, while entries are left in it
+---@field cache? { text: string, at: integer } the stored index, while entries are left in it, and where the next one starts
+---@field unpacking? vim.SystemObj has the stored index soon
+---@field unpacked? fun() called when that is done
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 local VERSION = 25 -- bump when the stored shape or the analysis changes
@@ -42,6 +44,8 @@ local BUDGET_NS = 10e6 -- working time per event-loop turn
 local MAX_WORKERS = 4
 local WORKER_SIZE = 256 * 1024 -- text that is worth a process of its own
 local WORKER_MS = 5 * 60 * 1000 -- by then it hangs
+local PACK_MS = 10 * 1000 -- as much, for a program that packs or unpacks the stored index
+local PACKERS = { { 'zstd', '\40\181\47\253' }, { 'gzip', '\31\139' } } -- best first, with what their files start with
 
 -- What JSON does not know and tsconfig.json may have: a BOM, comments, commas before a closing
 -- bracket. Strings are matched whole, `"@/*"` opens no comment.
@@ -353,10 +357,40 @@ function M.encode(value)
   return strbuf.new(CODEC):encode(value):tostring()
 end
 
+local save ---@type fun(index: tsl.Index)
+
+---@param index tsl.Index
+---@param text string its stored form
+local function write(index, text)
+  if indexes[index.root] ~= index then -- cleared since: another one may be writing by now
+    return
+  end
+  local file = cache_file(index.root)
+  -- ponytail: quitting during this write leaves the file behind; sweep old ones if that adds up.
+  local part = ('%s.%d.part'):format(file, uv.os_getpid())
+  vim.fn.mkdir(vim.fs.dirname(file), 'p')
+  local fd = uv.fs_open(part, 'w', 420) -- 0644
+  if not fd then
+    index.saving = false
+    return
+  end
+  uv.fs_write(fd, text, -1, vim.schedule_wrap(function(_, size)
+    uv.fs_close(fd)
+    local current = indexes[index.root] == index -- else it was cleared
+    if not (current and size == #text and uv.fs_rename(part, file)) then
+      uv.fs_unlink(part)
+    end
+    index.saving = false
+    if current and not index.updating then -- (else it is saved when that is done)
+      save(index)
+    end
+  end))
+end
+
 --- Store the entries that were read from the disk: a header, then a record of path and entry for each,
 --- all with their length in front.
 ---@param index tsl.Index
-local function save(index)
+function save(index)
   if not has_buffer or index.saving or not index.dirty then
     return
   end
@@ -377,34 +411,28 @@ local function save(index)
     end
     return i < #paths
   end, function()
-    local file, text = cache_file(index.root), out:tostring()
-    -- ponytail: quitting during this write leaves the file behind; sweep old ones if that adds up.
-    local part = ('%s.%d.part'):format(file, uv.os_getpid())
-    vim.fn.mkdir(vim.fs.dirname(file), 'p')
-    local fd = uv.fs_open(part, 'w', 420) -- 0644
-    if not fd then
-      index.saving = false
-      return
+    local text = out:tostring()
+    local function packed(res)
+      write(index, res.code == 0 and res.stdout or text)
     end
-    uv.fs_write(fd, text, -1, vim.schedule_wrap(function(_, size)
-      uv.fs_close(fd)
-      local current = indexes[index.root] == index -- else it was cleared
-      if not (current and size == #text and uv.fs_rename(part, file)) then
-        uv.fs_unlink(part)
+    for _, packer in ipairs(PACKERS) do
+      if vim.fn.executable(packer[1]) == 1 then
+        if not pcall(vim.system, { packer[1], '-1', '-c' }, { stdin = text, timeout = PACK_MS }, vim.schedule_wrap(packed)) then
+          packed({})
+        end
+        return
       end
-      index.saving = false
-      if current and not index.updating then -- (else it is saved when that is done)
-        save(index)
-      end
-    end))
+    end
+    packed({})
   end)
 end
 
----@param f file*
+---@param cache { text: string, at: integer }
 ---@return string.buffer
-local function read_record(f)
-  local size = f:read('*n', 1)
-  return strbuf.new(CODEC):set(f:read(size))
+local function read_record(cache)
+  local size, start = cache.text:match('^(%d+)\n()', cache.at)
+  cache.at = start + size
+  return strbuf.new(CODEC):set(cache.text:sub(start, cache.at - 1))
 end
 
 --- Load the next entry of the stored index.
@@ -417,11 +445,33 @@ local function load_next(index)
   end)
   if ok then
     set_file(index, path, entry)
-  elseif index.cache then -- at its end
-    index.cache:close()
+  else -- at its end
     index.cache = nil
   end
   return ok
+end
+
+--- Take the stored index when it is one of this version.
+---@param index tsl.Index
+---@param text string
+local function open(index, text)
+  local cache = { text = text, at = 1 }
+  local ok, header = pcall(function()
+    return read_record(cache):decode()
+  end)
+  if ok and type(header) == 'table' and header.version == VERSION and header.root == index.root then
+    index.cpp, index.cache = header.cpp, cache
+  end
+end
+
+--- Take what the program made of the stored index: nothing when it failed.
+---@param index tsl.Index
+---@param res vim.SystemCompleted
+local function unpacked(index, res)
+  if index.unpacking then -- else M.files() was here first
+    index.unpacking = nil
+    open(index, res.code == 0 and res.stdout or '')
+  end
 end
 
 --- The index of a project, whose stored entries may still have to be loaded.
@@ -435,15 +485,25 @@ local function get(root)
   index = { root = root, files = {}, names = {}, owners = {}, unread = {}, waiters = {} }
   indexes[root] = index
   local f = has_buffer and io.open(cache_file(root), 'rb')
+  local text = f and f:read('*a')
   if f then
-    local ok, header = pcall(function()
-      return read_record(f):decode()
-    end)
-    if ok and type(header) == 'table' and header.version == VERSION and header.root == root then
-      index.cpp, index.cache = header.cpp, f
-    else
-      f:close()
+    f:close()
+  end
+  for _, packer in ipairs(text and PACKERS or {}) do
+    if vim.startswith(text, packer[2]) then
+      local ok, job = pcall(vim.system, { packer[1], '-dc' }, { stdin = text, timeout = PACK_MS }, vim.schedule_wrap(function(res)
+        unpacked(index, res)
+        if index.unpacked then
+          index.unpacked()
+          index.unpacked = nil
+        end
+      end))
+      index.unpacking = ok and job or nil
+      return index
     end
+  end
+  if text then
+    open(index, text)
   end
   return index
 end
@@ -568,6 +628,9 @@ end
 ---@return table<string, tsl.FileEntry>
 function M.files(root)
   local index = get(root)
+  if index.unpacking then
+    unpacked(index, index.unpacking:wait())
+  end
   while load_next(index) do
   end
   return index.files
@@ -826,11 +889,29 @@ function M.update(root, cb, fresh, typing)
     end)
   end
 
-  sliced(function()
-    return load_next(index)
-  end, function()
-    list_files(root, listed)
+  -- what is stored is loaded while git lists the files
+  local paths, loaded
+  list_files(root, function(found)
+    paths = found
+    if loaded then
+      listed(paths)
+    end
   end)
+  local function load()
+    sliced(function()
+      return load_next(index)
+    end, function()
+      loaded = true
+      if paths then
+        listed(paths)
+      end
+    end)
+  end
+  if index.unpacking then
+    index.unpacked = load
+  else
+    load()
+  end
 end
 
 -- File names that stand for their directory, and path parts that carry no name.

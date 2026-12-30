@@ -743,34 +743,105 @@ describe('workspace', function()
     assert(ok, err)
   end)
 
-  it('starts a new session from a cache that does not repeat field names', function()
-    local index = require('nvim-treesitter-locals.index')
-    local file = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
-    local known = vim.deepcopy(await(index.update, root).files)
-    assert(vim.wait(5000, function()
-      return vim.uv.fs_stat(file) ~= nil
-    end))
-    assert.is_nil(vim.fn.readblob(file):find('end_col', 1, true))
-    package.loaded['nvim-treesitter-locals.index'] = nil
-    local session, hrtime, now = require('nvim-treesitter-locals.index'), vim.uv.hrtime, 0
-    package.loaded['nvim-treesitter-locals.index'] = index
-    vim.uv.hrtime = function() -- every step takes long, and an event-loop turn of its own
-      now = now + 20e6
-      return now
-    end
-    local idx
-    session.update(root, function(got)
-      idx = got
+  for _, packer in ipairs({ 'zstd', 'gzip', 'no program' }) do
+    describe('with ' .. packer .. ' to pack the index', function()
+      local index = require('nvim-treesitter-locals.index')
+      local system, executable, hrtime = vim.system, vim.fn.executable, vim.uv.hrtime
+      local magic = { zstd = '\40\181\47\253', gzip = '\31\139' }
+      if magic[packer] and executable(packer) ~= 1 then
+        return
+      end
+      before_each(function()
+        vim.v.errmsg = ''
+        vim.fn.executable = function(name)
+          return (name == packer or not magic[name]) and executable(name) or 0
+        end
+      end)
+      after_each(function()
+        vim.system, vim.fn.executable, vim.uv.hrtime = system, executable, hrtime
+      end)
+
+      --- Index the project and wait until that is stored.
+      local function store()
+        local file = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
+        local known = vim.deepcopy(await(index.update, root).files)
+        assert.is_true(vim.tbl_count(known) > 0)
+        assert(vim.wait(5000, function()
+          return vim.uv.fs_stat(file) ~= nil
+        end))
+        return file, known
+      end
+      local function new_session()
+        package.loaded['nvim-treesitter-locals.index'] = nil
+        local session = require('nvim-treesitter-locals.index')
+        package.loaded['nvim-treesitter-locals.index'] = index
+        return session
+      end
+
+      it('starts a new session from a cache that does not repeat field names', function()
+        local file, known = store()
+        local text = vim.fn.readblob(file)
+        if magic[packer] then
+          assert.equals(magic[packer], text:sub(1, #magic[packer]))
+          text = system({ packer, '-dc' }, { stdin = text }):wait().stdout
+        end
+        assert.is_truthy(text:find('Shout', 1, true))
+        assert.is_nil(text:find('end_col', 1, true))
+        for _, early in ipairs({ true, false }) do
+          local session, now, idx = new_session(), 0, nil
+          session.analyze_file = function()
+            error('it was stored')
+          end
+          vim.uv.hrtime = function() -- every step takes long, and an event-loop turn of its own
+            now = now + 20e6
+            return now
+          end
+          session.update(root, function(got)
+            idx = got
+          end)
+          local files = early and vim.deepcopy(session.files(root)) -- asked for while they are being loaded
+          vim.wait(100000, function()
+            return idx ~= nil
+          end)
+          vim.uv.hrtime = hrtime
+          assert.same(known, files or known)
+          assert.same(known, idx.files)
+        end
+      end)
+
+      if not magic[packer] then
+        return
+      end
+
+      it('stores the plain text when that fails', function()
+        vim.system = function(cmd, ...)
+          return system(cmd[1] == packer and { 'false' } or cmd, ...)
+        end
+        assert.is_truthy(vim.fn.readblob((store())):find('Shout', 1, true))
+      end)
+
+      it('reads the files again when it cannot be unpacked', function()
+        local file, known = store()
+        local text = vim.fn.readblob(file)
+        local damaged = text:sub(1, #text / 2) .. '?' .. text:sub(#text / 2 + 2)
+        for what, run in pairs({
+          damaged = system,
+          gone = function(cmd, ...)
+            return system(cmd[1] == packer and { 'no-such-program' } or cmd, ...)
+          end,
+        }) do
+          local f = assert(io.open(file, 'wb'))
+          f:write(what == 'damaged' and damaged or text)
+          f:close()
+          vim.system = run
+          local session = new_session()
+          assert.same({}, session.files(root), what)
+          assert.same(known, await(session.update, root).files, what)
+        end
+        assert.equals('', vim.v.errmsg)
+      end)
     end)
-    local files = vim.deepcopy(session.files(root)) -- asked for while they are being loaded
-    vim.wait(100000, function()
-      return idx ~= nil
-    end)
-    vim.uv.hrtime = hrtime
-    assert.is_true(vim.tbl_count(known) > 0)
-    assert.same(known, files)
-    assert.same(known, idx.files)
-  end)
+  end
 
   it('leaves nobody waiting when a file pattern is malformed or the project is gone', function()
     local index = require('nvim-treesitter-locals.index')

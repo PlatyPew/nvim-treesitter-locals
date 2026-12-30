@@ -316,8 +316,9 @@ The index holds the symbols files share: top-level definitions, members, and
 names a file uses but does not define. It is built in the background when you
 open a file that no language server handles, otherwise on first use, refreshed
 when files change, follows unsaved buffers, and is stored in
-`stdpath('cache')/nvim-treesitter-locals/`. Ignored files, files over 1 MB and
-a project root equal to your home directory are skipped.
+`stdpath('cache')/nvim-treesitter-locals/`, compressed with `zstd` or else
+`gzip` when one is installed. Ignored files, files over 1 MB and a project root
+equal to your home directory are skipped.
 
 When there is a lot to read, up to four more Neovim processes (`nvim -l`) do it
 for a few seconds, one less than the machine has cores.
