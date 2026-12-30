@@ -37,6 +37,17 @@ local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
 local BUDGET_NS = 10e6 -- parsing time per event-loop turn
 
+-- What JSON does not know and tsconfig.json may have: a BOM, comments, commas before a closing
+-- bracket. Strings are matched whole, `"@/*"` opens no comment.
+local JSONC
+do
+  local P, S = vim.lpeg.P, vim.lpeg.S
+  local text = P('"') * (P('\\') * 1 + (1 - S('"\\'))) ^ 0 * '"'
+  local comment = P('//') * (1 - S('\r\n')) ^ 0 + P('/*') * (1 - P('*/')) ^ 0 * '*/'
+  local comma = P(',') * #((comment + S(' \t\r\n')) ^ 0 * S(']}'))
+  JSONC = vim.lpeg.Cs((P('\239\187\191') / '') ^ -1 * (text + (comment + comma) / '' + 1) ^ 0)
+end
+
 local indexes = {} ---@type table<string, tsl.Index>
 local set_file ---@type fun(index: tsl.Index, path: string, entry: tsl.FileEntry?)
 
@@ -281,6 +292,14 @@ function set_file(index, path, entry)
   end
 end
 
+--- What tells one version of a file from the next; '' when there is no such file.
+---@param path string
+---@return string
+local function stamp(path)
+  local st = uv.fs_stat(path)
+  return st and st.type == 'file' and ('%d.%d.%d'):format(st.mtime.sec, st.mtime.nsec, st.size) or ''
+end
+
 local function cache_file(root)
   return vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
 end
@@ -478,6 +497,13 @@ function M.update(root, cb, fresh)
       return false
     end
 
+    for path, seen in pairs(index.modules and index.modules.read or {}) do
+      if stamp(path) ~= seen.stamp then
+        index.modules, index.resolved, index.links = nil, nil, nil
+        break
+      end
+    end
+
     local buffers = loaded_buffers()
     local cpp, c = false, false
     for _, rel in ipairs(paths) do
@@ -585,8 +611,8 @@ local function modules_of(index)
     return index.modules
   end
   -- stem: path without extension; dirs: absolute directory; file, dir: last name of the module path
-  -- and of the directory, to the parts of the path before it
-  local m = { stem = {}, dirs = {}, file = {}, dir = {}, base = {}, prefix = {} }
+  -- and of the directory, to the parts of the path before it; read, configs: see the functions below
+  local m = { stem = {}, dirs = {}, file = {}, dir = {}, base = {}, prefix = {}, read = {}, configs = {} }
   local function add(map, key, value)
     map[key] = map[key] or {}
     table.insert(map[key], value)
@@ -613,21 +639,177 @@ local function modules_of(index)
   return m
 end
 
+--- Text of a manifest or config, if there is one. Files looked for in vain are remembered too:
+--- `M.update` starts over when one of them changes, appears or goes.
+---@param index tsl.Index
+---@param path string
+---@return string?
+local function read(index, path)
+  local seen = modules_of(index).read
+  if not seen[path] then
+    seen[path] = { stamp = stamp(path) }
+    local f = seen[path].stamp ~= '' and io.open(path, 'rb')
+    if f then
+      seen[path].text = f:read('*a')
+      f:close()
+    end
+  end
+  return seen[path].text
+end
+
+--- The first of the files `names` at or above `dir`, inside of the project.
+---@return string? path, string? text
+local function nearest(index, dir, names)
+  for up in vim.fs.parents(dir .. '/x') do
+    for _, name in ipairs(names) do
+      local text = read(index, up .. '/' .. name)
+      if text then
+        return up .. '/' .. name, text
+      end
+    end
+    if #up <= #index.root then
+      return nil
+    end
+  end
+end
+
 --- First match of `pattern` in the manifest `name` nearest above `dir`, and the directory it is in.
 ---@return string? match, string? dir
 local function manifest(index, dir, name, pattern)
   local cache = modules_of(index).prefix
   local key = name .. dir
   if cache[key] == nil then
-    local file = vim.fs.find(name, { path = dir, upward = true, stop = vim.fs.dirname(index.root) })[1]
-    local f = file and io.open(file)
-    local text = f and f:read('*a') or ''
-    if f then
-      f:close()
-    end
-    cache[key] = { text:match(pattern), file and vim.fs.dirname(file) }
+    local file, text = nearest(index, dir, { name })
+    cache[key] = { (text or ''):match(pattern), file and vim.fs.dirname(file) }
   end
   return unpack(cache[key], 1, 2)
+end
+
+---@param dir string
+---@param path string relative to `dir`, or absolute
+---@return string
+local function absolute(dir, path)
+  return vim.fs.normalize(path:sub(1, 1) == '/' and path or dir .. '/' .. path, { expand_env = false })
+end
+
+--- The config that `extends` or `references` means with a path.
+local function config_at(index, path)
+  return vim.iter({ path, path .. '.json', path .. '/tsconfig.json' }):find(function(file)
+    return read(index, file) ~= nil
+  end)
+end
+
+---@class tsl.PathRule
+---@field pattern string as in `paths`, with at most one `*`
+---@field targets string[] absolute, may hold one `*` too
+---@field config string the config it holds for
+
+---@class tsl.PathConfig
+---@field rules tsl.PathRule[] the ones to try first in front; `baseUrl` is the pattern `*`
+---@field files string[] the config and those it extends
+---@field paths? table<string, string[]>
+---@field paths_dir? string directory of the config that wrote `paths`
+---@field base? string absolute `baseUrl`
+---@field references? string[] absolute
+
+--- What a tsconfig.json says about paths, with what it extends. A malformed one says nothing.
+---@param index tsl.Index
+---@param file string
+---@return tsl.PathConfig
+local function read_config(index, file)
+  local configs = modules_of(index).configs
+  if configs[file] then
+    return configs[file]
+  end
+  configs[file] = { rules = {}, files = {} } -- for a config that extends itself
+  -- fields of a wrong type raise an error, here or in the functions they are handed to
+  local ok, config = pcall(function()
+    local cfg = vim.json.decode(JSONC:match(read(index, file)))
+    local dir = vim.fs.dirname(file)
+    local config = { rules = {}, files = { file }, references = {} }
+
+    for _, name in ipairs(type(cfg.extends) == 'table' and cfg.extends or { cfg.extends }) do
+      local found
+      if name:find('^[./]') then
+        found = config_at(index, absolute(dir, name))
+      else
+        for up in vim.fs.parents(file) do
+          found = found or config_at(index, up .. '/node_modules/' .. name)
+        end
+      end
+      if found then
+        -- (a package of the workspace is a link in node_modules)
+        local base = read_config(index, uv.fs_realpath(found) or found)
+        config.base = base.base or config.base
+        if base.paths then
+          config.paths, config.paths_dir = base.paths, base.paths_dir
+        end
+        vim.list_extend(config.files, base.files)
+      end
+    end
+
+    local options = cfg.compilerOptions or {}
+    if options.baseUrl ~= nil then
+      config.base = absolute(dir, options.baseUrl)
+    end
+    if options.paths ~= nil then
+      config.paths, config.paths_dir = options.paths, dir
+    end
+    for _, reference in ipairs(cfg.references or {}) do
+      table.insert(config.references, absolute(dir, reference.path))
+    end
+
+    for pattern, targets in pairs(config.paths or {}) do
+      local rule = { pattern = pattern, targets = {}, config = file }
+      assert(not pattern:find('%*.*%*'))
+      for i, target in ipairs(targets) do
+        assert(not target:find('%*.*%*'))
+        rule.targets[i] = absolute(config.base or config.paths_dir, target)
+      end
+      table.insert(config.rules, rule)
+    end
+    if config.base and not (config.paths and config.paths['*']) then
+      table.insert(config.rules, { pattern = '*', targets = { config.base .. '/*' }, config = file })
+    end
+    local function rank(rule)
+      return rule.pattern:find('*', 1, true) or math.huge
+    end
+    table.sort(config.rules, function(a, b)
+      if rank(a) ~= rank(b) then
+        return rank(a) > rank(b)
+      end
+      return #a.pattern > #b.pattern
+    end)
+    return config
+  end)
+  if ok then
+    configs[file] = config
+  end
+  return configs[file]
+end
+
+--- How the tsconfig.json or jsconfig.json nearest to `dir` maps import paths to files, and the
+--- configs that say so. Of the rules of one `config`, the first that matches an import counts.
+---@param index tsl.Index
+---@param dir string
+---@return tsl.PathRule[] rules, string[] configs
+function M.config_paths(index, dir)
+  local file = nearest(index, dir, { 'tsconfig.json', 'jsconfig.json' })
+  if not file then
+    return {}, {}
+  end
+  local config = read_config(index, file)
+  if config.paths or config.base then
+    return config.rules, config.files
+  end
+  local rules, files = {}, vim.list_extend({}, config.files)
+  for _, path in ipairs(config.references or {}) do
+    local found = config_at(index, path)
+    local other = found and read_config(index, found) or { rules = {}, files = {} }
+    vim.list_extend(rules, other.rules)
+    vim.list_extend(files, other.files)
+  end
+  return rules, files
 end
 
 --- Number of leading directories two directories share.
@@ -677,15 +859,17 @@ local function resolve(index, from, import_path)
     end
     return found
   end
+  --- The same for a script: `./a.js` may be the output of a.ts.
+  local function script(path)
+    return exact(path) or exact((path:gsub('%.[cm]?jsx?$', '')))
+  end
   local function inside(dir, path)
     return path == dir or vim.startswith(path, dir .. '/')
   end
 
   -- ./a, ../a and Python's .a, ..a
   if import_path:find('^%.%.?/') then
-    local path = vim.fs.normalize(here .. '/' .. import_path)
-    -- `./a.js` may be the output of a.ts
-    return exact(path) or exact((path:gsub('%.[cm]?jsx?$', ''))) or {}
+    return script(vim.fs.normalize(here .. '/' .. import_path)) or {}
   elseif import_path:find('^%.') then
     local dots, rest = import_path:match('^(%.+)/?(.*)$')
     local dir = here
@@ -693,6 +877,32 @@ local function resolve(index, from, import_path)
       dir = vim.fs.dirname(dir)
     end
     return exact(rest == '' and dir or dir .. '/' .. rest:gsub('%.', '/')) or {}
+  end
+
+  if group == 'ecma' then
+    local found, matched = {}, {}
+    for _, rule in ipairs(M.config_paths(index, here)) do
+      local before, after = rule.pattern:match('^(.*)%*(.*)$')
+      local star = import_path == rule.pattern and ''
+        or before and #import_path >= #before + #after and vim.startswith(import_path, before)
+          and vim.endswith(import_path, after) and import_path:sub(#before + 1, #import_path - #after)
+      if star and not matched[rule.config] then
+        matched[rule.config] = true
+        for _, target in ipairs(rule.targets) do
+          local files = script(absolute('/', (target:gsub('%*', function()
+            return star
+          end))))
+          if files then
+            found = vim.tbl_extend('force', found, files) -- projects that disagree: all they mean
+            break
+          end
+        end
+      end
+    end
+    if next(found) then
+      return found
+    end
+    -- nothing there: an empty set would say that the import names nothing in the project
   end
 
   local wanted = {}
@@ -881,7 +1091,8 @@ end
 --- the import path that lie inside of them (`B` of `a::B`, a type in a.rs). An empty set: the
 --- import names nothing in the project.
 ---
---- Relative paths, paths with a file extension and paths under a manifest are followed exactly.
+--- Relative paths, paths with a file extension, paths under a manifest and those a tsconfig.json
+--- maps to a file are followed exactly.
 --- Others (`a.b`) are matched from their end against file paths (lua/a/b.lua, a/b/init.lua), then
 --- against directories; among several, the ones closest to the importing file win.
 ---@param index tsl.Index

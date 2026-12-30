@@ -246,8 +246,14 @@ overridden method), it leaves them alone and tells you how many.
   imported name finds the right file even when several files define the name.
   References include the uses of an alias (`say` in
   `import { notify as say }`), a rename leaves the alias as it is.
-  `tsconfig.json` is not read: `@/lib/x` and `~/lib/x` match files whose
-  path ends in `lib/x`.
+- JavaScript and TypeScript imports follow `paths` and `baseUrl` of the
+  nearest `tsconfig.json` or `jsconfig.json` in the project, with what it
+  `extends`. If it has neither, the configs it `references` are asked; when
+  they disagree, an import means the files of all of them. `include`,
+  `rootDirs`, `${configDir}` and `exports` in package.json are not read.
+  Without a config, with a broken one, or when an alias leads to no file,
+  `@/lib/x` and `~/lib/x` match files whose path ends in `lib/x`. A config
+  is read from disk; edits count once they are saved.
 - Call hierarchy groups references by the function they sit in. Every use
   counts, not only calls.
 - Signature help shows the text of the declaration. Among overloads it

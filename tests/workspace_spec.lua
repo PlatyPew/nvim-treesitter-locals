@@ -316,6 +316,38 @@ local IMPORTS = {
     "App.js", 1, 11, "definition",
     "Button.js:0:24",
   },
+  {
+    "typescript: an alias goes where the config behind `references` says, not to a nearer file of that name",
+    {
+      ["tsconfig.json"] = '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }',
+      ["tsconfig.app.json"] = '{\n  // the app\n  "compilerOptions": { "paths": { "@/*": ["./src/*"], } },\n}\n',
+      ["src/lib/x.ts"] = "// the one\nexport function hi() {}\n",
+      ["scripts/lib/x.ts"] = "export function hi() {}\n",
+      ["scripts/main.ts"] = "import { hi } from '@/lib/x';\nhi();\n",
+    },
+    "scripts/main.ts", 1, 0, "definition",
+    "x.ts:1:16",
+  },
+  {
+    "typescript: an alias to a file that is not there is matched by its ending, as without a config",
+    {
+      ["tsconfig.json"] = '{ "compilerOptions": { "paths": { "@/*": ["./dist/*"] } } }',
+      ["src/lib/x.ts"] = "export function hi() {}\n",
+      ["main.ts"] = "import { hi } from '@/lib/x';\nhi();\n",
+    },
+    "main.ts", 1, 0, "definition",
+    "x.ts:0:16",
+  },
+  {
+    "typescript: a malformed config counts as none",
+    {
+      ["tsconfig.json"] = '{ "compilerOptions": { "paths": 5 } }',
+      ["src/lib/x.ts"] = "export function hi() {}\n",
+      ["main.ts"] = "import { hi } from '@/lib/x';\nhi();\n",
+    },
+    "main.ts", 1, 0, "definition",
+    "x.ts:0:16",
+  },
 }
 
 local root
@@ -635,17 +667,21 @@ describe('imports', function()
     vim.fn.delete(root, 'rf')
   end)
 
+  local function project(files)
+    root = vim.fn.tempname()
+    vim.fn.mkdir(root .. '/.git', 'p')
+    root = vim.uv.fs_realpath(root)
+    for path, text in pairs(files) do
+      vim.fn.mkdir(vim.fs.dirname(root .. '/' .. path), 'p')
+      vim.fn.writefile(vim.split(text, '\n'), root .. '/' .. path, 'b')
+    end
+    require('nvim-treesitter-locals').setup({ cross_file = true })
+  end
+
   for _, case in ipairs(IMPORTS) do
     local name, files, file, row, col, op, expected = unpack(case)
     it(name, function()
-      root = vim.fn.tempname()
-      vim.fn.mkdir(root .. '/.git', 'p')
-      root = vim.uv.fs_realpath(root)
-      for path, text in pairs(files) do
-        vim.fn.mkdir(vim.fs.dirname(root .. '/' .. path), 'p')
-        vim.fn.writefile(vim.split(text, '\n'), root .. '/' .. path, 'b')
-      end
-      require('nvim-treesitter-locals').setup({ cross_file = true })
+      project(files)
       vim.cmd.edit(root .. '/' .. file)
       vim.bo.filetype = vim.filetype.match({ buf = 0 })
       local buf = vim.api.nvim_get_current_buf()
@@ -657,4 +693,29 @@ describe('imports', function()
       assert.equals(expected, fmt(await(symbols[op], buf, { row, col })))
     end)
   end
+
+  it('follows an edited tsconfig', function()
+    local index = require('nvim-treesitter-locals.index')
+    project({
+      ['tsconfig.json'] = '{ "extends": "./base.json" }',
+      ['base.json'] = '{ "compilerOptions": { "paths": { "@/*": ["./one/*"] } } }',
+      ['one/x.ts'] = 'export const a = 1;\n',
+      ['two/x.ts'] = 'export const a = 2;\n',
+      ['main.ts'] = "import { a } from '@/x';\n",
+      ['go.mod'] = 'module old\n',
+      ['lib/lib.go'] = 'package lib\n',
+      ['main.go'] = 'package main\n',
+    })
+    local function resolve(from, path)
+      return vim.tbl_keys(index.resolve(await(function(cb)
+        index.update(root, cb, true)
+      end), root .. from, path))
+    end
+    assert.same({ root .. '/one/x.ts' }, resolve('/main.ts', '@/x'))
+    assert.same({}, resolve('/main.go', 'brandnew/lib'))
+    vim.fn.writefile({ '{ "compilerOptions": { "paths": { "@/*": ["./two/*"] } } }' }, root .. '/base.json')
+    assert.same({ root .. '/two/x.ts' }, resolve('/main.ts', '@/x'))
+    vim.fn.writefile({ 'module brandnew' }, root .. '/go.mod')
+    assert.same({ root .. '/lib/lib.go' }, resolve('/main.go', 'brandnew/lib'))
+  end)
 end)
