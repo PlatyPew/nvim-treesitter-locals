@@ -738,7 +738,12 @@ describe('imports', function()
     local index = require('nvim-treesitter-locals.index')
     project(files)
     local paths = {}
-    for old, new in pairs(moves) do
+    local olds = vim.tbl_keys(moves)
+    table.sort(olds, function(a, b) -- a folder before what goes into it
+      return #a < #b or #a == #b and a < b
+    end)
+    for _, old in ipairs(olds) do
+      local new = moves[old]
       paths[root .. '/' .. old] = root .. '/' .. new
       if late then
         vim.fn.mkdir(vim.fs.dirname(root .. '/' .. new), 'p')
@@ -803,6 +808,36 @@ describe('imports', function()
         1, -- `lib` and `new` are packages of their own, `..` leads out of both
       },
       {
+        'python: a name of the package that is not the module, and one of a class',
+        {
+          ['pkg/__init__.py'] = 'from .util import util\nfrom . import run\n',
+          ['pkg/util.py'] = 'def util(): pass\n',
+          ['pkg/run.py'] = '',
+          ['m.py'] = 'from pkg import util\nutil()\nfrom pkg import run\nrun.x\n',
+          ['helper.py'] = '',
+          ['c.py'] = 'import helper\nclass Cfg:\n    log = helper.make()\n    lvl = helper.level\n',
+          ['d.py'] = 'import helper\nclass Cfg:\n    def f(self):\n        self.log = helper.make()\n',
+        },
+        { ['pkg/util.py'] = 'pkg/tool.py', ['pkg/run.py'] = 'pkg/go.py', ['helper.py'] = 'log.py' },
+        {
+          ['pkg/__init__.py'] = 'from .tool import util\nfrom . import go as run\n',
+          ['m.py'] = 'from pkg import util\nutil()\nfrom pkg import go\ngo.x\n',
+          ['c.py'] = 'import log as helper\nclass Cfg:\n    log = helper.make()\n    lvl = helper.level\n',
+          ['d.py'] = 'import log\nclass Cfg:\n    def f(self):\n        self.log = log.make()\n',
+        },
+      },
+      {
+        'python: a package whose modules import each other by their full names',
+        {
+          ['pkg/__init__.py'] = '',
+          ['pkg/util.py'] = 'z = 1\n',
+          ['pkg/m.py'] = 'import pkg.util\npkg.util.z\n',
+          ['main.py'] = 'import pkg.m\npkg.m.z\n',
+        },
+        { pkg = 'lib' },
+        { ['pkg/m.py'] = 'import lib.util\nlib.util.z\n', ['main.py'] = 'import lib.m\nlib.m.z\n' },
+      },
+      {
         'typescript: extension, alias, index and quotes as they were written',
         {
           ['tsconfig.json'] = '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }',
@@ -811,13 +846,14 @@ describe('imports', function()
           ['src/util.ts'] = "import { d } from './dep';\nimport './style.css';\nexport const u = d;\n",
           ['src/ui/index.ts'] = "import { d } from '../dep';\nexport const i = d;\n",
           ['src/a.ts'] = "import { u } from './util';\nexport * from \"./util.js\";\nimport { i } from './ui';\nimport('@/util');\n",
-          ['b.ts'] = "import { u } from '@/util';\nimport { i } from '@/ui';\n",
+          ['src/ui/i.module.css'] = '',
+          ['b.ts'] = "import { u } from '@/util';\nimport { i } from '@/ui';\nimport s from '@/ui/i.module.css';\n",
         },
         { ['src/util.ts'] = 'src/lib/tool.ts', ['src/ui'] = 'src/view' },
         {
           ['src/a.ts'] = "import { u } from './lib/tool';\nexport * from \"./lib/tool.js\";\nimport { i } from './view';\nimport('@/lib/tool');\n",
           ['src/util.ts'] = "import { d } from '../dep';\nimport '../style.css';\nexport const u = d;\n",
-          ['b.ts'] = "import { u } from '@/lib/tool';\nimport { i } from '@/view';\n",
+          ['b.ts'] = "import { u } from '@/lib/tool';\nimport { i } from '@/view';\nimport s from '@/view/i.module.css';\n",
         },
       },
       {
@@ -865,6 +901,18 @@ describe('imports', function()
       ['c.py'] = 'import random as helper\n',
     }, out)
     assert.same({ root .. '/b.py', root .. '/helper.py' }, move.captured)
+
+    -- `import *` may bind the name to something else; a module reached through its package
+    out, move = moved({
+      ['pkg/__init__.py'] = 'from .util import *\n',
+      ['pkg/util.py'] = 'def util(): pass\n',
+      ['a.py'] = 'from pkg import util\nutil()\n',
+      ['b.py'] = 'import pkg.util\npkg.util()\n',
+      ['c.py'] = 'import pkg\npkg.util.x\npkg.util.y\n',
+      ['d.py'] = 'import pkg as p\np.util.x\n',
+    }, { ['pkg/util.py'] = 'pkg/tool.py' })
+    assert.same({ ['pkg/__init__.py'] = 'from .tool import *\n' }, out)
+    assert.equals(4, move.skipped)
 
     -- a statement that would have to be split, and a config that names the file
     out, move = moved({
