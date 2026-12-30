@@ -163,7 +163,8 @@ local function decl_range(node, exact)
     at = below
   end
   node = decl
-  local sr, _, er = node:range()
+  local sr, _, er, ec = node:range()
+  er = ec == 0 and er > sr and er - 1 or er -- a `#define` ends with its line break
   local prev = node:prev_sibling()
   while prev and (ATTRIBUTES[prev:type()] or prev:type():find('comment')) and select(3, prev:range()) >= sr - 1 do
     local before, start = prev:prev_sibling(), prev:range()

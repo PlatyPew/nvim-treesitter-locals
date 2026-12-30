@@ -206,6 +206,7 @@ it('gives a declaration the attributes and comments above it, and nothing of its
   for _, case in ipairs({
     { 'rust', 'const M: i32 = 1; // one\n/// Doc.\n#[derive(Debug)] // why\n#[a] #[b]\nstruct A;\n#[c]\nfn f() {}\n', { M = { 0, 0 }, A = { 1, 4 }, f = { 5, 6 } } },
     { 'typescript', 'class A {\n  p = 1; // p\n  /** Doc. */\n  @On("x")\n  m() {}\n}\n', { A = { 0, 5 }, p = { 1, 1 }, m = { 2, 4 } } },
+    { 'c', '#define A 1\n#define B(x) \\\n  (x)\n\n#define C\nint d;\n', { A = { 0, 0 }, B = { 1, 2 }, x = { 1, 2 }, C = { 4, 4 }, d = { 5, 5 } } },
   }) do
     local lang, src, expected = unpack(case)
     local ranges = {}
