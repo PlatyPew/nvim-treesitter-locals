@@ -903,12 +903,16 @@ function M.update(root, cb, fresh, typing)
     end, function()
       loaded = true
       if paths then
-        listed(paths)
+        vim.defer_fn(function() -- this event-loop turn may have been long enough
+          listed(paths)
+        end, 0)
       end
     end)
   end
   if index.unpacking then
-    index.unpacked = load
+    index.unpacked = function() -- collecting megabytes of output took its time, too
+      vim.defer_fn(load, 0)
+    end
   else
     load()
   end
