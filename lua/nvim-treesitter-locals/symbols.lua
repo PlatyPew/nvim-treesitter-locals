@@ -1564,24 +1564,16 @@ local function captures(analysis, locs, sym, new_name)
     if other.name == new_name and (not other.ns or other.ns == (sym and sym.ns)) then
       local inner = other.scope and not (scope and scope[1] == other.scope[1] and scope[2] == other.scope[2])
         and in_scope(sym or {}, other.scope[1], other.scope[2])
-      local bare, visible = {}, other.vis ~= 'member' and #other.defs > 0
       for _, list in ipairs({ other.defs, other.refs }) do
         for _, occ in ipairs(list) do
-          if other.vis ~= 'member' or occ.lex then
-            bare[#bare + 1] = occ
-          end
-        end
-      end
-      if not inner and #bare > 0 then
-        -- the new name takes over uses of the old holder of that name
-        for _, occ in ipairs(bare) do
-          if not sym or in_scope(sym, occ.row, occ.col) then
+          -- the new name takes over uses of the old holder of that name
+          if not inner and (other.vis ~= 'member' or occ.lex) and in_scope(sym or {}, occ.row, occ.col) then
             return true
           end
         end
       end
       for _, loc in ipairs(locs) do
-        if visible and other.scope and inner and in_scope(other, loc.row, loc.col) then
+        if inner and other.vis ~= 'member' and #other.defs > 0 and in_scope(other, loc.row, loc.col) then
           return true
         end
       end
