@@ -63,7 +63,13 @@ describe('locals.analyze', function()
   end)
 
   it('raises no error for unfinished code', function()
-    for lang, src in pairs({ typescript = 'x = { a, b, [{ f(g(i > s(', rust = 'struct A {\n    e: f,\n<T> {\n}' }) do
+    for _, case in ipairs({
+      { 'typescript', 'x = { a, b, [{ f(g(i > s(' },
+      { 'rust', 'struct A {\n    e: f,\n<T> {\n}' },
+      { 'cpp', '#ifdef J\nJ\nt{J,a=[](i{i j{e' },
+      { 'cpp', '/#ifdef J#J\ntypedef enum{J,a=[](i{i j{e' },
+    }) do
+      local lang, src = unpack(case)
       assert.is_table(locals.analyze(vim.treesitter.get_string_parser(src, lang):parse()[1]:root(), src, lang))
     end
   end)

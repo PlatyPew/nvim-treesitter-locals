@@ -253,7 +253,7 @@ return vim.tbl_extend('force', c, {
       end
       -- `void A::f() {}`; without a body `friend void A::f();`
       return { member = true, recv = recv, decl = c.declaration(top):type() == 'declaration' }
-    elseif ptype == 'function_definition' or ptype == 'ERROR' and parent:parent():type() == 'function_definition' then
+    elseif ptype == 'function_definition' or ptype == 'ERROR' and parent:parent() and parent:parent():type() == 'function_definition' then
       owner = ptype == 'ERROR' and parent:parent() or parent
       local what, called = misparsed(owner, source)
       if not called or not called:equal(node) then
@@ -319,7 +319,7 @@ return vim.tbl_extend('force', c, {
       rule.lexical = inside == 'class' and CLASS[outer:parent():type()]
       rule.decl = otype == 'field_declaration' and kind == 'method'
     elseif otype == 'enumerator' then
-      local enum = outer:parent()
+      local enum = outer:parent() or outer -- (none in some unfinished code)
       if langs.has(enum, 'class', 'struct') then -- `enum class`: only `E::name`
         rule.member, recv = true, word(enum:field('name')[1], source)
       end
