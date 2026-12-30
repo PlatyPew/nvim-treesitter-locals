@@ -217,9 +217,8 @@ local function rest_of(first, last, was, start)
           refs = { ref and moved(ref) },
         }
         copy.later = defs[1] and defs[1].row > last or nil
-        -- whether a definition of the part comes first, and whether the name is known before the part is read
+        -- whether a definition of the part comes first
         copy.second = sym.defs[1] and not outside(sym.defs[1]) or nil
-        copy.known = sym.defs[1] ~= nil or ref ~= nil and ref.row < first
         rest.symbols[#rest.symbols + 1], rest.from[sym] = copy, copy
       end
     end
@@ -352,7 +351,7 @@ function M.analyze(bufnr, root, text, lang, row, col)
     members = function(into)
       return lazy(into, function(name, copy)
         local sym = rest.from[top.members[name]]
-        return sym and sym.known and copy(sym) or nil
+        return sym and copy(sym)
       end)
     end,
     externs = function(into)

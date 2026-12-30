@@ -345,4 +345,31 @@ describe('completion while a function is typed in', function()
     python = 'def f(a, siz%s\n    def h(b):\ndef g(c):\n    f(a=1, size=c)\n'
     compare('python', { python:format('|'), python:format('e|') })
   end)
+
+  -- language, file with a `$` where the texts are typed one after the other, texts
+  local PIECES = {
+    -- a member that the function and the rest define as different kinds: the first one tells
+    { 'lua', 'local function f()\n  vim.fil = 1\n  $\nend\nfunction vim.fil() end\n', { '|', 'vim.f|' } },
+    -- a global that the function defines further down is used elsewhere
+    { 'lua', 'local function f()\n  $\n  today = 1\nend\nlocal function g()\n  print(today)\nend\n', { '|', 'to|' } },
+    -- objects without a name are told by their position, and this one moves to where the other was
+    { 'javascript', 'function f() {\n$\n}\nfunction g() {\n  foo({ size: 1 });\n}\n', { '  foo({ m() { | } });', '\n\n\n  foo({ m() { this.s| } });' } },
+    -- a file that is a struct: its members have their bare names
+    { 'zig', 'const Self = @This();\ncount: i32,\nfn g(self: *Self) void {}\nfn f(x: i32) i32 {\n  $\n  return count + 1;\n}\n\n\n\n', { '|', 'const c|' } },
+    -- the parameter of another function
+    { 'python', 'def f():\n    g(size=1)\n    $\n\n\ndef g(size):\n    pass\n', { '|', 's|' } },
+  }
+
+  it('knows how the rest of the file and the function go together', function()
+    for _, piece in ipairs(PIECES) do
+      local lang, file, texts = unpack(piece)
+      local count = compare(lang, vim.tbl_map(function(text)
+        return (file:gsub('%$', text))
+      end, texts))
+      assert.equals(1, count, file)
+    end
+    -- a base class says whose member `A.size` is
+    local python = 'class B:\n    size = 1\n\nclass A%s:\n    def m(self):\n        A.s|\n\ndef g():\n    A.size = 1\n'
+    compare('python', { python:format(''), python:format('(B)') })
+  end)
 end)
