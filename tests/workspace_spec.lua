@@ -553,6 +553,15 @@ local IMPORTS = {
     "a.cpp:1:5",
   },
   {
+    "cpp: the prototype of a constructor may be defined elsewhere, although the file defines another one",
+    {
+      ["a.hpp"] = "struct A { A(int); A() {} };\n",
+      ["a.cpp"] = "#include \"a.hpp\"\nA::A(int i) {}\n",
+    },
+    "a.hpp", 0, 11, "implementation",
+    "a.cpp:1:3 a.hpp:0:19",
+  },
+  {
     "cpp: a function the file defines itself may be one of several overloads",
     {
       ["a.hpp"] = "void run(int);\nvoid run(char *);\n",

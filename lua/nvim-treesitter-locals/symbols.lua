@@ -1532,8 +1532,8 @@ end
 ---@param defs tsl.Location[] its definitions
 ---@return tsl.Location[]
 local function nearest(idx, file, sym, locs, defs)
-  if not idx or not sym or sym.vis == 'member' or not pack_of(idx, file).merge_exports then
-    return defs
+  if not idx or not sym or sym.vis == 'member' or not pack_of(idx, file).merge_exports or defs[1] and not defs[1].def then
+    return defs -- (what is no `def` is a constructor, a member as well)
   end
   local cpp, name = idx.files[file].lang == 'cpp', sym.name
   local own = vim.tbl_filter(function(loc)
@@ -2448,7 +2448,7 @@ function M.implementation(bufnr, pos, cb)
       M.definition(bufnr, pos, function(defs)
         local out = {}
         for _, loc in ipairs(defs) do
-          if loc.occ and real_def(loc) and not loc.decl then -- (a module has no `occ`)
+          if loc.occ and not loc.occ.imp and not loc.decl then -- (a module has no `occ`)
             local bodies = all and all.files[loc.file] and body_of(all, loc, file) or {}
             vim.list_extend(out, #bodies > 0 and bodies or { loc })
           end
