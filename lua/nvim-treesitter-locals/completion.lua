@@ -87,15 +87,15 @@ end
 --- takes the next name in the file for the member, so one is put in for it.
 --- While a word is typed they stay those of its first letters, together with the text and cursor of
 --- then. They tell the same as long as the tree has the same nodes and nothing else has that name.
--- ponytail: a word with a meaning of its own is not told apart: at the end of `require` a name it binds
--- (`const requireX = require('x')`) still has the kind of a variable.
+--- `require` is analyzed again: it makes the name of a variable that of an import.
+-- ponytail: names a file imports from itself may be those of an earlier letter, until the next request.
 ---@return tsl.Typing typing, boolean? again it is the one of an earlier call
 local function analyze(bufnr, pos, parser, prefix, sep)
   local text = table.concat(api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
   local at = api.nvim_buf_get_offset(bufnr, pos[1]) + pos[2]
   ---@type tsl.Typing
   local typing = {
-    root = parser:trees()[1]:root(),
+    root = parser:trees()[1]:copy():root(), -- (Neovim 0.11.0 to 0.11.2 change the one of the parser with each edit)
     text = text,
     col = pos[2],
     bufnr = bufnr,
@@ -110,7 +110,7 @@ local function analyze(bufnr, pos, parser, prefix, sep)
     return typing
   end
   local start = at - #prefix + 1
-  local alone = prefix ~= '' and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
+  local alone = prefix ~= '' and prefix ~= 'require' and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
   if alone and last and last.bufnr == bufnr and last.lang == typing.lang and last.before == typing.before and last.after == typing.after then
     last.shape, typing.shape = last.shape or last.root:sexpr(), typing.root:sexpr()
     if last.shape == typing.shape then

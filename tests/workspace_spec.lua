@@ -959,6 +959,9 @@ describe('workspace', function()
       -- the word becomes one that the file has elsewhere, and defines it
       assert.equals('later 1', typed('  local late', 12))
       assert.equals(' 1', typed('  local later', 13))
+      -- the word becomes one that the parser takes for something else
+      assert.equals('break_at break 1', typed('  local function f(break_at) brea end', 33))
+      assert.equals('break_at break 1', typed('  local function f(break_at) break end', 34))
       -- the index is not taken for up to date
       assert.equals(' 1', typed('  typed_a = 1', 9))
       assert.equals(' 0', typed('  typed_ab = 1', 10))
@@ -968,6 +971,51 @@ describe('workspace', function()
     end)
     locals.analyze = analyze
     assert(ok, err)
+  end)
+
+  --- Complete at the end of `word` in line `row`, which becomes `text`.
+  local function complete_at(buf, row, text, word)
+    vim.api.nvim_buf_set_lines(buf, row, row + 1, false, { text })
+    local col = select(2, text:find(word, 1, true))
+    return (await(require('nvim-treesitter-locals.completion').complete, buf, { row, col }))
+  end
+
+  it('completes a word after an edit elsewhere was undone', function()
+    vim.fn.writefile({ '// one', '// two', 'class Dog {', '  void bark() {}', '  void run() {', '    b();', '  }', '}' }, root .. '/Dog.java')
+    local buf = open('Dog.java')
+    assert.equals('bark', complete_at(buf, 5, '    ba();', 'ba')[1].label)
+    local top = vim.api.nvim_buf_get_lines(buf, 0, 2, false)
+    vim.api.nvim_buf_set_lines(buf, 0, 2, false, {})
+    vim.treesitter.get_parser(buf):parse()
+    vim.api.nvim_buf_set_lines(buf, 0, 0, false, top)
+    assert.equals('bark', complete_at(buf, 5, '    bar();', 'bar')[1].label)
+  end)
+
+  it('knows an import by the word `require` that is being typed', function()
+    vim.fn.writefile({ '' }, root .. '/r.js')
+    local buf = open('r.js')
+    complete_at(buf, 0, "const requireX = requir('./b');", '= requir')
+    assert.equals('import', complete_at(buf, 0, "const requireX = require('./b');", '= require')[1].kind)
+  end)
+
+  it('gives a request that waits with a completion the text as it is', function()
+    local index, buf = require('nvim-treesitter-locals.index'), open('n.lua')
+    complete_at(buf, 4, '  typed_a = 1', 'typed_a')
+    local update = index.update
+    index.update = function(r, cb, _, ...) -- have it look at the disk, so that others can join
+      return update(r, cb, true, ...)
+    end
+    local names
+    vim.api.nvim_buf_set_lines(buf, 4, 5, false, { '  typed_ab = 1' })
+    require('nvim-treesitter-locals.completion').complete(buf, { 4, 10 }, function() end)
+    index.update = update
+    update(root, function(idx)
+      names = vim.tbl_keys(idx.names)
+    end)
+    vim.wait(5000, function()
+      return names ~= nil
+    end)
+    assert.is_true(vim.tbl_contains(names, 'typed_ab'))
   end)
 
   it('extracts and inlines a variable', function()
