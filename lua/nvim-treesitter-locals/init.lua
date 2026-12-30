@@ -75,7 +75,7 @@ end
 --- Enable the configured features in a buffer whose language has a locals query.
 ---@param buf integer
 local function attach(buf)
-  if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= '' then
+  if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= '' or vim.bo[buf].filetype == '' then
     return
   end
   if not require('nvim-treesitter-locals.locals').supported(buf) then
@@ -173,8 +173,8 @@ function M.setup(opts)
   end
 
   if config.cross_file then
-    local index = require('nvim-treesitter-locals.index')
     api.nvim_create_user_command('TSLocalsIndexRebuild', function()
+      local index = require('nvim-treesitter-locals.index')
       local root = index.root(api.nvim_get_current_buf())
       if not root then
         return vim.notify('nvim-treesitter-locals: no project for this buffer', vim.log.levels.WARN)
@@ -185,7 +185,7 @@ function M.setup(opts)
     end, { desc = 'Rebuild cross-file symbol index' })
 
     api.nvim_create_user_command('TSLocalsIndexClear', function()
-      index.clear()
+      require('nvim-treesitter-locals.index').clear()
       vim.notify('nvim-treesitter-locals: index cache cleared')
     end, { desc = 'Clear cross-file symbol index cache' })
   end
