@@ -1436,6 +1436,19 @@ local function defs_at(idx, places, ns)
   return out, modules
 end
 
+--- Row of the `export default` in a script.
+-- ponytail: read from the text, a line of a comment or string may look the same
+---@param idx tsl.Index
+---@param file string
+---@return integer?
+local function default_row(idx, file)
+  for i, line in ipairs(langs.group(idx.files[file].lang) == 'ecma' and M.read_lines(file, nil, 0, 1e7) or {}) do
+    if line:find('^export%s+default%f[^%w_$]') then
+      return i - 1
+    end
+  end
+end
+
 --- Definitions an import leads to: of the name it brings in, or the start of the module.
 ---@param idx tsl.Index
 ---@param file string importing file
@@ -1453,13 +1466,31 @@ local function follow(idx, file, i, module, ns)
     end, vim.tbl_keys(files))
   end
   local out, modules = defs_at(idx, places, ns)
+  local import = not module and not written and idx.files[file].imports[i] or { star = true }
+  local rows = {}
+  if #out == 0 and not import.star and (import.item or not import.alias and import.name or 'default') == 'default' then
+    out = defs_at(idx, vim.tbl_map(function(path) -- `export { a as default }`
+      return { file = path, name = 'default' }
+    end, modules), ns)
+    local passing = {} -- rows of `export default M` for an imported `M`, whose module is there as well
+    for _, path in ipairs(modules) do
+      local entry = idx.files[path]
+      local passes = vim.iter(entry.imports):any(function(other)
+        return (entry.exports or {})[other.name or ''] == true
+      end)
+      local to = passes and passing or rows
+      to[path] = default_row(idx, path)
+    end
+    rows = next(rows) and rows or passing
+    modules = next(rows) and vim.tbl_keys(rows) or modules
+  end
   if #out == 0 and #modules > 0 then
     table.sort(modules)
     if pack_of(idx, file).dir_package then
       modules = { modules[1] }
     end
     for _, path in ipairs(modules) do
-      out[#out + 1] = { file = path, row = 0, col = 0, end_col = 0, name = module_name(path), kind = 'file', vis = 'export', def = true }
+      out[#out + 1] = { file = path, row = rows[path] or 0, col = 0, end_col = 0, name = module_name(path), kind = 'file', vis = 'export', def = true }
     end
   end
   return sorted(out, file)
@@ -1495,7 +1526,7 @@ local function passed_on(idx, file, analysis, occ)
   return out
 end
 
---- What a definition stands for: `export { a as b } from './m'` defines `b`, for what `a` is.
+--- What a definition stands for: `export { a as b }`, with or without `from './m'`, defines `b`, for what `a` is.
 ---@param idx tsl.Index
 ---@param loc tsl.Location
 ---@return tsl.Location
@@ -1504,8 +1535,19 @@ local function source_of(idx, loc)
   while loc ~= at and not seen[loc.file .. '\0' .. loc.name] do
     at = loc
     seen[at.file .. '\0' .. at.name] = true
-    for i, other in ipairs(at.sym and at.sym.ns == 'module' and idx.files[at.file].imports or {}) do
+    local exported, own = at.sym and at.sym.ns == 'module', true
+    for i, other in ipairs(exported and idx.files[at.file].imports or {}) do
+      own = own and other.as ~= at.name
       loc = other.as == at.name and follow(idx, at.file, i)[1] or loc
+    end
+    -- ponytail: read from the text, when both names are on one line
+    local line = exported and own and M.read_lines(at.file, at.bufnr, at.row, at.row)[1] or ''
+    local name = line:sub(1, at.col):match('([%w_$\128-\255]+)%s+as%s+$')
+    for _, sym in ipairs(name and index.at(idx, at.file, name) or {}) do
+      if sym.ns ~= 'module' and sym.vis ~= 'member' and sym.defs[1] then
+        local i = sym.defs[1].imp
+        loc = i and follow(idx, at.file, i)[1] or collect({}, at.file, at.bufnr, { sym }, is_def)[1]
+      end
     end
   end
   return loc

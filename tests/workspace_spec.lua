@@ -472,6 +472,26 @@ local IMPORTS = {
     "x.ts:0:16",
   },
   {
+    "javascript: a default import of what has no name leads to the export, not to the start of the file",
+    {
+      ["M.js"] = "const helper = 1;\nfunction M() {}\nexport default memo(M);\n",
+      ["index.js"] = "import M from './M';\nexport default M;\n",
+      ["a.js"] = "import M from '.';\nM;\n",
+    },
+    "a.js", 1, 0, "definition",
+    "M.js:2:0",
+  },
+  {
+    "typescript: a name given in an export clause leads on to what it stands for",
+    {
+      ["one.ts"] = "export const q = 1;\n",
+      ["two.ts"] = "import { q } from './one';\nconst d = 2;\nexport { q as qq, d as default };\n",
+      ["a.ts"] = "import d, { qq } from './two';\nqq + d;\n",
+    },
+    "a.ts", 1, 0, "definition",
+    "one.ts:0:13",
+  },
+  {
     "typescript: a default export is found behind an alias that does not spell the file name",
     {
       ["tsconfig.json"] = '{ "compilerOptions": { "paths": { "@button": ["./src/Button"] } } }',
