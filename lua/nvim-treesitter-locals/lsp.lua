@@ -111,22 +111,12 @@ end
 --- Request handlers: `handler(bufnr, params, reply)` where `reply(result, error_message)`.
 local handlers = {}
 
-handlers['textDocument/definition'] = function(bufnr, params, reply)
-  symbols.definition(bufnr, { params.position.line, params.position.character }, function(locs)
-    reply(vim.tbl_map(lsp_location, locs))
-  end)
-end
-
-handlers['textDocument/declaration'] = function(bufnr, params, reply)
-  symbols.declaration(bufnr, { params.position.line, params.position.character }, function(locs)
-    reply(vim.tbl_map(lsp_location, locs))
-  end)
-end
-
-handlers['textDocument/implementation'] = function(bufnr, params, reply)
-  symbols.implementation(bufnr, { params.position.line, params.position.character }, function(locs)
-    reply(vim.tbl_map(lsp_location, locs))
-  end)
+for _, kind in ipairs({ 'definition', 'declaration', 'implementation' }) do
+  handlers['textDocument/' .. kind] = function(bufnr, params, reply)
+    symbols[kind](bufnr, { params.position.line, params.position.character }, function(locs)
+      reply(vim.tbl_map(lsp_location, locs))
+    end)
+  end
 end
 
 handlers['textDocument/references'] = function(bufnr, params, reply)
