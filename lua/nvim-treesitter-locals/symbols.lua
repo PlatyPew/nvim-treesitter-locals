@@ -1267,7 +1267,7 @@ local function link(idx, from, from_lang, defs_only)
             or s.ns == 'macro' and sym.imports ~= nil or sym.ns == 'macro' and s.imports ~= nil
             or s.ns == 'mod' and (occ.imp or occ.ns) ~= nil or sym.ns == 'mod' and s.vis == 'extern')
       end, syms), defs_only and path ~= file and function(o)
-        return o.def or o.embed ~= nil
+        return o.def or o.embed ~= nil or o.range ~= nil
       end or nil)
     end
   end
@@ -1316,14 +1316,19 @@ end
 
 --- Definitions among `locs`, split into real definitions, declarations and imports.
 ---@param locs tsl.Location[]?
-local function split_defs(locs)
+---@param occ? tsl.Occ for the name of a constructor or destructor those of its class, not the class
+local function split_defs(locs, occ)
   local defs, decls, imports = {}, {}, {}
+  local kind = occ and occ.range and not occ.def and occ.kind
   for _, loc in ipairs(locs or {}) do
-    if real_def(loc) then
+    if kind and loc.kind == kind and not loc.weak or not kind and real_def(loc) then
       table.insert(loc.decl and decls or defs, loc)
     elseif loc.def then
       imports[#imports + 1] = loc
     end
+  end
+  if kind and #defs + #decls == 0 then
+    return split_defs(locs)
   end
   return defs, decls, imports
 end
@@ -1423,9 +1428,10 @@ end
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
-function M.definition(bufnr, pos, cb)
+---@param class? boolean for the name of a constructor its class
+function M.definition(bufnr, pos, cb, class)
   linked(bufnr, pos, function(occ, analysis, locs, idx)
-    local defs, decls, imports = split_defs(locs)
+    local defs, decls, imports = split_defs(locs, not class and occ or nil)
     local file = index.path(bufnr)
     if not occ then
       local i = import_path_at(analysis, pos)
@@ -1473,7 +1479,7 @@ end
 ---@param cb fun(locs: tsl.Location[])
 function M.declaration(bufnr, pos, cb)
   linked(bufnr, pos, function(occ, analysis, locs)
-    local defs, decls = split_defs(locs)
+    local defs, decls = split_defs(locs, occ)
     local file, imports = index.path(bufnr), {}
     for _, i in ipairs(occ and #decls == 0 and occ.sym.imports or {}) do
       local at = analysis.imports[i].pos
@@ -2231,7 +2237,7 @@ local function types_at(bufnr, pos, cb)
       end
       cb(out, idx)
     end)
-  end)
+  end, true)
 end
 
 --- The types under `pos`, or with `field` those they are directly linked to.

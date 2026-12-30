@@ -37,6 +37,8 @@
 ---@field embed? string the type is also a member of this owner, under its own name (Go)
 ---@field range? TSNode the reference names a function without being its definition: the whole
 ---  declaration of a constructor, which belongs to the symbol of its class
+---@field kind? 'constructor'|'destructor' with range
+---@field decl? boolean with range: a prototype
 
 ---@class tsl.Pack
 ---@field query? string extra query using the `@local.*` capture names, run after the stock one;

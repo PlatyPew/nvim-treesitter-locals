@@ -20,7 +20,7 @@ local M = {}
 ---@field sym tsl.Symbol
 ---@field def? true
 ---@field decl? true declaration only (prototype, extern)
----@field kind? string definitions: its kind, when it differs from the symbol's
+---@field kind? string definitions: its kind, when it differs from the symbol's; see also tsl.RefRule
 ---@field recv? string members: the name it is reached through (`mod` in `mod.name`) or, for a
 ---  definition in a class-like scope, the name of that scope
 ---@field own? string members: the owner told apart from others called `recv`: `t@120` for a local
@@ -774,6 +774,13 @@ function M.analyze(root, source, lang, part)
 
   local function refer(item, rule)
     local name = item.name
+    local function add(sym, reach)
+      reach.embed = rule.embed
+      if rule.range then
+        reach.range, reach.kind, reach.decl = decl_range(rule.range, true), rule.kind, rule.decl or nil
+      end
+      return add_occ(sym, item, nil, reach, rule.key)
+    end
     if implicit and rule.range and item.scope ~= root_scope and enclosing_owner(item.scope) ~= name then
       -- the body of a constructor outside of its class; the `A` of `A::A` may have asked already
       item.scope.recv, item.scope.outside, item.scope.implicit = name, true, nil
@@ -788,8 +795,7 @@ function M.analyze(root, source, lang, part)
       if own and own[1].vis ~= 'member' then
         return add_occ(own[1], item)
       end
-      reach.embed = rule.embed
-      return add_occ(member_symbol(name, nil, ns), item, nil, reach)
+      return add(member_symbol(name, nil, ns), reach)
     end
     local start = item.scope
     if rule.scope == 'parent' then
@@ -809,7 +815,7 @@ function M.analyze(root, source, lang, part)
       for owner in (implicit_owners(start) or ''):gmatch('%S+') do
         local defs = owned_defs(members[key])
         if defs[owner] then
-          return add_occ(members[key], item, nil, { recv = owner, own = defs[owner].own, at = 'own', lex = true })
+          return add(members[key], { recv = owner, own = defs[owner].own, at = 'own', lex = true })
         end
       end
     end
@@ -831,9 +837,7 @@ function M.analyze(root, source, lang, part)
       end
     end
     reach.ns = bare and rule.ns == 'mod' and 'mod' or nil
-    reach.embed = rule.embed
-    reach.range = rule.range and decl_range(rule.range, true)
-    add_occ(sym, item, nil, reach, rule.key)
+    add(sym, reach)
   end
 
   -- 4. Definitions first (names may be used before they are defined), then weak definitions and

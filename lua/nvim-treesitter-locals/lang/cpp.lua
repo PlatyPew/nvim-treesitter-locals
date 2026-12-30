@@ -126,16 +126,20 @@ local function initializes_class(init, name, source)
   return false
 end
 
---- The declaration of the constructor or destructor whose name `node` is (`A`, `~A`, `n::A::A`).
+--- For the name `node` of a constructor or destructor (`A`, `~A`, `n::A::A`): `range`, `kind` and `decl`
+--- of a tsl.RefRule.
+-- ponytail: the prototype `A(int);` in a class of `misparsed` is a call to the parser, so only a use of the class
 local function constructor(node)
   local parent = node:parent()
+  local kind = parent:type() == 'destructor_name' and 'destructor' or 'constructor'
   while parent:type() == 'destructor_name' or parent:type() == 'qualified_identifier' and is_field(node, 'name') do
     node, parent = parent, parent:parent()
   end
   -- (in `MACRO A::A(int a) : b(a) {}` the real declarator is an error before `b(a)`)
   if parent:type() == 'function_declarator' and is_field(node, 'declarator') and not wraps(parent:prev_sibling()) then
     local decl = c.declaration(node)
-    return decl:type() == 'ERROR' and decl:parent() or decl
+    decl = decl:type() == 'ERROR' and decl:parent() or decl
+    return { range = decl, kind = kind, decl = decl:type() ~= 'function_definition' }
   end
 end
 
@@ -341,11 +345,12 @@ return vim.tbl_extend('force', c, {
       right, left = qualified(left) -- `A::A`, `n::A::~A` name the class again
     end
     if right then -- looked up in what stands left of the `::` (nothing: the top level), not lexically
-      return left and { member = true, recv = word(left, source), range = constructor(node) } or { scope = 'global' }
+      return left and vim.tbl_extend('error', { member = true, recv = word(left, source) }, constructor(node) or {}) or { scope = 'global' }
     end
-    local range = constructor(node)
-    if range then
-      return { member = false, range = range } -- a constructor names its class
+    local rule = constructor(node)
+    if rule then
+      rule.member = false -- a constructor names its class
+      return rule
     end
     local parent = node:parent()
     if TEMPLATE[parent:type()] then
@@ -354,7 +359,7 @@ return vim.tbl_extend('force', c, {
     if parent:type() == 'field_initializer' and initializes_class(parent, name, source) then
       return { member = false } -- so does the call of one
     end
-    local rule = c.ref(node, name, source)
+    rule = c.ref(node, name, source)
     if rule and rule.ns == 'tag' then
       return { types = true }
     end

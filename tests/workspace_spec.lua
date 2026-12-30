@@ -1632,6 +1632,34 @@ describe('imports', function()
     }, 'a.ts', 2))
   end)
 
+  it('goes between the prototype and the body of a C++ constructor or destructor, which name their class for all else', function()
+    project({
+      ['a.hpp'] = 'class A {\npublic:\n  A(int n);\n  ~A();\n};\n',
+      ['b.hpp'] = 'namespace n {\nclass A { A(); };\n}\n',
+      ['b.cpp'] = '#include "b.hpp"\nn::A::A() {}\n',
+      ['fwd.hpp'] = 'class A;\n',
+      ['a.cpp'] = '#include "a.hpp"\nA::A(int n) {}\nA::~A() {}\nA a(1);\n',
+    })
+    for _, case in ipairs({
+      { 'a.hpp', 2, 2, 'definition', 'a.cpp:1:3' },
+      { 'a.hpp', 3, 3, 'definition', 'a.cpp:2:4' },
+      { 'b.hpp', 1, 10, 'definition', 'b.cpp:1:6' },
+      { 'a.cpp', 1, 3, 'declaration', 'a.hpp:2:2' },
+      { 'a.cpp', 2, 4, 'declaration', 'a.hpp:3:3' },
+      { 'b.cpp', 1, 6, 'declaration', 'b.hpp:1:10' },
+      { 'a.cpp', 1, 3, 'definition', 'a.cpp:1:3' },
+      { 'a.cpp', 1, 0, 'definition', 'a.hpp:0:6' },
+      { 'a.cpp', 3, 0, 'definition', 'a.hpp:0:6' },
+      { 'a.cpp', 1, 3, 'types', 'a.hpp:0:6' },
+    }) do
+      local file, row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
+    end
+    local _, locs, skipped = await(symbols.rename, open('a.hpp'), { 2, 2 }, 'B')
+    assert.equals('a.cpp:1:0 a.cpp:1:3 a.cpp:2:0 a.cpp:2:4 a.cpp:3:0 a.hpp:0:6 a.hpp:2:2 a.hpp:3:3 fwd.hpp:0:6', fmt(locs))
+    assert.equals(0, skipped)
+  end)
+
   it('counts uses it cannot link when it renames an attribute or a parameter', function()
     for _, case in ipairs({
       { 'a.py', 2, 'a.py:1:2', 1, {
