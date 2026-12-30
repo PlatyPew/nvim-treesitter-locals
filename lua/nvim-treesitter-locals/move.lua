@@ -31,6 +31,7 @@ local M = {}
 ---@field dirs table<string, true> folders with Python files somewhere below them
 ---@field packages table<string, true> see python_packages
 ---@field found? table<string, table<string, true>> what `lookup` found
+---@field stats? table<string, boolean> whether there is a file at a path, for `lookup`
 ---@field elsewhere? fun(path: string): string gives another path when nothing is at this one, whatever the disk says
 
 ---@class tsl.Mover
@@ -163,25 +164,33 @@ end
 
 --- What `index.resolve` needs of a project, with other paths.
 ---@param files table<string, tsl.FileEntry>
+---@param syms_of fun(name: string): table<string, tsl.Symbol[]> by a path of `files`
 ---@param rename fun(path: string): string? nil: leave the file out
 ---@param at fun(path: string): string see tsl.Index
 ---@return tsl.MoveView
-local function view(root, files, rename, at)
-  local out = { root = root, files = {}, names = {}, at = at, found = {} }
+local function view(root, files, syms_of, rename, at)
+  local out = { root = root, files = {}, at = at, found = {} }
   for path, entry in pairs(files) do
     local to = rename(path)
     if to then
       out.files[to] = entry
-      for _, sym in ipairs(entry.syms) do
+    end
+  end
+  -- worked out when asked for: that is a few names of all in the project
+  out.names = setmetatable({}, { __index = function(names, name)
+    local by_path = {}
+    for path, syms in pairs(syms_of(name)) do
+      local to = rename(path)
+      for _, sym in ipairs(to and syms or {}) do
         if sym.ns ~= 'argument' then -- `f(name=1)` in Python is no use of a module
-          local by_path = out.names[sym.name] or {}
-          out.names[sym.name] = by_path
           by_path[to] = by_path[to] or {}
           table.insert(by_path[to], sym)
         end
       end
     end
-  end
+    names[name] = by_path
+    return by_path
+  end })
   out.dirs = python_dirs(root, out.files)
   return out
 end
@@ -223,12 +232,23 @@ local function mover(idx, moves, known)
   end
   local map, origin, back = mapper(all), mapper(undo), mapper(done_undo)
 
-  local files = vim.tbl_extend('keep', idx.files, out_of_sight(idx, done, known))
-  local before = view(idx.root, files, function(path)
+  local unseen = out_of_sight(idx, done, known)
+  local files = vim.tbl_extend('keep', idx.files, unseen)
+  local before = view(idx.root, files, function(name)
+    local by_path = vim.tbl_extend('keep', {}, idx.names[name] or {})
+    for path, entry in pairs(unseen) do
+      by_path[path] = vim.tbl_filter(function(sym)
+        return sym.name == name
+      end, entry.syms)
+    end
+    return by_path
+  end, function(path)
     local old = back(path)
     return (old == path or not idx.files[old]) and old or nil -- a buffer still has the old name
   end, mapper(done))
-  local after = view(idx.root, before.files, function(path)
+  local after = view(idx.root, before.files, function(name)
+    return before.names[name]
+  end, function(path)
     local new, from = map(path), origin(path)
     if new == path then
       return (from == path or not before.files[from]) and path or nil -- (overwritten)
@@ -241,6 +261,8 @@ local function mover(idx, moves, known)
   before.packages = python_packages(idx.root, before.files, map)
   after.packages = before.packages
   before.elsewhere, after.elsewhere = origin, map
+  before.stats = {}
+  after.stats = before.stats
   return { before = before, after = after, map = map, moves = all }
 end
 
@@ -264,8 +286,11 @@ local function lookup(project, from, group, path)
   for _, dir in ipairs(system and {} or { dirname(from), group == 'c' and project.root or nil }) do
     local at = index.absolute(dir, path)
     local gone = project.elsewhere and project.elsewhere(at) ~= at
-    local stat = not project.files[at] and not gone and uv.fs_stat(project.at and project.at(at) or at)
-    if project.files[at] or stat and stat.type == 'file' then
+    local known, real = project.stats or {}, project.at and project.at(at) or at
+    if known[real] == nil and not project.files[at] and not gone then
+      known[real] = (uv.fs_stat(real) or {}).type == 'file'
+    end
+    if project.files[at] or not gone and known[real] then
       cache[key] = { [at] = true }
       return cache[key]
     end
