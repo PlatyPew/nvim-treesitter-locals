@@ -197,10 +197,7 @@ function M.ensure(bufnr, attach)
     end)
   end
 
-  if not uv.fs_stat(file) then
-    return download()
-  end
-  sha256(file, function(got)
+  sha256(file, function(got) -- (nil when the file is not there yet)
     if got == hash then
       load()
     else
