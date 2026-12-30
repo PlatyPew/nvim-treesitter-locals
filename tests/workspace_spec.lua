@@ -17,6 +17,7 @@ local FILES = {
   ['sub.py'] = 'from base import Base\nclass Sub(Base):\n    pass\nSub(1)\n',
   ['n.lua'] = "local mod = require('x')\nlocal M = {}\nlocal function outer(item)\n  local inner = item\n  local later = M.helper\n  return inner, later\nend\nfunction M.helper() end\nlocal inner = 0\nreturn M\n",
   ['refactor.lua'] = "local function f(a)\n  print(a + 1)\n  local n = 0\n  n = n + 1\nend\n",
+  ['refactor.rs'] = 'fn f() {\n  let x = 1;\n  own_macro!("{x}");\n  g(x);\n}\n',
   ['refactor.py'] = "def f(a):\n    x = g(a)\n    return x * 2\n",
   ['p.py'] = 'def greet():\n    pass\n',
   ['q.py'] = 'from p import greet\ngreet()\n',
@@ -1488,6 +1489,9 @@ describe('workspace', function()
     assert.equals('local function f(a)\n  local sum = a + 1\n  print(sum)\n  local n = 0\n  n = n + 1\nend', text(buf))
     assert.is_true(refactor.inline_variable(buf, { 2, 8 }))
     assert.equals('local function f(a)\n  print((a + 1))\n  local n = 0\n  n = n + 1\nend', text(buf))
+
+    -- a macro of the project may take a format string too
+    assert.is_false(refactor.inline_variable(open('refactor.rs'), { 1, 6 }))
 
     buf = open('refactor.py')
     local at = { line = 2, character = 11 }

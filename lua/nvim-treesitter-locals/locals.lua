@@ -413,15 +413,21 @@ function M.analyze(root, source, lang, part)
     end
   end
   for _, node in pairs(phrases) do
-    local row, col, s, erow = node:range(true)
+    local row, col, s = node:range(true)
+    local whole = ts.get_node_text(node, source)
     -- strings in it are no names; behind a dot stands a member of something unknown
-    local text = ts.get_node_text(node, source):gsub('(["\']).-%1', function(str)
+    local text = pack.words and pack.words(node, whole, source) or whole:gsub('(["\']).-%1', function(str)
       return (' '):rep(#str)
     end)
+    local line, newline = 1, whole:find('\n', 1, true)
     for at, name in text:gmatch('%f[%w_.\128-\255]()([%a_\128-\255][%w_\128-\255]*)') do
-      if row == erow and not langs.is_keyword(pack, name) then
-        local from, to = at - 1, at - 1 + #name
-        items[#items + 1] = { node = node, row = row, col = col + from, end_col = col + to, s = s + from, e = s + to, name = name }
+      while newline and newline < at do
+        row, col, line = row + 1, 0, newline + 1
+        newline = whole:find('\n', line, true)
+      end
+      if not langs.is_keyword(pack, name) then
+        local from, start = s + at - 1, col + at - line
+        items[#items + 1] = { node = node, row = row, col = start, end_col = start + #name, s = from, e = from + #name, name = name }
       end
     end
   end

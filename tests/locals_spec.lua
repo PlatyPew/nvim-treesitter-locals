@@ -138,6 +138,7 @@ local CASES = {
   { "typescript", "constructor parameter property is also visible by bare name", "class A {\n  constructor(private svc: S) { svc.init(); }\n  m() { return this.svc; }\n}\n", 1, 32, "member 1:22 | 1:32 2:20" },
   { "rust", "iterable of `for x in x` is the outer x, not the loop variable", "fn f(x: Vec<i32>) { for x in x { x; } }\n", 0, 5, "local 0:5 | 0:29" },
   { "rust", "alternatives of an or-pattern in a plain let are one symbol", "fn n(e: E) { let (E::A(x) | E::B(x)) = e; x; }\n", 0, 42, "local 0:23 0:33 | 0:42" },
+  { "rust", "a name in the format string of a macro is a use of the variable, unless it is escaped or an argument", 'fn f(a: u8, é: u8) {\n  std::println!("é{a}{{a}} {0:>a$.a$} \\u{a} {a:?}\\\n    {a }", a);\n  println!("{a}", a = a);\n  vec![write!(w, r#"{a}\\{a:x}"#, "{a}")];\n  other!("{a}");\n  info!(a = a, "{a}");\n}\n', 0, 5, "local 0:5 | 1:20 1:32 1:35 1:46 2:5 2:11 3:22 4:21 4:25 6:12 6:17" },
   { "go", ":= in the same scope reuses the variable", "package p\nfunc f() error {\n\ta, err := g()\n\tb, err := g()\n\t_, _ = a, b\n\treturn err\n}\n", 2, 4, "local 2:4 | 3:4 5:8" },
   { "go", "type switch operand is the outer variable, not the alias", "package p\nfunc f(x any) int {\n\tswitch x := x.(type) {\n\tcase int:\n\t\treturn x\n\t}\n\treturn 0\n}\n", 1, 7, "local 1:7 | 2:13" },
   { "java", "package name and import path segments are not symbols a bare name can bind to", "package util;\nimport java.util.List;\nclass A extends B { void f() { util = 1; } }\n", 2, 31, "extern  | 2:31" },

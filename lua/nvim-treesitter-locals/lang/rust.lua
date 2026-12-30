@@ -102,6 +102,87 @@ local function in_path(node, source, rule)
   return rule
 end
 
+-- Macros that take a format string, and how many arguments stand in front of it at least.
+-- ponytail: known by name; a string given to another macro is left, and a rename does not count it
+local FORMAT = {
+  assert = 1, assert_eq = 2, assert_ne = 2, debug_assert = 1, debug_assert_eq = 2, debug_assert_ne = 2, ensure = 1,
+  log = 1, write = 1, writeln = 1,
+}
+for name in ('anyhow bail debug eprint eprintln error format format_args info panic print println todo trace unimplemented unreachable warn'):gmatch('%S+') do
+  FORMAT[name] = 0
+end
+
+--- Arguments in front of the format string of the macro called with `args`, a token_tree.
+---@return integer? nil when it takes none
+local function format_after(args, source)
+  local bang = args:prev_sibling()
+  local name = bang and bang:type() == '!' and bang:prev_sibling()
+  return name and FORMAT[text(name, source):match('[%w_]+$')]
+end
+
+--- Whether `node`, directly in the arguments of a macro, is the `name` of `name = value`.
+local function names_argument(node)
+  local prev, next = node:prev_sibling(), node:next_sibling()
+  return next ~= nil and next:type() == '=' and prev ~= nil and prev:type():find('^[,(%[{]$') ~= nil
+end
+
+--- The text of a string in the arguments of a macro with blanks around the variables it captures: `x`
+--- and `w` in `"{x:>w$}"`.
+---@return string
+local function captured(node, str, source)
+  if not str:find('{[%a_\128-\255]') and not str:find('$', 1, true) then
+    return '' -- by far the most common
+  end
+  local args = node:parent()
+  local after = format_after(args, source)
+  if not after then
+    return ''
+  end
+  local given, commas, format = {}, 0, nil
+  for child in args:iter_children() do
+    local ctype = child:type()
+    if ctype == ',' then
+      commas = commas + 1
+    elseif format and ctype == 'identifier' and names_argument(child) then
+      given[text(child, source)] = true -- `println!("{x}", x = 1)`, not the field of `info!(x = 1, "{x}")`
+    elseif not format and commas >= after and ctype:find('string_literal$') then
+      local prev, next = child:prev_sibling(), child:next_sibling()
+      format = prev and prev:type():find('^[,(%[{]$') and next and next:type():find('^[,)%]}]$')
+      if format and not child:equal(node) then
+        return ''
+      end
+    end
+  end
+  if not format then
+    return ''
+  end
+  local function blank(s)
+    return (' '):rep(#s)
+  end
+  if node:type() == 'string_literal' then
+    str = str:gsub('\\.', function(escape)
+      return escape == '\\u' and escape or blank(escape)
+    end):gsub('\\u%b{}', blank)
+  end
+  local out, size = {}, 0
+  local function add(at, name)
+    if not given[name] then
+      out[#out + 1] = (' '):rep(at - 1 - size) .. name
+      size = at - 1 + #name
+    end
+  end
+  for at, arg, spec_at, spec in str:gsub('{{', blank):gmatch('{()([^{}:]*)()([^{}]*)}') do
+    local name = arg:match('^([%a_\128-\255][%w_\128-\255]*)%s*$')
+    if name then
+      add(at, name)
+    end
+    for from, count in spec:gmatch('()([%a_\128-\255][%w_\128-\255]*)%$') do
+      add(spec_at + from - 1, count)
+    end
+  end
+  return table.concat(out)
+end
+
 --- `(#use-path! @path)`: the path as it is written at the top of the file, with what stands in front of
 --- the `use` lists around it, and without the `super` that only leaves an inline module.
 vim.treesitter.query.add_directive('use-path!', function(match, _, source, pred, metadata)
@@ -158,7 +239,11 @@ return {
     ; `use a::{b::c}` binds `c`
     (use_list (scoped_identifier name: (identifier) @local.definition.import))
     (extern_crate_declaration alias: (identifier) @local.definition.import)
+
+    ; `println!("{x}")`
+    (token_tree [(string_literal) (raw_string_literal)] @local.references)
   ]],
+  words = captured,
   -- the path is the one in front of the name: `use a::b` is `use a::{b}`, and `b` may be a file, an
   -- item of `a`, or both
   imports = [[
@@ -326,6 +411,8 @@ return {
         return rule
       elseif after == '::' then
         return { ns = 'mod', fallback = true }
+      elseif names_argument(node) and format_after(parent, source) then
+        return false -- `x` of `println!("{x}", x = y)`
       end
       -- ponytail: no `fallback`: it would bind `vec![]` to a local `vec`, not only to an import
       return after == '!' and { ns = 'macro' } or nil -- `m!(inner!(x))`

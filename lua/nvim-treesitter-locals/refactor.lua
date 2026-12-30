@@ -475,6 +475,14 @@ local function inline(bufnr, pos)
     return n ~= nil and is_write(n)
   end
 
+  if lang == 'rust' then -- only text to the parser, and a macro of the project may take a format string too
+    for _, line in ipairs(api.nvim_buf_get_lines(bufnr, er, (sym.scope or { 0, 0, -2 })[3] + 1, false)) do
+      if line:find('{' .. sym.name .. '[:}]') then
+        return nil, sym.name .. ' is used in a format string'
+      end
+    end
+  end
+
   -- how the uses relate to the declaration
   local last, repeated, rebound = stmt, false, false
   local uses = {}
@@ -550,13 +558,6 @@ local function inline(bufnr, pos)
             end
           end
         end
-      end
-    end
-  end
-  if lang == 'rust' then -- `println!("{x}")` uses x, but is only text to the parser
-    for _, line in ipairs(api.nvim_buf_get_lines(bufnr, er, (sym.scope or { 0, 0, -2 })[3] + 1, false)) do
-      if line:find('{' .. sym.name .. '[:}]') then
-        return nil, sym.name .. ' is used in a format string'
       end
     end
   end
