@@ -939,6 +939,59 @@ describe('workspace', function()
     assert.is_true(rawequal(syms, index.at(idx, def, 'Shout')))
   end)
 
+  it('frees an index that nobody needs, and loads it again', function()
+    local index, now, analyze, late = require('nvim-treesitter-locals.index'), vim.uv.now, nil, 0
+    analyze = index.analyze_file
+    vim.uv.now = function()
+      return now() + late
+    end
+    local file = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
+    local buf = open('b.lua')
+    local held = setmetatable({ (await(index.update, root)) }, { __mode = 'v' })
+    local function freed()
+      index.release()
+      collectgarbage()
+      collectgarbage()
+      return held[1] == nil
+    end
+    local ok, err = pcall(function()
+      assert(vim.wait(5000, function()
+        return vim.uv.fs_stat(file) ~= nil and held[1].stored
+      end))
+      late = 24 * 60 * 60 * 1000
+      assert.is_false(freed(), 'only we answer for the buffer')
+      fake_server('answers', { definitionProvider = true })
+      held[1].dirty = true
+      assert.is_false(freed(), 'not stored')
+      held[1].dirty = false
+      late = 0
+      assert.is_false(freed(), 'used a moment ago')
+      late = 24 * 60 * 60 * 1000
+      local got
+      index.update(root, function(idx)
+        got = idx == held[1]
+      end, true)
+      late = 2 * late
+      assert.is_false(freed(), 'waited for')
+      assert(vim.wait(5000, function()
+        return got
+      end))
+      late = 2 * late
+      assert.is_true(freed())
+
+      index.analyze_file = function()
+        error('it was stored')
+      end
+      assert.equals('a.lua:4:9 b.lua:3:0', fmt(await(symbols.references, buf, { 3, 0 })))
+      held[1] = await(index.update, root)
+      vim.cmd('silent! %bwipeout!')
+      late = 2 * late
+      assert.is_true(freed(), 'the last buffer is gone')
+    end)
+    vim.uv.now, index.analyze_file = now, analyze
+    assert(ok, err)
+  end)
+
   it('leaves nobody waiting when a file pattern is malformed or the project is gone', function()
     local index = require('nvim-treesitter-locals.index')
     require('nvim-treesitter-locals').setup({ cross_file = { file_patterns = { true } } })
@@ -2254,6 +2307,30 @@ describe('imports', function()
     assert.is_true(ok, told)
     assert.equals('Left 1 imports that may need an edit.', told)
     assert.equals("import './util';", text('main.ts'))
+  end)
+
+  it('edits the imports in a folder that moves out of the index after that was freed', function()
+    local index, now = require('nvim-treesitter-locals.index'), vim.uv.now
+    local client = served({ ['src/util.ts'] = "import '../dep';", ['dep.ts'] = '', ['.gitignore'] = 'local/' }, 'src/util.ts')
+    vim.fn.delete(root .. '/.git', 'rf')
+    vim.system({ 'git', 'init', '-q', root }):wait()
+    local idx = await(index.update, root) -- `src/util.ts` is known from its buffer only
+    assert(vim.wait(5000, function()
+      return idx.stored
+    end))
+    vim.cmd('silent! %bwipeout!')
+    vim.uv.now = function()
+      return now() + 24 * 60 * 60 * 1000
+    end
+    index.release()
+    vim.uv.now = now
+    vim.fn.mkdir(root .. '/local')
+    assert.equals(0, vim.fn.rename(root .. '/src', root .. '/local/new'))
+    client:notify('workspace/didRenameFiles', renames('src', 'local/new'))
+    vim.wait(5000, function()
+      return text('local/new/util.ts') ~= "import '../dep';"
+    end)
+    assert.equals("import '../../dep';", text('local/new/util.ts'))
   end)
 
   it('hears of renamed files unless `rename_files` is off', function()

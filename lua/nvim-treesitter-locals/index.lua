@@ -36,6 +36,9 @@ local M = {}
 ---@field cache? { text: string, at: integer } the stored index, while entries are left in it, and where the next one starts
 ---@field unpacking? vim.SystemObj has the stored index soon
 ---@field unpacked? fun() called when that is done
+---@field stored? boolean what is on disk is all of it that can be stored
+---@field used? integer when it was last asked for
+---@field freed? boolean its files are to be loaded again (see M.release)
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 local VERSION = 26 -- bump when the stored shape or the analysis changes
@@ -48,6 +51,7 @@ local MAX_WORKERS = 4
 local WORKER_SIZE = 256 * 1024 -- text that is worth a process of its own
 local WORKER_MS = 5 * 60 * 1000 -- by then it hangs
 local PACK_MS = 10 * 1000 -- as much, for a program that packs or unpacks the stored index
+local IDLE_MS = 10 * 60 * 1000 -- an index is kept for this long when nobody needs it
 local PACKERS = { { 'zstd', '\40\181\47\253' }, { 'gzip', '\31\139' } } -- best first, with what their files start with
 
 -- What JSON does not know and tsconfig.json may have: a BOM, comments, commas before a closing
@@ -494,7 +498,7 @@ local function save(index)
   if not has_buffer or index.saving or not index.dirty then
     return
   end
-  index.saving, index.dirty = true, false
+  index.saving, index.dirty, index.stored = true, false, false
   local paths, i = vim.tbl_keys(index.files), 0
   local out, record = strbuf.new(), strbuf.new(CODEC)
   local function put()
@@ -530,7 +534,8 @@ local function save(index)
       uv.fs_write(fd, text, -1, vim.schedule_wrap(function(_, size)
         uv.fs_close(fd)
         local current = indexes[index.root] == index -- else it was cleared
-        if not (current and size == #text and uv.fs_rename(part, file)) then
+        index.stored = current and size == #text and uv.fs_rename(part, file) or false
+        if not index.stored then
           uv.fs_unlink(part)
         end
         index.saving = false
@@ -584,7 +589,7 @@ local function open(index, text)
     return read_record(cache):decode()
   end)
   if ok and type(header) == 'table' and header.version == VERSION and header.root == index.root then
-    index.cpp, index.cache = header.cpp, cache
+    index.cpp, index.cache, index.stored = header.cpp, cache, true
   end
 end
 
@@ -598,16 +603,33 @@ local function unpacked(index, res)
   end
 end
 
+local watching = false
+
+--- Look now and then whether an index can be freed, as long as there is one.
+local function watch()
+  if not watching then
+    watching = true
+    vim.defer_fn(function()
+      watching = false
+      if M.release() then
+        watch()
+      end
+    end, IDLE_MS)
+  end
+end
+
 --- The index of a project, whose stored entries may still have to be loaded.
 ---@param root string
 ---@return tsl.Index
 local function get(root)
   local index = indexes[root]
-  if index then
+  if index and not index.freed then
+    index.used = uv.now()
     return index
   end
-  index = { root = root, files = {}, names = {}, owners = {}, unread = {}, waiters = {} }
-  indexes[root] = index
+  index = index or { root = root, files = {}, names = {}, owners = {}, unread = {}, waiters = {} }
+  indexes[root], index.used, index.freed = index, uv.now(), nil
+  watch()
   local file = cache_file(root)
   local f = has_buffer and io.open(file, 'rb')
   local text = f and f:read('*a')
@@ -691,6 +713,54 @@ local function loaded_buffers()
     end
   end
   return bufs
+end
+
+--- Whether a buffer of the project has only us to answer for it.
+---@param index tsl.Index
+local function needed(index)
+  local lsp = require('nvim-treesitter-locals.lsp')
+  for path, buf in pairs(loaded_buffers()) do
+    if index.files[path] and not lsp.has_server(buf, 'textDocument/definition') then
+      return true
+    end
+  end
+  return false
+end
+
+--- Free the memory of the indexes that were not used for a while and that nobody needs.
+---@return boolean left there are others
+function M.release()
+  local left, freed = false, false
+  for root, index in pairs(indexes) do
+    if index.freed then
+      -- nothing to free
+    elseif index.updating or index.dirty or not index.stored or uv.now() - index.used < IDLE_MS or needed(index) then
+      left = true
+    else
+      -- a file read from its buffer is not stored: remember that it is there, for when its folder is renamed
+      local files = {}
+      for path, entry in pairs(index.files) do
+        if not entry.sec then
+          files[path] = { lang = entry.lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
+        end
+      end
+      -- (a new table: a request may still read the old one)
+      indexes[root] = { root = root, files = files, names = {}, owners = {}, unread = {}, waiters = {}, cpp = index.cpp, freed = true }
+      freed = true
+    end
+  end
+  if freed then
+    if jit then
+      jit.flush() -- compiled code keeps the tables it was made for; what is needed is compiled again
+    end
+    -- Lua may not look for garbage for long when little happens. The first cycle may be past the index.
+    local cycles = 0
+    sliced(function()
+      cycles = cycles + (collectgarbage('step') and 1 or 0)
+      return cycles < 2
+    end, function() end)
+  end
+  return left
 end
 
 --- Loaded buffers win over the disk: they may hold unsaved changes. Their entries get no mtime, even
