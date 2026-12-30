@@ -83,7 +83,7 @@ local function importing(bufnr, pos, prefix, lang)
       local text = '\n' .. lines(row - 100, row, '#') .. '\n' .. head
       module, names = text:match('^.*\n%s*from%s+(%S+)%s+import%s*%(([%w_,%s\128-\255]*)$')
     end
-  elseif langs.group(lang) == 'ecma' and tail:find('^[%w_$,%s\128-\255]*%f[}/%z]') then
+  elseif langs.group(lang) == 'ecma' and ('}/'):find(tail:match('^[%w_$,%s\128-\255]*(.?)'), 1, true) then
     local text = tail:gsub('//.*', '') .. '\n' .. lines(row + 1, row + 101, '//')
     module = text:match('^[%w_$,%s\128-\255]*}%s*from%s*["\']([^"\']+)["\']')
     if module then
@@ -238,7 +238,7 @@ function M.complete(bufnr, pos, cb, dropped)
   --- Whether a member is defined on `owner`. `here`: a symbol of the buffer; `public`: others can reach it.
   local function owned(sym, owner, here, public)
     return sym.vis == 'member' and vim.iter(sym.defs):any(function(def)
-      return def.recv == owner and not (here and typed(def)) and not (public and def.private)
+      return def.recv == owner and not (here and typed(def)) and not (public and (def.private or sym.name:find('^#')))
     end)
   end
 
@@ -533,6 +533,11 @@ function M.complete(bufnr, pos, cb, dropped)
   local function exports(idx, from, path, seen)
     local files, rest = index.resolve_path(idx, from, path)
     local own = path:match('[^.]*$')
+    if analysis.lang == 'python' and path:find('^%.') and not next(files) then -- a folder without an __init__.py
+      local dots, name = path:match('^(%.+)(.*)$')
+      local dir = vim.fs.dirname(from) .. '/' .. ('../'):rep(#dots - 1) .. name:gsub('%.', '/')
+      files = { [vim.fs.normalize(dir) .. '/?.py'] = true }
+    end
     for at in pairs(#rest == 0 and files or {}) do
       local entry, init = idx.files[at], vim.fs.basename(at):find('^__init__%.') ~= nil
       -- (a Python folder without an __init__.py stands for all files in it)
@@ -570,7 +575,7 @@ function M.complete(bufnr, pos, cb, dropped)
       if folder and from == file and not seen[folder] then
         seen[folder] = true
         for other in pairs(idx.files) do
-          local name = vim.startswith(other, folder) and other:sub(#folder + 1):gsub('/__init__%.', '.'):match('^([^/.]+)%.pyi?$')
+          local name = other ~= file and vim.startswith(other, folder) and other:sub(#folder + 1):gsub('/__init__%.', '.'):match('^([^/.]+)%.pyi?$')
           if name and name ~= '__init__' then
             add(name, 'namespace', 1, other:sub(#idx.root + 2))
           end

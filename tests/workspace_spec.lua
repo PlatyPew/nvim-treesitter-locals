@@ -1546,7 +1546,7 @@ describe('workspace', function()
     local far, near = 'class Far:\n    def _deep(self): pass\n', 'from pk.far import Far\nclass Near(Far):\n    limit = 3\n    def load(self): pass\n'
     assert.equals('_deep limit load own', offered('pk/far.py', far, 'pk/near.py', near, 'pk/child.py', 'from pk.near import Near\nclass Child(Near):\n    def own(self):\n        self.|\n'))
     assert.equals('load', offered('pk/child2.py', 'from pk.near import Near as N\nclass Child2(N):\n    def own(self):\n        self.lo|\n'))
-    far, near = 'export class Far { deep() {} }', "import { Far } from './far';\nexport default class Near extends Far { load() {} }"
+    far, near = 'export class Far { deep() {} #no = 1 }', "import { Far } from './far';\nexport default class Near extends Far { load() {} }"
     assert.equals('deep load own', offered('ts/far.ts', far, 'ts/near.ts', near, 'ts/child.ts', "import Base from './near';\nclass Child extends Base {\n  own() {\n    this.|\n  }\n}\n"))
     far, near = 'package jv;\nclass Far { void walkFar() {} private int walkNot; }', 'package jv;\nclass Near extends Far { int walkNear; }'
     local java = 'package jv;\nclass Child extends Near {\n  void own() {\n    %s\n  }\n}\n'
@@ -1568,6 +1568,7 @@ describe('workspace', function()
     assert.equals('', offered('pk/child.py', 'from pk.base import first as f|\nfake = 1\n'))
     assert.equals('', offered('pk/child.py', 'from os import |\nfake = 1\n'))
     assert.equals('fake', offered('pk/child.py', 'from pk.base import first\nfake = 1\nfa|'))
+    assert.equals('base', offered('pk/child.py', 'from . import |\n')) -- a folder without an __init__.py
     -- a package: what it imports, and the modules in it
     assert.equals('Base base child', offered('pk/__init__.py', 'from .base import Base\n', 'top.py', 'from pk import |\n'))
 
@@ -1576,6 +1577,8 @@ describe('workspace', function()
     local ts = "import './side';\nexport * from './deep';\nexport { orig, was as now } from './lib';\n"
       .. 'export default class Main { run() {} }\nexport class Base { load() {} }\nfunction hidden() {}\n'
     assert.equals('Base Deeper deep now orig', offered('tbase.ts', ts, 'tc.ts', "import { | } from './tbase';\nconst fake = 1;\n"))
+    assert.equals('Base Deeper deep now orig', offered('tc.ts', "import {|} from './tbase';\nconst fake = 1;\n"))
+    assert.equals('deep', offered('tc.tsx', "import {\n  de|\n} from './tbase';\nconst fake = <a/>;\n"))
     assert.equals('deep', offered('tc.ts', "import Main, {\n  Base,\n  type de|,\n} from './tbase';\nconst fake = 1;\n"))
     vim.fn.writefile({ 'function one() {}', 'module.exports = { one, two() {} };' }, root .. '/cj.js')
     assert.equals('one two', offered('tc.js', "import { | } from './cj';\nconst fake = 1;\n"))
