@@ -45,6 +45,35 @@ local IMPORTS = {
     "acc.lua:3:7 acc.lua:7:14 useacc.lua:2:21",
   },
   {
+    "python: an attribute set through a variable is a use of the one the class defines, as is what is read from there",
+    {
+      ["a.py"] = "class Conf:\n    def __init__(self):\n        self.debug = False\n",
+      ["b.py"] = "from a import Conf\nc = Conf()\nc.debug = True\nif c.debug: pass\n",
+      ["e.py"] = "from a import Conf\nc = Conf()\nif c.debug: pass\n",
+    },
+    "a.py", 2, 13, "references",
+    "a.py:2:13 b.py:2:2 b.py:3:5 e.py:2:5",
+  },
+  {
+    "lua: a field set through a variable of unknown type leads to the table that defines it, not one of a plain table",
+    {
+      ["a.lua"] = "local C = {}\nfunction C.new()\n  local self = setmetatable({}, C)\n  self.name = 1\n  return self\nend\n"
+        .. "local o = C.new()\no.name = 2\nprint(o.name)\nlocal own = {}\nown.name = 3\nprint(own.name)\n",
+    },
+    "a.lua", 3, 7, "references",
+    "a.lua:3:7 a.lua:7:2 a.lua:8:8",
+  },
+  {
+    "lua: a member of another module, or a function of its own that an object gets, is no use of the one a table defines",
+    {
+      ["base.lua"] = "local Base = {}\nBase.run = 1\nreturn Base\n",
+      ["sub.lua"] = "local Sub = require('base'):extend()\nSub.run = 2\nprint(Sub.run)\nreturn Sub\n",
+      ["win.lua"] = "local win = open()\nwin.run = function() end\nwin.run()\n",
+    },
+    "base.lua", 1, 5, "references",
+    "base.lua:1:5",
+  },
+  {
     "lua: a table reached through a field that is called like a required module keeps its methods",
     {
       ["a.lua"] = "local config = require('conf')\nlocal git = require('git')\nprint(config.title, git.config.get('x'))\n",
@@ -1691,6 +1720,9 @@ describe('imports', function()
     for _, case in ipairs({
       { 'a.py', 2, 'a.py:1:2', 1, {
         ['a.py'] = 'class C:\n  name = "c"\nx = C()\nx.name = "q"\n',
+      } },
+      { 'a.py', 2, 'a.py:1:2', 2, { -- what is read there belongs with it
+        ['a.py'] = 'class C:\n  name = "c"\nx = C()\nx.name = "q"\nprint(x.name)\n',
       } },
       { 'a.lua', 2, 'a.lua:1:2', 1, {
         ['a.lua'] = "local C = {}\nC.name = 'c'\nfunction C.new() return setmetatable({}, { __index = C }) end\nreturn C\n",

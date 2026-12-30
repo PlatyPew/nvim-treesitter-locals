@@ -22,7 +22,7 @@ local M = {}
 ---@field decl? true
 ---@field range? integer[] {start_row, end_row} of the declaration (definitions only)
 ---@field recv? string see tsl.Occ
----@field weak? true linked by name only: it may as well mean another definition
+---@field weak? true|'set' linked by name only: it may as well mean another definition ('set': see tsl.Group.set)
 ---@field text? string rename: what to put there, when it is not just the new name
 ---@field sym tsl.Symbol
 ---@field occ tsl.Occ
@@ -505,6 +505,8 @@ end)
 ---@field split? boolean top-level names: an import that leads elsewhere binds the name too
 ---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
 ---  type, or declared for one of several definitions
+---@field set? boolean its owner is a variable of unknown type and no module: references list it with every
+---  other member of the name
 
 ---@class tsl.Links the groups of one name, and what its references are bound to
 ---@field groups table<string, tsl.Group>
@@ -576,17 +578,25 @@ function Links.new(idx, name, all, pack)
     group.loose = group.loose or loc.occ.loose and not foreign or loc.occ.at == 'val' and (loc.occ.own or ''):find('@') ~= nil
     loc.group = group
   end
-  local writes = {}
+  local writes, imported = {}, {}
   for _, loc in ipairs(all) do
     if real_def(loc) then
       if loc.occ.at == 'imp' and not pack.merge_exports then
+        imported[#imported + 1] = loc
+      elseif loc.occ.loose then
         writes[#writes + 1] = loc
       else
         define(loc)
       end
     end
   end
-  for _, loc in ipairs(writes) do -- `module.name = v` in another file: a use, when the module has the name
+  for _, loc in ipairs(writes) do -- `d.name = v`
+    local weak, exports = self:resolve(loc) == 'weak', idx.files[loc.file].exports or {}
+    define(loc)
+    local group = loc.group
+    group.set = group.set ~= false and loc.kind ~= 'function' and not exports[loc.recv or ''] and (group.set or weak)
+  end
+  for _, loc in ipairs(imported) do -- `module.name = v` in another file: a use, when the module has the name
     local how = self:resolve(loc)
     if how == 'bound' then
       loc.def = nil
@@ -1164,6 +1174,19 @@ local function meet(a, b)
   return false
 end
 
+--- Whether one of `groups` may be the same member as one of `targets`: either is set through a variable of
+--- unknown type.
+local function maybe_same(groups, targets)
+  for group in pairs(groups) do
+    for target in pairs(group.member and targets or {}) do
+      if target.member and (group.set or target.set) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 --- Narrow same-named candidates down to the ones that are the origin's symbol.
 ---@param all tsl.Location[] every occurrence of the name
 ---@param start tsl.Location the origin, an element of `all`
@@ -1192,8 +1215,12 @@ local function narrow(all, start, idx, pack)
   for _, loc in ipairs(all) do
     local keep
     if real_def(loc) then
-      keep = links.targets[root_of(loc.group)]
+      local group = root_of(loc.group)
+      keep = links.targets[group]
       loc.weak = links.unsure and next(links.targets, next(links.targets)) ~= nil or nil
+      if not keep and maybe_same({ [group] = true }, links.targets) then
+        keep, loc.weak = true, 'set'
+      end
     else
       local how, res = links:bind(loc)
       if how == 'none' then
@@ -1201,6 +1228,9 @@ local function narrow(all, start, idx, pack)
       elseif how == 'bound' then
         keep = meet(res, links.targets)
         loc.weak = next(res, next(res)) ~= nil or nil
+        if not keep and maybe_same(res, links.targets) then
+          keep, loc.weak = true, 'set'
+        end
       else
         local fits, count, unlikely = links:candidates(loc)
         if count == 0 and how == 'doubt' and pack.dir_package then
@@ -1321,7 +1351,8 @@ local function split_defs(locs, occ)
   local defs, decls, imports = {}, {}, {}
   local kind = occ and occ.range and not occ.def and occ.kind
   for _, loc in ipairs(locs or {}) do
-    if kind and loc.kind == kind and not loc.weak or not kind and real_def(loc) then
+    if loc.weak == 'set' then -- (what is certain is there as well)
+    elseif kind and loc.kind == kind and not loc.weak or not kind and real_def(loc) then
       table.insert(loc.decl and decls or defs, loc)
     elseif loc.def then
       imports[#imports + 1] = loc
@@ -1884,10 +1915,12 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
 
-    local edits, skipped, by_file, counted = {}, #outside, {}, {}
+    local edits, skipped, by_file, counted, set = {}, #outside, {}, {}, 0
     for _, loc in ipairs(locs) do
       counted[loc.occ] = true
-      if loc.weak then
+      if loc.weak == 'set' then
+        set = set + (loc.def and 0 or 1) -- the definitions: see left_behind
+      elseif loc.weak then
         skipped = skipped + 1
       else
         edits[#edits + 1] = loc
@@ -1910,7 +1943,7 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
     skipped = skipped + select(2, with_aliases(vim.list_slice(edits), idx, links))
-    skipped = skipped + (links and left_behind(links, skipped > 0) or 0)
+    skipped = skipped + set + (links and left_behind(links, skipped > 0) or 0)
 
     for group in pairs(links and links.targets or {}) do
       for path, syms in index.each(idx, group.member and new_name or '') do
