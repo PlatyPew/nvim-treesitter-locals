@@ -958,14 +958,23 @@ end
 function Links:reached(loc, add, found, import_id)
   local idx, file, occ, recv = self.idx, loc.file, loc.occ, loc.recv
   local at = home(idx, file)
-  local external, sure = false, false
+  local sure = false
+  --- Add what the name is at `place`: a member of the type there, or a name of the module.
+  local function lead(place)
+    if place.name then
+      add(self:member(place.file, place.name))
+      sure = sure or is_type(idx, place.file, place.name)
+    else
+      add(self:in_module(place.file, place.mod))
+      sure = true
+    end
+  end
   if occ.at == 'lit' then
     return 'none', 'literal'
   end
   for _, i in ipairs(occ.via or {}) do
     local places, ext = locate(idx, file, i)
-    external = ext or false
-    if external then
+    if ext then
       return 'none', import_id(i, recv or '')
     end
     for _, place in ipairs(occ.at == 'imp' and places or {}) do
@@ -980,13 +989,7 @@ function Links:reached(loc, add, found, import_id)
         end
       end
       for _, target in ipairs(names) do
-        if target.name then
-          add(self:member(target.file, target.name))
-          sure = sure or is_type(idx, target.file, target.name)
-        else
-          add(self:in_module(target.file, target.mod))
-          sure = true
-        end
+        lead(target)
       end
     end
   end
@@ -1030,13 +1033,7 @@ function Links:reached(loc, add, found, import_id)
     return 'doubt'
   elseif occ.at == 'free' then
     for _, place in ipairs((entity(idx, file, recv))) do
-      if place.name then
-        add(self:member(place.file, place.name))
-        sure = sure or is_type(idx, place.file, place.name)
-      else
-        add(self:in_module(place.file, place.mod))
-        sure = true
-      end
+      lead(place)
     end
     -- `other_crate::name` without a `use`
     for path in pairs(not sure and idx.files[file].lang == 'rust' and index.resolve(idx, file, recv) or {}) do
