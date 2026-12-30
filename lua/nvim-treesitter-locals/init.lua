@@ -72,13 +72,26 @@ function M.get_config()
   return config
 end
 
+--- Whether the plugin brings a locals query for the buffer's language and its parser is there. No look at
+--- the query itself: to parse that and the parser's own takes up to 80 ms, which can wait until the
+--- file is on the screen.
+---@param buf integer
+local function own(buf)
+  local lang = vim.treesitter.language.get_lang(vim.bo[buf].filetype)
+  if not lang or #api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. lang .. '.scm', false) == 0 then
+    return false
+  end
+  local ok, added = pcall(vim.treesitter.language.add, lang)
+  return ok and added
+end
+
 --- Enable the configured features in a buffer whose language has a locals query.
 ---@param buf integer
 local function attach(buf)
   if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= '' or vim.bo[buf].filetype == '' then
     return
   end
-  if not require('nvim-treesitter-locals.locals').supported(buf) then
+  if not own(buf) and not require('nvim-treesitter-locals.locals').supported(buf) then
     if config.parsers then
       require('nvim-treesitter-locals.parsers').ensure(buf, attach)
     end
@@ -104,9 +117,10 @@ local function attach(buf)
       end
     end, 1000)
   end
-  -- deferred so the maps win over the ones filetype plugins set (`[[`, `]]`)
+  -- deferred so the maps win over the ones filetype plugins set (`[[`, `]]`), and to have the queries
+  -- parsed before the first request without holding up the file
   vim.schedule(function()
-    if not api.nvim_buf_is_valid(buf) then
+    if not api.nvim_buf_is_loaded(buf) or not require('nvim-treesitter-locals.locals').supported(buf) then
       return
     end
     for action, lhs in pairs(config.keymaps or {}) do
