@@ -513,6 +513,32 @@ local function open(name)
   return vim.api.nvim_get_current_buf()
 end
 
+--- Attach a language server with these capabilities to the current buffer. It answers every other request with nothing.
+---@param name string a client of the same name would be reused
+---@param capabilities table
+---@param on_request? fun(method: string) told of each request
+---@return integer? client id
+local function fake_server(name, capabilities, on_request)
+  return vim.lsp.start({
+    name = name,
+    root_dir = root,
+    cmd = function()
+      return {
+        request = function(method, _, cb)
+          if on_request then
+            on_request(method)
+          end
+          cb(nil, method == 'initialize' and { capabilities = capabilities } or nil)
+          return true, 1
+        end,
+        notify = function() end,
+        is_closing = function() end,
+        terminate = function() end,
+      }
+    end,
+  })
+end
+
 --- Call an async `symbols` function and return what it passes to its callback.
 local function await(fn, ...)
   local res
@@ -555,20 +581,7 @@ describe('workspace', function()
       return update(r, ...)
     end
     local buf = open('b.lua')
-    local id = vim.lsp.start({
-      name = 'real',
-      cmd = function()
-        return {
-          request = function(method, _, cb)
-            cb(nil, method == 'initialize' and { capabilities = { definitionProvider = true } } or nil)
-            return true, 1
-          end,
-          notify = function() end,
-          is_closing = function() end,
-          terminate = function() end,
-        }
-      end,
-    }, { bufnr = buf })
+    local id = fake_server('real', { definitionProvider = true })
     vim.wait(1500, function()
       return #roots > 0
     end)
@@ -591,23 +604,10 @@ describe('workspace', function()
       ['textDocument/signatureHelp'] = { 'signature', 'signature_help' },
     }
     local buf, asked, fell_back = open('b.lua'), {}, {}
-    local id = vim.lsp.start({
-      name = 'navigates', -- a client of the same name would be reused
-      cmd = function()
-        return {
-          request = function(method, _, cb)
-            asked[method] = true
-            cb(nil, method == 'initialize' and {
-              capabilities = { declarationProvider = true, implementationProvider = true, referencesProvider = true, signatureHelpProvider = {} },
-            } or nil)
-            return true, 1
-          end,
-          notify = function() end,
-          is_closing = function() end,
-          terminate = function() end,
-        }
-      end,
-    }, { bufnr = buf })
+    local capabilities = { declarationProvider = true, implementationProvider = true, referencesProvider = true, signatureHelpProvider = {} }
+    local id = fake_server('navigates', capabilities, function(method)
+      asked[method] = true
+    end)
     local function run_all()
       for method, action in pairs(actions) do
         local mod = require('nvim-treesitter-locals.' .. action[1])
@@ -813,20 +813,7 @@ describe('workspace', function()
     vim.fn.writefile({ 'from sub import Sub', '# a comment', 'class Leaf(Sub):', '    pass' }, root .. '/leaf.py')
     local buf = open('base.py')
     local client = assert(vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1])
-    vim.lsp.start({ -- one that knows nothing of types does not silence us
-      name = 'other',
-      cmd = function()
-        return {
-          request = function(_, _, cb)
-            cb(nil, { capabilities = {} })
-            return true, 1
-          end,
-          notify = function() end,
-          is_closing = function() end,
-          terminate = function() end,
-        }
-      end,
-    }, { bufnr = buf })
+    fake_server('other', {}) -- one that knows nothing of types does not silence us
     local function ask(method, params)
       assert.is_true(client:supports_method('textDocument/prepareTypeHierarchy'))
       local res = assert(client:request_sync(method, params, 5000, buf))
@@ -1732,22 +1719,8 @@ describe('imports', function()
   it('leaves file renames to a server that handles them', function()
     for glob, ours in pairs({ ['**/*.py'] = false, ['**/*.lua'] = true }) do
       local client = served({ ['helper.py'] = '', ['a.py'] = 'import helper\n' }, 'a.py')
-      local id = vim.lsp.start({
-        name = 'moves ' .. glob,
-        root_dir = root,
-        cmd = function()
-          return {
-            request = function(method, _, cb)
-              local ops = { willRename = { filters = { { pattern = { glob = glob, matches = 'file' } } } } }
-              cb(nil, method == 'initialize' and { capabilities = { workspace = { fileOperations = ops } } } or nil)
-              return true, 1
-            end,
-            notify = function() end,
-            is_closing = function() end,
-            terminate = function() end,
-          }
-        end,
-      })
+      local ops = { willRename = { filters = { { pattern = { glob = glob, matches = 'file' } } } } }
+      local id = fake_server('moves ' .. glob, { workspace = { fileOperations = ops } })
       local reply = client:request_sync('workspace/willRenameFiles', renames('helper.py', 'aid.py'), 5000, 0)
       assert.equals(ours, next(reply.result) ~= nil, glob)
       vim.fn.rename(root .. '/helper.py', root .. '/aid.py')
