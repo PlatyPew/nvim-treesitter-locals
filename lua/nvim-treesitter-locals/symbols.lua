@@ -1508,23 +1508,56 @@ local function overloaded(idx, file, name, locs)
   return not places or decls > 1
 end
 
+--- Name and column of the struct, union or enum that a typedef without a body of its own stands for:
+--- `typedef struct Node Node;`
+-- ponytail: read from the text, and only when all of it is on one line
+---@param loc tsl.Location
+---@return string? tag, integer? col
+local function tag_of(idx, loc)
+  if loc.kind == 'type' and pack_of(idx, loc.file).merge_exports then
+    local line = M.read_lines(loc.file, loc.bufnr, loc.row, loc.row)[1] or ''
+    local word, col, tag = line:sub(1, loc.col):match('typedef%s.-%f[%w_](%a+)%s+()([%w_]+)%s+$')
+    if word == 'struct' or word == 'union' or word == 'enum' or word == 'class' then
+      return tag, col - 1
+    end
+  end
+end
+
 --- In C and C++ a top-level name is one symbol in all files, related or not. When `file` defines it
 --- itself, only that is meant.
 ---@param idx tsl.Index?
 ---@param file string
----@param occ tsl.Occ?
+---@param sym tsl.Symbol?
 ---@param locs tsl.Location[]? all occurrences of the symbol
 ---@param defs tsl.Location[] its definitions
 ---@return tsl.Location[]
-local function nearest(idx, file, occ, locs, defs)
-  if not idx or not occ or occ.sym.vis == 'member' or not pack_of(idx, file).merge_exports then
+local function nearest(idx, file, sym, locs, defs)
+  if not idx or not sym or sym.vis == 'member' or not pack_of(idx, file).merge_exports then
     return defs
   end
+  local cpp, name = idx.files[file].lang == 'cpp', sym.name
   local own = vim.tbl_filter(function(loc)
     return loc.file == file
   end, defs)
-  local cpp = idx.files[file].lang == 'cpp' and is_function(occ.sym.kind)
-  return #own > 0 and not (cpp and overloaded(idx, file, occ.sym.name, locs)) and own or defs
+  local whole = vim.iter(own):any(function(loc)
+    return not cpp or tag_of(idx, loc) ~= name -- `typedef struct Node Node;` says nothing in C++
+  end)
+  return whole and not (cpp and is_function(sym.kind) and overloaded(idx, file, name, locs)) and own or defs
+end
+
+--- The bodies of the struct that a definition stands for when it is such a typedef.
+---@param idx tsl.Index
+---@param loc tsl.Location
+---@return tsl.Location[]
+local function body_of(idx, loc)
+  local tag, col = tag_of(idx, loc)
+  local from = tag and collect({}, loc.file, loc.bufnr, index.at(idx, loc.file, tag) or {}, function(occ)
+    return occ.row == loc.row and occ.col == col
+  end)[1]
+  local defs = vim.tbl_filter(function(def)
+    return not tag_of(idx, def) -- C++ has both under one name
+  end, (split_defs(from and link(idx, from, idx.files[loc.file].lang, true))))
+  return from and nearest(idx, loc.file, from.sym, defs, defs) or {}
 end
 
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
@@ -1537,7 +1570,7 @@ function M.definition(bufnr, pos, cb, class)
   linked(bufnr, pos, function(occ, analysis, locs, idx)
     local defs, decls, imports = split_defs(locs, not class and occ or nil)
     local file = index.path(bufnr)
-    defs = nearest(idx, file, occ, locs, defs)
+    defs = nearest(idx, file, occ and occ.sym, locs, defs)
     if not occ then
       local i = import_path_at(analysis, pos)
       return i and with_index(bufnr, analysis, function(all)
@@ -1576,6 +1609,12 @@ function M.definition(bufnr, pos, cb, class)
     end
     for n, loc in ipairs(idx and defs or {}) do
       defs[n] = source_of(idx, loc)
+      local on = occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col
+      local bodies = on and body_of(idx, loc) or {}
+      if #bodies > 0 then
+        defs = bodies
+        break
+      end
     end
     local own = vim.tbl_filter(function(loc) -- other files import it as well
       return loc.file == file
@@ -1603,7 +1642,7 @@ function M.declaration(bufnr, pos, cb)
         }
       end
     end
-    cb(#decls > 0 and decls or #imports > 0 and sorted(imports, file) or nearest(idx, file, occ, locs, defs))
+    cb(#decls > 0 and decls or #imports > 0 and sorted(imports, file) or nearest(idx, file, occ and occ.sym, locs, defs))
   end, true)
 end
 
@@ -2400,14 +2439,19 @@ end
 function M.implementation(bufnr, pos, cb)
   linked(bufnr, pos, function(occ, _, locs, idx, links)
     local file = index.path(bufnr)
-    local function reply(found)
+    local function reply(found, all)
       if #found > 0 then
         return cb(found)
       end
       M.definition(bufnr, pos, function(defs)
-        cb(vim.tbl_filter(function(loc)
-          return loc.occ and real_def(loc) and not loc.decl -- (a module has no `occ`)
-        end, defs))
+        local out = {}
+        for _, loc in ipairs(defs) do
+          if loc.occ and real_def(loc) and not loc.decl then -- (a module has no `occ`)
+            local bodies = all and all.files[loc.file] and body_of(all, loc) or {}
+            vim.list_extend(out, #bodies > 0 and bodies or { loc })
+          end
+        end
+        cb(sorted(out, file))
       end)
     end
     local function is_method(loc)
@@ -2420,7 +2464,7 @@ function M.implementation(bufnr, pos, cb)
         for type in pairs(types) do
           reach(type, 'subs', out)
         end
-        reply(all and declared(all, out, file) or {})
+        reply(all and declared(all, out, file) or {}, all)
       end)
     end
 

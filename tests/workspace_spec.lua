@@ -529,7 +529,7 @@ local IMPORTS = {
       ["a.c"] = "#if X\nstruct node { int v; };\n#else\nstruct node { char v; };\n#endif\nstruct node n;\n",
       ["b.c"] = "struct node { int v; };\n",
     },
-    "a.c", 5, 7, "definition",
+    "a.c", 1, 7, "definition",
     "a.c:1:7 a.c:3:7",
   },
   {
@@ -1672,6 +1672,28 @@ describe('imports', function()
     assert.equals('a.py:3:8', implementation(py, 'a.py', 3, 8))
     assert.equals('a.py:2:6', implementation(py, 'b.py', 0, 14))
     assert.equals('', implementation(py, 'b.py', 1, 16)) -- of a library
+  end)
+
+  it('goes from a typedef without a body to the struct it names', function()
+    for _, ext in ipairs({ 'c', 'cpp' }) do
+      project({
+        ['n.h'] = 'typedef struct Node Node;\ntypedef struct item_s Item;\ntypedef struct { int a; } Box;\ntypedef struct Gone Gone;\n',
+        ['n.' .. ext] = '#include "n.h"\nstruct Node { int v; };\nstruct item_s { int v; };\n',
+        ['m.' .. ext] = '#include "n.h"\nint f(Node *n, Item *i, Box *b, Gone *g);\n',
+      })
+      local function go(op, file, row, col)
+        return fmt(await(symbols[op], open(file), { row, col }))
+      end
+      local node, item = 'n.' .. ext .. ':1:7', 'n.' .. ext .. ':2:7'
+      assert.same({ node, item, 'n.h:2:26', 'n.h:3:20' }, {
+        go('definition', 'n.h', 0, 20), go('definition', 'n.h', 1, 22), go('definition', 'n.h', 2, 26), go('definition', 'n.h', 3, 20),
+      })
+      assert.same({ node, item, 'n.h:2:26', 'n.h:3:20' }, {
+        go('implementation', 'm.' .. ext, 1, 6), go('implementation', 'm.' .. ext, 1, 15), go('implementation', 'm.' .. ext, 1, 24), go('implementation', 'm.' .. ext, 1, 32),
+      })
+      assert.equals('n.h:1:22', go('definition', 'm.' .. ext, 1, 15)) -- a use still leads to the typedef
+      vim.cmd('silent! %bwipeout!')
+    end
   end)
 
   it('edits or reports the methods of derived classes when it renames one', function()
