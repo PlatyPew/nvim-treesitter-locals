@@ -2,6 +2,7 @@
 -- Takes a table on stdin and writes `{ number of the file, its entry }` for each file it could read.
 
 local uv = vim.uv
+uv.os_setpriority(0, 10) -- what the user does goes first; where that is not allowed, nothing happens
 local job = require('string.buffer').decode(io.read('*a'))
 vim.o.runtimepath = job.runtimepath
 vim.o.packpath = job.packpath
