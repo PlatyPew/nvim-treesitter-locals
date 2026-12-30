@@ -338,16 +338,22 @@ function M.complete(bufnr, pos, cb, dropped)
 
   --- Offer the members of `owner`, a class of this file, and of all it is based on. `super`: only what `super`
   --- reaches, which is not the class itself (`own`) and nothing private.
-  --- Returns whether anything it is based on was found.
+  --- Returns whether what it is based on was found: not a name that only stands for a class (`export { a as b }`),
+  --- and with `own` nothing outside of the project.
   local function lineage(idx, owner, sort, super)
-    local places = idx and idx.files[file] and symbols.lineage(idx, file, owner, analysis.bases) or {}
+    local places, open = {}, false
+    if idx and idx.files[file] then
+      places, open = symbols.lineage(idx, file, owner, analysis.bases)
+    end
+    local known = #places > 1 and not (super == 'own' and open)
     for i, place in ipairs(places) do
       local here = place.file == file
+      known = known and (i == 1 or (here and analysis.bases or idx.files[place.file].bases)[place.name] ~= nil)
       offer(not (super == 'own' and i == 1) and (here and analysis.symbols or starting(idx, place.file)) or {}, function(sym)
         return owned(sym, place.name, here, super or place.name ~= owner) and sort
       end, not here and place.file or nil, idx.root)
     end
-    return #places > 1
+    return known
   end
 
   local function names(idx)

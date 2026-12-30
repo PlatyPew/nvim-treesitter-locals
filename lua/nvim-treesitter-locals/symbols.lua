@@ -2339,10 +2339,13 @@ end
 ---@param name string
 ---@param bases table<string, tsl.Bases> of `file` as it is now
 ---@return tsl.Place[]
+---@return boolean open whether some base is outside of the project
 function M.lineage(idx, file, name, bases)
-  local out, seen = { { file = file, name = name } }, { [file .. '\0' .. name] = true }
+  local out, seen, open = { { file = file, name = name } }, { [file .. '\0' .. name] = true }, false
   local function add(from, type)
-    for _, place in ipairs(type_places(idx, from, type, from == file and bases or idx.files[from].bases)) do
+    local places = type_places(idx, from, type, from == file and bases or idx.files[from].bases)
+    open = open or #places == 0 and not (pack_of(idx, from).empty_bases or {})[type:match('[^.]*$')]
+    for _, place in ipairs(places) do
       local key = place.file .. '\0' .. place.name
       out[#out + 1] = not seen[key] and place or nil
       seen[key] = true
@@ -2357,7 +2360,7 @@ function M.lineage(idx, file, name, bases)
     end
     i = i + 1
   end
-  return out
+  return out, open
 end
 
 --- The types of the project by file and name, linked to each other.

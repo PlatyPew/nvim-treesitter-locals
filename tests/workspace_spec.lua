@@ -1619,6 +1619,9 @@ describe('workspace', function()
       .. 'class Low(Mid):\n    def low(self):\n        %s.|\nclass Other:\n    def other(self): pass\n'
     assert.equals('greet hello own', offered('sup.py', py:format('super()')))
     assert.equals('greet hello own', offered('sup.py', py:format('super(Low, self)')))
+    -- more than the project shows: a base from outside of it, and one exported by another name
+    assert.equals('save', offered('sup.py', 'from ext import db\nclass Mid(db.Model):\n    def own(self): pass\nclass Low(Mid):\n    def save(self):\n        super().sa|\n'))
+    assert.matches('own', offered('sup_as.ts', 'class Mid { own() {} }\nexport { Mid as Z };\n', 'sup.ts', "import { Z } from './sup_as';\nclass Low extends Z {\n  low() {\n    super.ow|\n  }\n}\n"))
   end)
 
   it('offers what the module exports, and nothing else, inside of an import', function()
