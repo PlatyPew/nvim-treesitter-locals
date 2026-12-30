@@ -22,6 +22,7 @@
 ---  an `@` in it (`self@120`) names something only this file knows.
 ---@field range? TSNode node covering exactly the whole declaration (document symbols, hover)
 ---@field recv? string members: name of the owner (class, table), when the default is wrong
+---@field loose? boolean members: set on an object of unknown type, so it may be the member of any class
 
 ---@class tsl.RefRule
 ---@field member? boolean

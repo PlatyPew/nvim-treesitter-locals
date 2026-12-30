@@ -304,6 +304,11 @@ definition of `name`. When a rename meets occurrences that could belong to
 another definition, or other definitions that may have to change with it (an
 overridden method), it leaves them alone and tells you how many.
 
+- Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
+  calls in the same file whose function is known. Other calls of something with
+  the name of that function (or, for a constructor, of its class) are left
+  alone and counted. Calls under another name (an import alias, a subclass,
+  `functools.partial`) go unnoticed.
 - Declaration is a prototype or forward declaration where the language has
   them, otherwise the import that brings the name into the file.
 - Imports are followed to the file they name (`require('a.b')`,

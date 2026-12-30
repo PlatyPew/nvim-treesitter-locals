@@ -329,8 +329,8 @@ local function method_of(class, name, facts, inherited)
 end
 
 --- The function of this file whose parameter `name` the keyword argument `node` (`f(name=1)`) sets.
--- ponytail: a method of an object of unknown type and a function of another file are not found;
--- both need the index.
+-- ponytail: a method of an object of unknown type and a function of another file are not found; both
+-- need the index. A rename counts them, see `keyword_arguments` in symbols.lua.
 ---@return TSNode?
 local function called(node, name, source)
   local call = node:parent():parent():parent()
@@ -357,7 +357,7 @@ end
 
 --- `x` in `f(x=1)`: a field when the call builds a class without a constructor of its own (a
 --- dataclass, a named tuple) or copies such an object (`replace(obj, x=1)`, `obj._replace(x=1)`),
---- else a parameter of the callee (see called) and no member at all.
+--- else a parameter of the callee (see called), kept apart from members by `ns`.
 -- ponytail: a capitalized callee from another file is taken for such a class; telling it from one
 -- with an `__init__` needs the index.
 ---@return tsl.RefRule|false
@@ -384,7 +384,7 @@ local function keyword(node, name, source)
   if class then
     return not defining(class, '__init__', facts) and not defining(class, '__new__', facts) and { member = true, recv = owner_of(callee, name, facts, source) }
   end
-  return text:find('^_*%u') ~= nil and { member = true, recv = text }
+  return { member = true, recv = text, ns = not text:find('^_*%u') and 'argument' or nil }
 end
 
 local TYPEPARAM = [[(type_parameter (type [
@@ -472,7 +472,8 @@ return {
       return false -- stock captures the wrapper of `as (a, b)`, and `d` and `k` of `d[k] = 1` in a class
     elseif ptype == 'attribute' then
       -- `self.x = 1` defines a member of the class; the receiver is a plain reference
-      return is_field(node, 'attribute') and { member = true, recv = owner_of(parent:field('object')[1], name, facts_of(node, source), source) }
+      local owner = owner_of(parent:field('object')[1], name, facts_of(node, source), source)
+      return is_field(node, 'attribute') and { member = true, recv = owner, loose = not owner }
     elseif (ptype == 'default_parameter' or ptype == 'typed_default_parameter' or ptype == 'named_expression') and not is_field(node, 'name') then
       return false -- stock also captures the value of `a=b` / `(a := b)`
     elseif kind == 'import' and ptype == 'dotted_name' and node:prev_sibling() and parent:parent():type() == 'import_statement' then

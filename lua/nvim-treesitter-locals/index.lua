@@ -33,7 +33,7 @@ local M = {}
 ---@field unread table<string, integer> language without a usable parser -> number of its files
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 18 -- bump when the stored shape or the analysis changes
+local VERSION = 19 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -101,6 +101,13 @@ local function usable(lang)
   return ok and res
 end
 
+--- Filetype of a file by its name. Neovim 0.11.0 to 0.11.4 finds none for `.ts` without the text.
+---@param path string
+---@return string?
+function M.filetype(path)
+  return vim.filetype.match({ filename = path }) or path:find('%.ts$') and 'typescript' or nil
+end
+
 --- Treesitter language of a file, when it has a parser and a locals query.
 ---@param path string
 ---@param cpp? boolean the project has C++ files, so its `.h` files are taken for C++ too
@@ -115,7 +122,7 @@ local function lang_of(path, cpp)
   end
   local lang = ext_lang[ext]
   if lang == nil then
-    local ft = vim.filetype.match({ filename = path })
+    local ft = M.filetype(path)
     lang = ft and ts.language.get_lang(ft) or false
     if ext == 'h' and not (lang and usable(lang)) and usable('c') then
       lang = 'c' -- Neovim 0.11 takes every `.h` file for C++, and brings a parser for C only
@@ -194,7 +201,7 @@ function M.shared(sym, path, lang)
 end
 
 local KEPT = {
-  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot',
+  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot', 'loose',
 }
 
 --- The index entry for an analysis: its workspace-relevant part, detached from it.

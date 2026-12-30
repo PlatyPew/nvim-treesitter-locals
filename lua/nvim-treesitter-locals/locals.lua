@@ -37,6 +37,7 @@ local M = {}
 ---@field lex? true a member used by its bare name
 ---@field short? 'var'|'key' `{ x }`, both a variable and a key: which of the two this is
 ---@field private? true a member no other file can reach
+---@field loose? true see tsl.DefRule
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 ---@field embed? string see tsl.RefRule
 ---@field ns? string the namespace asked for, of a name found without it: `mod` for the `a` of `a::b`,
@@ -709,6 +710,7 @@ function M.analyze(root, source, lang)
         bind.owned[key] = reach
       end
       -- only `x.name = v` reaches the name through something
+      reach.loose = rule.loose or nil
       reach.at, reach.self, reach.head = reach.left and reach.at == 'val' and 'val' or nil, nil, reach.left and reach.head
       return add_occ(sym, item, def, reach)
     end

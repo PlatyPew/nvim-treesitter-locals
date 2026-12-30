@@ -260,6 +260,13 @@ local function object_owner(b, name, source)
   return b.class and not top and class_owner(b.class, source) or nil
 end
 
+--- Whether `tbl` is a variable set to what a call gave (`local d = a.new()`): an object of unknown type.
+local function is_result(tbl, source)
+  local binding = tbl:type() == 'identifier' and find(get_text(tbl, source), start_of(tbl))
+  local value = binding and not binding.import and binding.value
+  return value and value:type() == 'function_call' and get_text(value:field('name')[1], source) ~= 'setmetatable' or false
+end
+
 --- Owner of the table that `name` stands for at a byte. A name that hides an import is not it.
 local function named(name, binding, source)
   if not binding then
@@ -422,7 +429,8 @@ return {
     local tbl = indexed(node)
     if tbl then
       local fn = assigns_function(parent:parent())
-      return { member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = recv_of(tbl, source) }
+      local owner = recv_of(tbl, source)
+      return { member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = owner, loose = not fn and is_result(tbl, source) }
     elseif ptype == 'field' and is_field(node, 'name') then
       if node:type() ~= 'string' and node:prev_sibling() then
         return false -- `{ [name] = v }`: the value of a variable

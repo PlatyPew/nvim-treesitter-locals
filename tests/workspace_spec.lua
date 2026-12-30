@@ -36,6 +36,28 @@ local IMPORTS = {
     "acc.lua:3:7 acc.lua:7:14 useacc.lua:2:21",
   },
   {
+    "lua: a table reached through a field that is called like a required module keeps its methods",
+    {
+      ["a.lua"] = "local config = require('conf')\nlocal git = require('git')\nprint(config.title, git.config.get('x'))\n",
+      ["git.lua"] = "return { config = require('gitconf') }\n",
+      ["gitconf.lua"] = "local M = {}\nfunction M.get(key) return key end\nreturn M\n",
+      ["conf.lua"] = "return { title = 'a' }\n",
+    },
+    "gitconf.lua", 1, 11, "references",
+    "a.lua:2:31 gitconf.lua:1:11",
+  },
+  {
+    "java: what a file imports with a wildcard is not passed on to the files that import it",
+    {
+      ["p/Lib.java"] = "package p;\npublic class Lib {}\n",
+      ["p/A.java"] = "package p;\nimport q.*;\nclass A extends Lib {}\n",
+      ["q/B.java"] = "package q;\nimport r.*;\npublic class B {}\n",
+      ["r/Lib.java"] = "package r;\npublic class Lib {}\n",
+    },
+    "r/Lib.java", 1, 13, "implementation",
+    "",
+  },
+  {
     "cpp: implicit-this member in an out-of-line body binds to the class in the included header, not a same-named field elsewhere",
     {
       ["shape.hpp"] = "struct Shape { int w_; int area(); };\n",
@@ -935,6 +957,50 @@ describe('imports', function()
     assert.same({ 'a.ts:1:2 a.ts:4:15', 0 }, rename({
       ['a.ts'] = 'class R {\n  m() {}\n}\nabstract class A extends R {\n  run() { this.m(); }\n}\n',
     }, 'a.ts', 2))
+  end)
+
+  it('counts uses it cannot link when it renames an attribute or a parameter', function()
+    for _, case in ipairs({
+      { 'a.py', 2, 'a.py:1:2', 1, {
+        ['a.py'] = 'class C:\n  name = "c"\nx = C()\nx.name = "q"\n',
+      } },
+      { 'a.lua', 2, 'a.lua:1:2', 1, {
+        ['a.lua'] = "local C = {}\nC.name = 'c'\nfunction C.new() return setmetatable({}, { __index = C }) end\nreturn C\n",
+        ['b.lua'] = "local d = require('a').new()\nd.name = 'q'\nlocal own = {}\nown.name = 1\n",
+      } },
+      { 'a.py', 14, 'a.py:1:14 a.py:1:28', 2, {
+        ['a.py'] = 'class C:\n  def f(self, size): return size\nC().f(size=3)\n',
+        ['b.py'] = 'import a\na.C().f(size=3)\nother(size=1)\n',
+      } },
+      { 'a.py', 21, 'a.py:1:21 a.py:1:40', 1, {
+        ['a.py'] = 'class C:\n  def __init__(self, size): self.size = size\n',
+        ['b.py'] = 'import a\na.C(size=3)\n',
+      } },
+    }) do
+      local file, col, edits, count, files = unpack(case)
+      project(files)
+      vim.cmd.edit(root .. '/' .. file)
+      vim.bo.filetype = vim.filetype.match({ buf = 0 })
+      local err, locs, skipped = await(symbols.rename, vim.api.nvim_get_current_buf(), { 1, col }, 'zz')
+      assert.same({ edits, count }, { err or fmt(locs), skipped })
+      vim.cmd('silent! %bwipeout!')
+    end
+  end)
+
+  it('reads .ts files where Neovim (before 0.11.5) has no filetype for the name alone', function()
+    local index, match = require('nvim-treesitter-locals.index'), vim.filetype.match
+    project({ ['i.ts'] = 'export function mk() {}\n', ['u.ts'] = "import { mk } from './i';\nmk();\n" })
+    vim.cmd.edit(root .. '/i.ts')
+    vim.bo.filetype = 'typescript'
+    index.recheck()
+    vim.filetype.match = function(args)
+      return args.buf and match(args) or nil
+    end
+    local ok, err, locs = pcall(await, symbols.rename, vim.api.nvim_get_current_buf(), { 0, 16 }, 'zz')
+    vim.filetype.match = match
+    index.recheck()
+    assert.is_true(ok, err)
+    assert.equals('i.ts:0:16 u.ts:0:9 u.ts:1:0', fmt(locs))
   end)
 
   it('follows an edited tsconfig', function()

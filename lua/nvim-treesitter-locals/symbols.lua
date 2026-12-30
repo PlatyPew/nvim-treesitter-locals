@@ -295,10 +295,11 @@ find = cached('find', function(idx, file, name)
       vim.list_extend(places, (locate(idx, file, i)))
     end
   end
+  local direct = idx.files[file].lang == 'java' -- its imports are for the file itself, never exported again
   for _, import in ipairs(#places == 0 and idx.files[file].imports or {}) do
     if not import.name then
       for path in pairs((index.resolve(idx, file, import.path))) do
-        for _, place in ipairs((find(idx, path, name))) do
+        for _, place in ipairs(not direct and find(idx, path, name) or defined(idx, path, name) and { { file = path, name = name } } or {}) do
           -- the `local M` of another module is not this one
           places[#places + 1] = (not place.loose or pack_of(idx, file).merge_exports) and place or nil
         end
@@ -450,7 +451,7 @@ end)
 ---@field decl boolean nothing but declarations
 ---@field private? boolean
 ---@field split? boolean top-level names: an import that leads elsewhere binds the name too
----@field loose? boolean it may well be the same thing as another group: set through a local of unknown
+---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
 ---  type, or declared for one of several definitions
 
 ---@class tsl.Links the groups of one name, and what its references are bound to
@@ -493,7 +494,7 @@ end
 ---@return tsl.Links
 function Links.new(idx, name, all, pack)
   local self = setmetatable({ idx = idx, name = name, pack = pack, groups = {}, by_home = {}, memo = {}, embedded = {} }, Links)
-  local function define(loc)
+  local function define(loc, foreign)
     local key = group_key(idx, loc, pack)
     local group = self.groups[key]
     if not group then
@@ -520,7 +521,7 @@ function Links.new(idx, name, all, pack)
     end
     table.insert(group.defs, loc)
     group.decl = group.decl and loc.decl == true
-    group.loose = group.loose or loc.occ.at == 'val' and (loc.occ.own or ''):find('@') ~= nil
+    group.loose = group.loose or loc.occ.loose and not foreign or loc.occ.at == 'val' and (loc.occ.own or ''):find('@') ~= nil
     loc.group = group
   end
   local writes = {}
@@ -534,10 +535,11 @@ function Links.new(idx, name, all, pack)
     end
   end
   for _, loc in ipairs(writes) do -- `module.name = v` in another file: a use, when the module has the name
-    if self:resolve(loc) == 'bound' then
+    local how = self:resolve(loc)
+    if how == 'bound' then
       loc.def = nil
     else
-      define(loc)
+      define(loc, how == 'none')
     end
   end
   -- join members whose owner is declared in another file, and declarations with what they declare
@@ -1019,7 +1021,7 @@ function Links:reached(loc, add, found, import_id)
       local places, ext = entity(idx, file, recv)
       if ext or #places == 0 and occ.at == 'own' and not defined(idx, file, recv) and not owns(idx, file, recv) and not occ.self then
         -- (`local conf = config.form`: `form` is a field, of something unknown)
-        if self:named(recv, 'member') then
+        if self:named((recv:gsub('^%.', '')), 'member') then -- (`.form`: see `keyed` in lang/lua.lua)
           return 'weak'
         end
         return 'none', 'free\0' .. recv
@@ -1695,6 +1697,30 @@ local function unread_of(idx, lang)
   return unread
 end
 
+--- How many keyword arguments (`f(size=1)` in Python) may mean the parameter `sym` though nothing links
+--- them to it: those in calls that name its function or, for a constructor, its class.
+---@param idx tsl.Index
+---@param analysis tsl.Analysis of the file `sym` is in
+---@param sym tsl.Symbol
+---@return integer
+local function keyword_arguments(idx, analysis, sym)
+  local at, count = sym.scope or { 0, 0 }, 0
+  local fn = vim.iter(analysis.occs):find(function(occ) -- the first name in `def f(size)`
+    return occ.row == at[1] and occ.col >= at[2]
+  end)
+  local name = fn and fn.def and fn.sym.kind ~= 'parameter' and fn.sym.name
+  local new = name == '__init__' or name == '__new__'
+  name = new and (fn.recv or ''):match('[^.]*$') or name
+  for path, syms in pairs(name and idx.names[sym.name] or {}) do
+    for _, other in ipairs(idx.files[path].lang == analysis.lang and syms or {}) do
+      for _, ref in ipairs((other.ns == 'argument' or new and other.vis == 'member' and not other.ns) and other.refs or {}) do
+        count = count + (ref.recv == name and ref.at ~= 'own' and 1 or 0) -- ('own': `self.size`)
+      end
+    end
+  end
+  return count
+end
+
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
 --- other definitions that may have to be renamed as well,
@@ -1803,6 +1829,11 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
 
+    if analysis.lang == 'python' and sym.vis == 'local' and sym.kind == 'parameter' then
+      return with_index(bufnr, analysis, function(all)
+        cb(nil, edits, skipped + keyword_arguments(all, analysis, sym), 0)
+      end, true)
+    end
     cb(nil, edits, skipped, idx and unread_of(idx, analysis.lang) or 0)
   end, false, true)
 end
