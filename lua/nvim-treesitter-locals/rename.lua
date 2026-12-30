@@ -18,13 +18,11 @@ function M.smart_rename_ts(bufnr)
       if err or not locs then
         return ui.warn(err or 'rename failed')
       end
-      local files = {}
       for _, loc in ipairs(locs) do
         local buf = loc.bufnr or vim.fn.bufnr(loc.file)
         if buf ~= -1 and api.nvim_buf_is_loaded(buf) and not vim.bo[buf].modifiable then
           return ui.warn(ui.short(loc.file) .. ' is not modifiable, rename cancelled')
         end
-        files[loc.file] = true
       end
       local edit = require('nvim-treesitter-locals.lsp').workspace_edit(locs, new_name)
       if api.nvim_buf_get_name(bufnr) == '' then -- no URI leads back to it, and nothing else uses it
@@ -32,7 +30,7 @@ function M.smart_rename_ts(bufnr)
       else
         vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
       end
-      ui.renamed(#locs, vim.tbl_count(files), skipped, unread)
+      ui.renamed(#locs, vim.tbl_count(edit.changes), skipped, unread)
     end)
   end
 

@@ -154,14 +154,11 @@ handlers['textDocument/rename'] = function(bufnr, params, reply)
       end)
     end
     symbols.rename(bufnr, pos, params.newName, function(err, locs, skipped, unread)
-      if locs then
-        local files = {}
-        for _, loc in ipairs(locs) do
-          files[loc.file] = true
-        end
-        ui.renamed(#locs, vim.tbl_count(files), skipped, unread)
+      local edit = locs and M.workspace_edit(locs, params.newName) or nil
+      if edit then
+        ui.renamed(#locs, vim.tbl_count(edit.changes), skipped, unread)
       end
-      reply(locs and M.workspace_edit(locs, params.newName) or nil, err)
+      reply(edit, err)
     end)
   end)
 end
