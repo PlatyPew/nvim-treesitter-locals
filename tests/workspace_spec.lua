@@ -458,6 +458,16 @@ local IMPORTS = {
     "src/a.ts", 0, 13, "implementation",
     "d.ts:1:13 e.ts:1:13 use.ts:1:6",
   },
+  {
+    "typescript: a library name through a barrel file that exports its importer again is no class of the project",
+    {
+      ["src/index.ts"] = "export * from 'extlib';\nexport * from './Fancy';\n",
+      ["src/Fancy.ts"] = "import { Base } from '.';\nexport class Fancy extends Base {}\n",
+      ["legacy/Base.ts"] = "export class Base {}\nclass Old extends Base {}\n",
+    },
+    "src/Fancy.ts", 1, 27, "definition",
+    "index.ts:0:0",
+  },
 }
 
 local root
@@ -865,6 +875,15 @@ describe('imports', function()
       vim.cmd('silent! %bwipeout!')
       return { err or fmt(locs), skipped }
     end
+    assert.same({ 'Base.ts:1:2', 2 }, rename({ -- through any number of barrel files, in circles
+      ['src/ui/Base/Base.ts'] = 'export class Base {\n  on() {}\n}\n',
+      ['src/ui/Base/index.ts'] = "export { Base } from './Base';\n",
+      ['src/ui/Menu/index.ts'] = "export { Menu } from './Menu';\n",
+      ['src/ui/Menu/Menu.ts'] = "import { Base } from '../..';\nexport class Menu extends Base { on() {} }\n",
+      ['src/ui/index.ts'] = "export { Base } from './Base';\nexport { Menu } from './Menu';\n",
+      ['src/index.ts'] = "export * from './ui';\n",
+      ['app.ts'] = "import { Base } from './src';\nclass App extends Base { on() {} }\n",
+    }, 'src/ui/Base/Base.ts', 2))
     assert.same({ 'a.rs:1:5', 1 }, rename({
       ['a.rs'] = 'trait Sup {\n  fn m(&self);\n}\ntrait S where Self: Sup {\n  fn m(&self);\n}\n',
     }, 'a.rs', 5))

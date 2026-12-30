@@ -131,8 +131,6 @@ local module_name = index.module_name
 ---@field loose? true `file` has no such top-level name, only members of something called that
 ---@field star? true without `name`: the module itself, not what it exports by default
 
-local MAX_DEPTH = 6 -- re-exports and base classes followed in a row
-
 ---@param idx tsl.Index
 ---@param file string
 local function pack_of(idx, file)
@@ -207,92 +205,111 @@ end
 local locate
 
 ---@class tsl.Lookup an answer of `cached`, or one being worked out
----@field at integer place among the lookups under way
----@field low number the outermost lookup under way it had to do without (a cycle); its own `at` when only itself
----@field cut? integer depth it was asked at, when MAX_DEPTH ended it early
 ---@field places tsl.Place[]
 ---@field external? boolean
+---@field at? integer its number among the lookups under way, while it is one
+---@field low number the outermost lookup under way that it rests on (a cycle); huge: none, it is final
+---@field fresh? true done in the current round of its cycle
 
---- Memoize `fn(idx, a, b, depth)` until a file of the index changes. Barrel files that export their own
---- importers again make cycles: what is found inside one lacks what the lookups around it have yet to
---- find, so it is kept only until they are done. `partial`: this is such an answer.
--- ponytail: every file of a cycle goes round it once per name, which shows when hundreds of headers
--- include each other in circles; solving a cycle as a whole would do it in one go.
----@return fun(idx: tsl.Index, a: string, b: string|integer, depth?: integer): tsl.Place[], boolean? external, boolean? partial
+local function place_id(place)
+  return table.concat({ place.file, place.name or '', place.owner or '', place.mod or '', tostring(place.loose), tostring(place.star) }, '\0')
+end
+
+--- Memoize `fn(idx, a, b)` until a file of the index changes. Barrel files that export their own importers
+--- again make cycles: the lookups of one are repeated, each going by what the others found so far, until
+--- none finds more. Only then is a name known to be missing (`settled`), and what that means looked at.
+---@return fun(idx: tsl.Index, a: string, b: string|integer): tsl.Place[], boolean? external
 local function cached(kind, fn)
-  return function(idx, a, b, depth)
-    depth = (depth or 0) + 1
+  return function(idx, a, b)
     idx.links = idx.links or {}
     local links = idx.links
-    links.open, links.partial = links.open or {}, links.partial or {}
-    local open, partial = links.open, links.partial
+    links.open, links.cycle, links.changes = links.open or {}, links.cycle or {}, links.changes or 0
+    local open, cycle = links.open, links.cycle
     local key = kind .. '\0' .. a .. '\0' .. b
     local hit = links[key] ---@type tsl.Lookup?
-    if not hit or hit.cut and hit.cut > depth and open[hit.at] ~= hit then
-      local first = #partial + 1
-      hit = { at = #open + 1, low = math.huge, places = {} } -- a cycle finds nothing
-      links[key], open[hit.at] = hit, hit
-      local places, external = fn(idx, a, b, depth)
-      open[hit.at] = nil
-      local seen = {}
-      for _, place in ipairs(places) do -- the ways round a cycle lead to the same places
-        local id = table.concat({ place.file, place.name or '', place.owner or '', place.mod or '', tostring(place.loose), tostring(place.star) }, '\0')
-        hit.places[#hit.places + 1] = not seen[id] and place or nil
-        seen[id] = true
-      end
-      hit.external = external
-      hit.cut = (hit.cut or depth > MAX_DEPTH) and depth or nil
-      if hit.low < hit.at then
-        partial[#partial + 1] = key
-      else
+    if not hit or not (hit.at or hit.fresh or hit.low == math.huge) then
+      local at, first, settled = #open + 1, #cycle + 1, links.settled
+      links.settled = settled and hit ~= nil
+      hit = hit or { places = {} }
+      links[key], open[at], hit.at = hit, hit, at
+      for round = 1, 100 do -- ponytail: no cycle seen took more than 8, the end is there to never hang
+        local changes = links.changes
         hit.low = math.huge
-        for i = #partial, first, -1 do
-          links[partial[i]], partial[i] = nil, nil
+        -- a long chain of files needs more stack than one coroutine has
+        local places, external = (at % 100 == 0 and coroutine.wrap(fn) or fn)(idx, a, b)
+        local seen, unique = {}, {}
+        for _, place in ipairs(places) do -- the ways round a cycle lead to the same places
+          local id = place_id(place)
+          unique[#unique + 1] = not seen[id] and place or nil
+          seen[id] = true
+        end
+        if external ~= hit.external or #unique ~= #hit.places or not vim.iter(hit.places):all(function(place)
+          return seen[place_id(place)]
+        end) then
+          links.changes = links.changes + 1
+        end
+        hit.places, hit.external = unique, external
+        local again = round < 100 and hit.low == at and not (links.settled and links.changes == changes)
+        links.settled = links.settled or links.changes == changes
+        for i = #cycle, hit.low >= at and first or math.huge, -1 do
+          cycle[i].fresh, cycle[i].low = nil, again and at or math.huge
+          cycle[i] = nil
+        end
+        if not again then
+          break
         end
       end
+      links.settled, open[at], hit.at = settled, nil, nil
+      if hit.low < at then
+        hit.fresh, cycle[#cycle + 1] = true, hit
+      else
+        hit.low = math.huge
+      end
     end
-    local low = open[hit.at] == hit and hit.at or hit.low
     local around = open[#open]
     if around then
-      around.low = math.min(around.low, low)
-      around.cut = around.cut or hit.cut
+      around.low = math.min(around.low, hit.at or hit.low)
     end
-    return hit.places, hit.external, low < math.huge
+    return hit.places, hit.external
   end
 end
 
+--- Whether what the current lookup did not find may turn up yet, in the next round of its cycle.
+local function undecided(idx)
+  local links = idx.links
+  return not links.settled and links.open[#links.open].low < math.huge
+end
+
 --- Where the module `file` has the name `name` from: itself, or what it imports and exports again.
----@type fun(idx: tsl.Index, file: string, name: string, depth?: integer): tsl.Place[]
+---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[]
 local find
-find = cached('find', function(idx, file, name, depth)
+find = cached('find', function(idx, file, name)
   if defined(idx, file, name) then
     return { { file = file, name = name } }
   end
   local places = {}
-  if depth <= MAX_DEPTH then
-    for i, import in ipairs(idx.files[file].imports) do
-      if import.name == name then
-        vim.list_extend(places, (locate(idx, file, i, depth)))
-      end
+  for i, import in ipairs(idx.files[file].imports) do
+    if import.name == name then
+      vim.list_extend(places, (locate(idx, file, i)))
     end
-    for _, import in ipairs(#places == 0 and idx.files[file].imports or {}) do
-      if not import.name then
-        for path in pairs((index.resolve(idx, file, import.path))) do
-          for _, place in ipairs((find(idx, path, name, depth))) do
-            -- the `local M` of another module is not this one
-            places[#places + 1] = (not place.loose or pack_of(idx, file).merge_exports) and place or nil
-          end
+  end
+  for _, import in ipairs(#places == 0 and idx.files[file].imports or {}) do
+    if not import.name then
+      for path in pairs((index.resolve(idx, file, import.path))) do
+        for _, place in ipairs((find(idx, path, name))) do
+          -- the `local M` of another module is not this one
+          places[#places + 1] = (not place.loose or pack_of(idx, file).merge_exports) and place or nil
         end
       end
     end
   end
   -- a table no other file sees (`local M` in Lua), or out-of-line members only
-  return #places == 0 and owns(idx, file, name) and { { file = file, name = name, loose = true } } or places
+  return #places == 0 and not undecided(idx) and owns(idx, file, name) and { { file = file, name = name, loose = true } } or places
 end)
 
 --- What import number `i` of `file` names. `external`: nothing of the project.
----@type fun(idx: tsl.Index, file: string, i: integer, depth?: integer): tsl.Place[], boolean? external
-locate = cached('locate', function(idx, file, i, depth)
+---@type fun(idx: tsl.Index, file: string, i: integer): tsl.Place[], boolean? external
+locate = cached('locate', function(idx, file, i)
   local import = idx.files[file].imports[i]
   local want = import.item or not import.alias and import.name or nil
   want = want and want:match('[^.]*$')
@@ -304,12 +321,12 @@ locate = cached('locate', function(idx, file, i, depth)
     local inner, left = index.resolve_path(idx, file, import.path .. (import.path:find('::') and '::' or '/') .. want)
     if next(inner) and #left == 0 then
       if vim.iter(files):any(function(path)
-        return #find(idx, path, want, depth) > 0
+        return #find(idx, path, want) > 0
       end) then -- a name of the module (a barrel file exports it again), or both (Rust): the use tells
         for path in pairs(inner) do
           places[#places + 1] = { file = path, mod = want, star = true }
         end
-      else
+      elseif not undecided(idx) then
         files, rest, want, mod = inner, {}, nil, want
       end
     end
@@ -317,7 +334,7 @@ locate = cached('locate', function(idx, file, i, depth)
   if not next(files) then
     -- `using ns::name`: the namespace is found by its name in what the file includes
     -- (`namespace n = ns;`: the namespace itself)
-    for _, place in ipairs(mod and pack_of(idx, file).merge_exports and find(idx, file, mod, depth) or {}) do
+    for _, place in ipairs(mod and pack_of(idx, file).merge_exports and find(idx, file, mod) or {}) do
       places[#places + 1] = { file = place.file, name = want or mod, owner = want and mod }
     end
     return places, #places == 0
@@ -330,20 +347,20 @@ locate = cached('locate', function(idx, file, i, depth)
       elseif #rest > 1 then
         places[#places + 1] = { file = path, name = last, owner = rest[#rest - 1] }
       else
-        for _, place in ipairs((find(idx, path, last, depth))) do
+        for _, place in ipairs((find(idx, path, last))) do
           -- `Limits.MAX`: more likely a member of the type the file is named after
           places[#places + 1] = { file = place.file, name = last, owner = place.owner or place.file == path and module_name(path) or nil }
         end
       end
     elseif want and want ~= mod then
-      local found, _, partial = find(idx, path, want, depth)
+      local found = find(idx, path, want)
       -- a name the module does not have is one for the module itself (`local m = require('mod')`)
-      vim.list_extend(places, (#found > 0 or partial) and found or { { file = path, mod = mod } })
+      vim.list_extend(places, (#found > 0 or undecided(idx)) and found or { { file = path, mod = mod } })
     else
       -- the module and what is imported from it have the same name: `from approx import approx`, or
       -- `local cache = require('cache')`. When the path ends in the name it is the module (`mod x;`),
       -- ponytail: but for a file named after the type in it (Java), told by the capital letter.
-      local named = want and (not import.tail or want:find('^%u')) and find(idx, path, want, depth) or {}
+      local named = want and (not import.tail or want:find('^%u')) and find(idx, path, want) or {}
       if not (import.item and #named > 0) and not vim.iter(named):any(function(place)
         return is_top(idx, place) -- `import { logger } from './logger'`
       end) then
@@ -354,7 +371,7 @@ locate = cached('locate', function(idx, file, i, depth)
       for n, other in ipairs(import.alias and not import.star and langs.group(idx.files[path].lang) == 'ecma' and idx.files[path].imports or {}) do
         -- `import Card from './Card'; export default Card`
         if (other.as or other.name) == 'default' or (idx.files[path].exports or {})[other.name] then
-          vim.list_extend(places, (locate(idx, path, n, depth)))
+          vim.list_extend(places, (locate(idx, path, n)))
         end
       end
     end
@@ -368,24 +385,21 @@ local function has_globals(pack)
 end
 
 --- What a class, table or module called `name` is in `file`, as seen from its top level.
----@type fun(idx: tsl.Index, file: string, name: string, depth?: integer): tsl.Place[], boolean? external
+---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[], boolean? external
 local entity
-entity = cached('entity', function(idx, file, name, depth)
-  if depth > MAX_DEPTH then
-    return {}
-  end
+entity = cached('entity', function(idx, file, name)
   local first, rest = name:match('^([^.]+)%.(.+)$')
   if first and not owns(idx, file, name) then -- `mod.Base`
     local path = name:match('^(.+)%.'):gsub('%.', '::') -- `crate::mod::Base`: listed as an import of `crate::mod`
     first = vim.iter(idx.files[file].imports):any(function(import)
       return import.name == path
     end) and path or first
-    local places, external = entity(idx, file, first, depth)
+    local places, external = entity(idx, file, first)
     local out = {}
     local inner = first ~= path and not pack_of(idx, file).merge_exports and path:match('[^:]*$')
     for _, place in ipairs(places) do
-      for _, at in ipairs(inner and find(idx, place.file, inner, depth) or { place }) do -- not the `Base` of `pkg`
-        vim.list_extend(out, (find(idx, at.file, rest:match('[^.]*$'), depth)))
+      for _, at in ipairs(inner and find(idx, place.file, inner) or { place }) do -- not the `Base` of `pkg`
+        vim.list_extend(out, (find(idx, at.file, rest:match('[^.]*$'))))
       end
     end
     if #places == 0 and not external and idx.files[file].lang == 'java' then -- `pkg.Base`, without an import
@@ -396,13 +410,13 @@ entity = cached('entity', function(idx, file, name, depth)
     end
     return out, external
   end
-  local places, external = find(idx, file, name, depth), nil
+  local places, external = find(idx, file, name), nil
   if #places > 0 then
     return places
   end
   for i, import in ipairs(idx.files[file].imports) do
     if import.name == name then
-      external = select(2, locate(idx, file, i, depth)) or external
+      external = select(2, locate(idx, file, i)) or external
     end
   end
   if not external and has_globals(pack_of(idx, file)) then
@@ -711,15 +725,21 @@ end
 
 --- Whether import number `i` of `file` leads to one of the targets, under whatever names it is exported
 --- again on the way.
-function Links:leads(file, i, depth)
-  depth = depth or 1
+---@param seen? table<string, true> imports asked already
+function Links:leads(file, i, seen)
+  seen = seen or {}
+  local key = file .. '\0' .. i
+  if seen[key] then
+    return false
+  end
+  seen[key] = true
   return vim.iter((locate(self.idx, file, i))):any(function(place)
     local group = place.name and self:at(place) or not place.name and self:default(place)
     if group and self.targets[group] then
       return true
     end
-    for n, other in ipairs(place.name and depth < MAX_DEPTH and self.idx.files[place.file].imports or {}) do
-      if other.as == place.name and self:leads(place.file, n, depth + 1) then
+    for n, other in ipairs(place.name and self.idx.files[place.file].imports or {}) do
+      if other.as == place.name and self:leads(place.file, n, seen) then
         return true
       end
     end
@@ -1314,13 +1334,12 @@ end
 ---@param loc tsl.Location
 ---@return tsl.Location
 local function source_of(idx, loc)
-  for _ = 1, MAX_DEPTH do
-    local at = loc
+  local at, seen = nil, {}
+  while loc ~= at and not seen[loc.file .. '\0' .. loc.name] do
+    at = loc
+    seen[at.file .. '\0' .. at.name] = true
     for i, other in ipairs(at.sym and at.sym.ns == 'module' and idx.files[at.file].imports or {}) do
       loc = other.as == at.name and follow(idx, at.file, i)[1] or loc
-    end
-    if loc == at then
-      break
     end
   end
   return loc
