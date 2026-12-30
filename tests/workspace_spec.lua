@@ -1076,6 +1076,7 @@ describe('imports', function()
           ['b.py'] = 'from helper import greet\nimport helper as h\n',
           ['c.py'] = 'from pkg import util\nfrom pkg import util as u\nutil.go()\n',
           ['d.py'] = 'import pkg.util\nimport pkg\npkg.util.go(pkg)\n',
+          ['e.py'] = 'import a\na.f(helper=1)\n', -- a keyword argument is no use of `a.helper`
         },
         { ['helper.py'] = 'aid.py', ['pkg/util.py'] = 'pkg/tool.py' },
         {

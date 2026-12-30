@@ -168,10 +168,12 @@ local function view(root, files, rename, at)
     if to then
       out.files[to] = entry
       for _, sym in ipairs(entry.syms) do
-        local by_path = out.names[sym.name] or {}
-        out.names[sym.name] = by_path
-        by_path[to] = by_path[to] or {}
-        table.insert(by_path[to], sym)
+        if sym.ns ~= 'argument' then -- `f(name=1)` in Python is no use of a module
+          local by_path = out.names[sym.name] or {}
+          out.names[sym.name] = by_path
+          by_path[to] = by_path[to] or {}
+          table.insert(by_path[to], sym)
+        end
       end
     end
   end
