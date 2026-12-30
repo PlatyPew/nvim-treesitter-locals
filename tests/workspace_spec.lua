@@ -898,6 +898,28 @@ describe('workspace', function()
     assert.is_true(vim.uv.fs_stat(own).mtime.sec >= now)
   end)
 
+  it('says nothing when the cache directory cannot be made, and stores the index once it can', function()
+    local index = require('nvim-treesitter-locals.index')
+    local dir = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals'
+    vim.fn.delete(dir, 'rf')
+    vim.fn.writefile({}, dir)
+    vim.v.errmsg = ''
+    local idx = await(index.update, root)
+    local tried = vim.wait(5000, function()
+      return vim.v.errmsg ~= '' or idx.saving == false
+    end)
+    vim.fn.delete(dir)
+    assert.equals('', vim.v.errmsg)
+    assert.is_true(tried)
+    vim.fn.writefile({ 'function New() end' }, root .. '/new.lua')
+    await(function(cb)
+      index.update(root, cb, true)
+    end)
+    assert.is_true(vim.wait(5000, function()
+      return vim.uv.fs_stat(dir .. '/' .. vim.fn.sha256(root) .. '.idx') ~= nil
+    end))
+  end)
+
   it('keeps symbols packed until they are asked for, and then the same tables', function()
     local index = require('nvim-treesitter-locals.index')
     local idx = await(index.update, root)

@@ -521,7 +521,7 @@ local function save(index)
       local file = cache_file(index.root)
       -- (quitting during this write leaves the file behind, until `sweep` finds it)
       local part = ('%s.%d.part'):format(file, uv.os_getpid())
-      vim.fn.mkdir(vim.fs.dirname(file), 'p')
+      pcall(vim.fn.mkdir, vim.fs.dirname(file), 'p') -- (without it, opening fails below)
       local fd = uv.fs_open(part, 'w', 420) -- 0644
       if not fd then
         index.saving = false
