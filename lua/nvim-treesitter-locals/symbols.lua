@@ -1557,6 +1557,10 @@ local function left_behind(links, weak)
           if place.name then
             ancestors(place.file, place.name, seen)
           end
+          -- a default import is the class the module exports
+          for name in pairs(not place.name and idx.files[place.file].exports or {}) do
+            ancestors(place.file, name, seen)
+          end
         end
       end
     end

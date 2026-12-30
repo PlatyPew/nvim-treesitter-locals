@@ -748,6 +748,15 @@ describe('imports', function()
     }, 'base.py', 6, {
       ['sub.py'] = 'from base import Base\nclass Sub( # note\n  Base,\n):\n  def m(self): pass',
     }))
+    for base, import in pairs({ -- a base class that is all its module exports
+      ['export default class R {\n  m() {}\n}\n'] = "import Q from './r';\n",
+      ['class R {\n  m() {}\n}\nmodule.exports = R;\n'] = "const Q = require('./r');\n",
+    }) do
+      assert.same({ 'a.js:2:32 r.js:1:2', 1 }, rename({
+        ['r.js'] = base,
+        ['a.js'] = import .. 'class X extends Q { m() {} }\nclass Y extends Q { go() { this.m(); } }\n',
+      }, 'r.js', 2))
+    end
     assert.same({ 'a.ts:1:2 a.ts:4:15', 0 }, rename({
       ['a.ts'] = 'class R {\n  m() {}\n}\nabstract class A extends R {\n  run() { this.m(); }\n}\n',
     }, 'a.ts', 2))
