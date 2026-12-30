@@ -1642,7 +1642,20 @@ end
 ---@param file string
 ---@param needle string
 local function analysis_of(idx, file, needle)
-  local text = table.concat(M.read_lines(file, nil, 0, 1e7), '\n')
+  local text
+  local f = vim.fn.bufloaded(file) == 0 and io.open(file, 'rb')
+  if f then
+    local raw = f:read('*a')
+    f:close()
+    -- (every encoding of files leaves ASCII as it is, but for those with NULs)
+    if not raw:find(needle, 1, true) and not needle:find('[\128-\255]') and not raw:find('\0', 1, true) then
+      return nil
+    end
+    local ok, decoded = pcall(index.decode, file, raw)
+    text = ok and decoded or raw
+  else
+    text = table.concat(M.read_lines(file, nil, 0, 1e7), '\n')
+  end
   if not text:find(needle, 1, true) then
     return nil
   end
@@ -2451,13 +2464,8 @@ end
 ---@param last integer
 ---@return string[]
 function M.read_lines(file, bufnr, first, last)
-  if not bufnr then
-    for _, buf in ipairs(api.nvim_list_bufs()) do
-      if api.nvim_buf_is_loaded(buf) and index.path(buf) == file then
-        bufnr = buf
-        break
-      end
-    end
+  if not bufnr and vim.fn.bufloaded(file) == 1 then -- (under whatever name: Neovim compares inodes)
+    bufnr = vim.fn.bufadd(file)
   end
   if bufnr then
     return api.nvim_buf_get_lines(bufnr, first, last + 1, false)
