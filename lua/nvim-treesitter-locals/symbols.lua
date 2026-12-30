@@ -513,6 +513,7 @@ end)
 ---  type, or declared for one of several definitions
 ---@field set? boolean its owner is a variable of unknown type and no module: references list it with every
 ---  other member of the name but methods
+---@field setter? boolean a property with a setter (Python)
 
 ---@class tsl.Links the groups of one name, and what its references are bound to
 ---@field groups table<string, tsl.Group>
@@ -648,6 +649,10 @@ function Links.new(idx, name, all, pack)
     end
   end
   for _, loc in ipairs(all) do
+    local owned = loc.vis == 'member' and loc.occ.lex and self.groups[group_key(idx, loc, pack)]
+    for _, def in ipairs(owned and owned.defs or {}) do -- `@name.setter` in front of `def name`
+      owned.setter = owned.setter or def.range and def.range[1] <= loc.row and loc.row < def.row
+    end
     local how, res = nil, nil
     if loc.occ.embed then
       how, res = self:resolve(loc)
@@ -1180,9 +1185,11 @@ local function meet(a, b)
   return false
 end
 
---- Whether a group is a plain method, which nobody sets: a property with a setter has two definitions.
+--- Whether a group is a plain method, which nobody sets, however often it is defined.
 local function is_method(group)
-  return #group.defs == 1 and is_function(group.defs[1].kind)
+  return not group.setter and vim.iter(group.defs):all(function(def)
+    return is_function(def.kind)
+  end)
 end
 
 --- Whether one of `groups` may be the same member as one of `targets`: either is set through a variable of

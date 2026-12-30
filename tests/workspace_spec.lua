@@ -66,6 +66,15 @@ local IMPORTS = {
     "a.py:2:8 a.py:3:5 a.py:4:8 b.py:2:2 b.py:3:5",
   },
   {
+    "python: an attribute set through a variable is no use of a method defined twice",
+    {
+      ["a.py"] = "class Conf:\n    @overload\n    def debug(self): pass\n    def debug(self, v=1): return self.debug()\n",
+      ["b.py"] = "def f(c):\n    c.debug = True\n    return c.debug\n",
+    },
+    "a.py", 2, 8, "references",
+    "a.py:2:8 a.py:3:38 a.py:3:8",
+  },
+  {
     "lua: a field set through a variable of unknown type leads to the table that defines it, not one of a plain table",
     {
       ["a.lua"] = "local C = {}\nfunction C.new()\n  local self = setmetatable({}, C)\n  self.name = 1\n  return self\nend\n"
