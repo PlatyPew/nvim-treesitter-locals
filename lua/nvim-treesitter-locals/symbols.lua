@@ -511,6 +511,7 @@ end)
 ---@field split? boolean top-level names: an import that leads elsewhere binds the name too
 ---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
 ---  type, or declared for one of several definitions
+---@field mixed? 'static'|'instance' JavaScript: which of the two this is, when a base class has the other one
 ---@field set? boolean its owner is a variable of unknown type and no module: references list it with every
 ---  other member of the name but methods
 ---@field setter? boolean a property with a setter (Python)
@@ -1205,6 +1206,13 @@ local function maybe_same(groups, targets)
   return false
 end
 
+--- Whether a use bound to `groups` may be the method a base class has: in JavaScript `B.m()` is the static one,
+--- `this.m()` and `super.m()` can be either.
+local function is_mixed(loc, groups)
+  local mixed = next(groups).mixed
+  return mixed == 'instance' or mixed == 'static' and loc.occ.at == 'own'
+end
+
 --- Narrow same-named candidates down to the ones that are the origin's symbol.
 ---@param all tsl.Location[] every occurrence of the name
 ---@param start tsl.Location the origin, an element of `all`
@@ -1225,7 +1233,7 @@ local function narrow(all, start, idx, pack, overrides)
     if how == 'none' then
       links.targets, id = {}, res --[[@as string]]
     elseif how == 'bound' then
-      links.targets = res
+      links.targets, links.unsure = res, is_mixed(start, res) and 'doubt' or nil
     else
       local fits, count, unlikely = links:candidates(start)
       links.targets, links.possible, links.unsure = fits, count, unlikely and 'doubt' or how
@@ -1249,7 +1257,7 @@ local function narrow(all, start, idx, pack, overrides)
         keep = id == res
       elseif how == 'bound' then
         keep = meet(res, links.targets)
-        loc.weak = next(res, next(res)) ~= nil or nil
+        loc.weak = (next(res, next(res)) ~= nil or is_mixed(loc, res)) or nil
         if not keep and maybe_same(res, links.targets) then
           keep, loc.weak = true, 'set'
         end
@@ -2477,7 +2485,8 @@ function Links:join_overrides()
       end
       -- (one name can be both: `B.m()` and `b.m()` in JavaScript, overloads in C++ and Java)
       for _, type in ipairs(loc.occ.virtual == false and lang ~= 'java' and resolve(loc.file, loc.recv) or {}) do
-        static[type] = true
+        static[type] = static[type] or {}
+        static[type][root_of(group)] = true
       end
       for _, type in ipairs(method and (next(traits) and vim.tbl_keys(traits) or resolve(loc.file, loc.recv)) or {}) do
         slots[type] = true
@@ -2489,6 +2498,14 @@ function Links:join_overrides()
       at[type] = at[type] or {}
       at[type][root_of(group)] = true
       unclear[type] = unclear[type] or next(slots, next(slots)) ~= nil
+    end
+  end
+  for what, has in pairs(pack.group == 'ecma' and { static = static, instance = at } or {}) do
+    local other = has == static and at or static
+    for type, groups in pairs(has) do
+      for group in pairs(not other[type] and meet(reach(type, 'supers', {}), other) and groups or {}) do
+        group.mixed = what
+      end
     end
   end
   for type in pairs(pack.merge_exports and static or {}) do

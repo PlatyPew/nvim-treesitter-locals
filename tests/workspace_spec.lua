@@ -2059,6 +2059,18 @@ describe('imports', function()
         { ['a.ts'] = 'interface S { make(): void }\nclass B implements S { make() {} static make() {} }\nB.make();\n' },
         'a.ts', 0, 14, 'a.ts:0:14', 2,
       },
+      { -- one class has one, its base the other: `B.make()` is not the method of `B`, `this.make()` may not be
+        { ['a.js'] = 'class A { static make() {} }\nclass B extends A { make() { this.make(); } }\nB.make();\n' },
+        'a.js', 1, 20, 'a.js:1:20', 3,
+      },
+      {
+        { ['a.js'] = 'class A { make() {} }\nclass B extends A { static make() {} k() { this.make(); } }\nB.make();\n' },
+        'a.js', 1, 27, 'a.js:1:27 a.js:2:2', 2,
+      },
+      {
+        { ['a.js'] = 'class A { static make() {} }\nclass B extends A { make() {} }\nB.make();\n' },
+        'a.js', 2, 2, 'It is not certain what "make" is here; rename it from its definition',
+      },
       { -- a static method overrides nothing, wherever its body is
         {
           ['a.hpp'] = 'struct A { virtual int m(); };\nstruct B : A { static int m(int); };\nstruct C : A { int m(); };\n',
