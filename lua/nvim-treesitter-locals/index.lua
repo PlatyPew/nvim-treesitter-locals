@@ -32,6 +32,7 @@ local M = {}
 ---@field names table<string, table<string, tsl.Symbol[]|integer>> name -> path -> symbols (see M.at)
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
 ---@field cpp? boolean its `.h` files are taken for C++; nil: not known yet
+---@field manifests? string[] every package.json, but for those of installed packages
 ---@field unread table<string, integer> language without a usable parser -> number of its files
 ---@field cache? { text: string, at: integer } the stored index, while entries are left in it, and where the next one starts
 ---@field unpacking? vim.SystemObj has the stored index soon
@@ -1009,8 +1010,11 @@ function M.update(root, cb, fresh, typing, unasked)
       end
     end
 
-    local cpp, c = false, false
+    local cpp, c, manifests = false, false, {}
     for _, rel in ipairs(paths) do
+      if rel:sub(-12) == 'package.json' and not rel:find('node_modules/', 1, true) then
+        manifests[#manifests + 1] = root .. '/' .. rel
+      end
       cpp = cpp or rel:find('%.[ch][cpxh+][px+]?$') ~= nil
       c = c or rel:find('%.c$') ~= nil
     end
@@ -1019,6 +1023,9 @@ function M.update(root, cb, fresh, typing, unasked)
       for path, buf in pairs(loaded_buffers()) do
         cpp = cpp or vim.bo[buf].filetype == 'cpp' and path:find('%.h$') ~= nil and vim.startswith(path, root .. '/')
       end
+    end
+    if not vim.deep_equal(manifests, index.manifests) then
+      index.manifests, index.modules, index.resolved, index.links = manifests, nil, nil, nil
     end
     index.dirty = index.dirty or index.cpp ~= cpp
     index.cpp = cpp
@@ -1234,6 +1241,33 @@ local function nearest(index, dir, names)
       return nil
     end
   end
+end
+
+--- The package.json with the `name` that a script in `dir` imports, and the folder it is in. nil when an
+--- installed package is meant, or one of several.
+---@return table? json, string? dir
+local function package_of(index, dir, name)
+  local m = modules_of(index)
+  if not m.packages then
+    m.packages = {}
+    for _, path in ipairs(index.manifests or {}) do -- ponytail: `workspaces` is not looked at
+      local ok, json = pcall(vim.json.decode, read(index, path) or '')
+      local key = ok and type(json) == 'table' and type(json.name) == 'string' and json.name
+      if key then
+        m.packages[key] = m.packages[key] or {}
+        m.packages[key][vim.fs.dirname(path)] = json
+      end
+    end
+  end
+  local found, at = m.packages[name], nil
+  if not found then
+    return nil
+  end
+  for up in vim.fs.parents(dir .. '/x') do
+    at = at or uv.fs_realpath(up .. '/node_modules/' .. name) -- (a link, for one of the project)
+  end
+  at = at or next(found, next(found)) == nil and next(found) or ''
+  return found[at], at
 end
 
 --- First match of `pattern` in the manifest `name` nearest above `dir`, and the directory it is in.
@@ -1497,6 +1531,19 @@ local function resolve(index, from, import_path)
     end
     if next(found) then
       return found
+    end
+    -- ponytail: `exports` is not read, `pkg/a` is always the file or folder in the package
+    local name = import_path:match('^@[^/]+/[^/]+') or import_path:match('^[^/]+') or ''
+    local json, dir = package_of(index, here, name)
+    local starts = { import_path:sub(#name + 2) }
+    if json and name == import_path then
+      starts = { json.source or 0, json.types or 0, json.module or 0, json.main or 0, 'index', 'src/index' }
+    end
+    for _, start in ipairs(json and starts or {}) do
+      local files = type(start) == 'string' and script(absolute(dir, './' .. start))
+      if files then
+        return files
+      end
     end
     -- nothing there: an empty set would say that the import names nothing in the project
   end

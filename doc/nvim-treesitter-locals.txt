@@ -402,6 +402,9 @@ leaves them alone and tells you how many.
   Without a config, with a broken one, or when an alias leads to no file,
   `@/lib/x` and `~/lib/x` match files whose path ends in `lib/x`. A config
   is read from disk; edits count once they are saved.
+  The name of a package of the project leads to the `source`, `types`,
+  `module` or `main` of its package.json that is there, else to `index` or
+  `src/index`; when a file moves, imports by such a name are left alone.
 - Call hierarchy groups references by the function they sit in. Every use
   counts, not only calls.
 - Implementation and type hierarchy follow the base classes, interfaces and

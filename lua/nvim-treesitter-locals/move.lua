@@ -163,6 +163,7 @@ local function python_packages(root, files, map)
 end
 
 --- What `index.resolve` needs of a project, with other paths.
+-- ponytail: without its package.json files, so an import of `@acme/ui/button` stays as it is when that file moves
 ---@param files table<string, tsl.FileEntry>
 ---@param syms_of fun(name: string): table<string, tsl.Symbol[]> by a path of `files`
 ---@param rename fun(path: string): string? nil: leave the file out

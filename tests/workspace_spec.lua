@@ -497,6 +497,24 @@ local IMPORTS = {
     "m.ts:0:9 m.ts:1:7 types.d.ts:0:17",
   },
   {
+    "typescript: a package of the project is found by its name, with a folder of it as well",
+    {
+      ["packages/ui/package.json"] = '{ "name": "@acme/ui", "types": "dist/index.d.ts", "main": "lib/main.js" }',
+      ["packages/ui/lib/main.ts"] = "export function Button() {}\n",
+      ["packages/ui/icons/index.ts"] = "export * from 'plain';\n",
+      ["packages/plain/package.json"] = '{ "name": "plain" }',
+      ["packages/plain/src/index.js"] = "export function Icon() {}\n",
+      ["packages/app/a.ts"] = "import { Button } from '@acme/ui';\nimport { Icon } from '@acme/ui/icons';\nButton(Icon);\n",
+      -- two of that name: one may be a copy for a test
+      ["packages/twin/package.json"] = '{ "name": "twin" }',
+      ["packages/twin/index.ts"] = "export * from '@acme/ui';\n",
+      ["test/twin/package.json"] = '{ "name": "twin" }',
+      ["packages/app/b.ts"] = "import { Button } from 'twin';\n",
+    },
+    "packages/app/a.ts", 2, 0, "references",
+    "a.ts:0:9 a.ts:2:0 main.ts:0:16",
+  },
+  {
     "typescript: a malformed config counts as none",
     {
       ["tsconfig.json"] = '{ "compilerOptions": { "paths": 5 } }',
@@ -2494,6 +2512,11 @@ describe('imports', function()
     assert.same({}, resolve('/main.go', 'brandnew/lib'))
     vim.fn.writefile({ '{ "compilerOptions": { "paths": { "@/*": ["./two/*"] } } }' }, root .. '/base.json')
     assert.same({ root .. '/two/x.ts' }, resolve('/main.ts', '@/x'))
+    vim.fn.writefile({ '{ "name": "pkg" }' }, root .. '/lib/package.json')
+    vim.fn.writefile({ '' }, root .. '/lib/index.ts')
+    assert.same({ root .. '/lib/index.ts' }, resolve('/main.ts', 'pkg'))
+    vim.fn.writefile({ '{ "name": "renamed" }' }, root .. '/lib/package.json')
+    assert.same({}, resolve('/main.ts', 'pkg'))
     vim.fn.writefile({ 'module brandnew' }, root .. '/go.mod')
     assert.same({ root .. '/lib/lib.go' }, resolve('/main.go', 'brandnew/lib'))
   end)
