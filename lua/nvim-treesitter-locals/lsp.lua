@@ -592,9 +592,13 @@ local function follow(root, moves, answer)
     vim.tbl_map(note_pending, files)
     ui.moved(files, told)
   end
-  local function run()
+  ---@param again? tsl.Index a file changed while it was loaded; given to a waiter
+  local function run(again)
     index.update(root, function(idx)
       local todo = move.edits(idx, moves, known)
+      if again then -- without a break now: something may unload the files each time
+        return edit(todo)
+      end
       -- others would go by the old imports: they wait, as they do while the index is read
       idx.updating = true
       load_files(vim.tbl_map(move.mapper(moves), vim.tbl_keys(todo.edits)), function(changed)

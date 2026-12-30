@@ -1783,6 +1783,24 @@ describe('imports', function()
     assert.same(expected, result())
   end)
 
+  it('edits files that something unloads again', function()
+    local client = served({ ['util.ts'] = '', ['main.ts'] = '', ['a.ts'] = "import './util';", ['b.ts'] = "import './util';" }, 'main.ts')
+    local id = vim.api.nvim_create_autocmd('BufReadPost', {
+      callback = function(args)
+        vim.uv.sleep(20) -- a turn each
+        vim.schedule(function()
+          if not vim.bo[args.buf].modified then
+            vim.api.nvim_buf_delete(args.buf, { unload = true })
+          end
+        end)
+      end,
+    })
+    local told = explore(client, 'util.ts', 'tool.ts', true)
+    vim.api.nvim_del_autocmd(id)
+    assert.matches('Updated imports in 2 files', told)
+    assert.same({ "import './tool';", "import './tool';" }, { text('a.ts'), text('b.ts') })
+  end)
+
   it('follows Python files that move in one request', function() -- as oil.nvim does it
     local client = served({ ['main.py'] = 'from c import c', ['a.py'] = 'g = 1', ['c.py'] = 'from a import g\nc = g' }, 'main.py')
     local both, told, notify = renames('a.py', 'x/a.py'), {}, vim.notify
