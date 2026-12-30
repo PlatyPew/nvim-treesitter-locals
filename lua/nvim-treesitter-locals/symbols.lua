@@ -1952,13 +1952,14 @@ local function captures(analysis, locs, sym, new_name)
   return false
 end
 
---- The analysis of a file as it is in the editor, when the word `needle` occurs in it at all.
----@param idx tsl.Index
+--- The text of a file as it is in the editor, when the word `needle` occurs in it at all.
 ---@param file string
 ---@param needle string
-local function analysis_of(idx, file, needle)
+---@param bufnr? integer
+---@return string?
+local function text_of(file, needle, bufnr)
   local text
-  local f = vim.fn.bufloaded(file) == 0 and io.open(file, 'rb')
+  local f = not bufnr and vim.fn.bufloaded(file) == 0 and io.open(file, 'rb')
   if f then
     local raw = f:read('*a')
     f:close()
@@ -1969,13 +1970,73 @@ local function analysis_of(idx, file, needle)
     local ok, decoded = pcall(index.decode, file, raw)
     text = ok and decoded or raw
   else
-    text = table.concat(M.read_lines(file, nil, 0, 1e7), '\n')
+    text = table.concat(M.read_lines(file, bufnr, 0, 1e7), '\n')
   end
-  if not text:find(needle, 1, true) then
+  return text:find(needle, 1, true) and text or nil
+end
+
+--- The analysis of a file as it is in the editor, when the word `needle` occurs in it at all.
+---@param idx tsl.Index
+---@param file string
+---@param needle string
+local function analysis_of(idx, file, needle)
+  local text = text_of(file, needle)
+  if not text then
     return nil
   end
   local ok, analysis = pcall(index.analyze_text, text, idx.files[file].lang)
   return ok and analysis or nil
+end
+
+-- C code, with a space for each string, character and comment.
+local CODE
+do
+  local P, S = vim.lpeg.P, vim.lpeg.S
+  local function quoted(q)
+    return P(q) * (P('\\') * 1 + (1 - S(q .. '\\\n'))) ^ 0 * q
+  end
+  local comment = P('//') * (1 - P('\n')) ^ 0 + P('/*') * (1 - P('*/')) ^ 0 * '*/'
+  CODE = vim.lpeg.Cs(((quoted('"') + quoted("'") + comment) / ' ' + 1) ^ 0)
+end
+
+--- How many words in the bodies of macros may mean `sym`: the parser does not read those.
+-- ponytail: reads every C and C++ file of the project, on the main loop
+---@param idx tsl.Index?
+---@param file string the file `sym` is in
+---@param bufnr integer
+---@param sym tsl.Symbol
+---@return integer
+local function in_macros(idx, file, bufnr, sym)
+  local count, word = 0, '%f[%w_]' .. vim.pesc(sym.name) .. '%f[^%w_]'
+  local function look(text, own)
+    text = text:gsub('\\\r?\n', ' ')
+    if not text:find('#[ \t]*define[^\n]*' .. word) then
+      return
+    end
+    for def in CODE:match(text):gmatch('#[ \t]*define[ \t]+([^\n]*)') do
+      local params = def:match('^[%w_]+(%b())') or ''
+      local body = def:gsub('^[%w_]+', ''):sub(#params + 1)
+      for at in (own or not params:find(word)) and body:gmatch('()' .. word) or function() end do
+        local before = body:sub(math.max(at - 9, 1), at - 1)
+        -- (behind a dot or arrow stands a member)
+        local other = sym.vis ~= 'member' and (before:find('%->%s*$') or before:find('%.%s*$'))
+        count = count + (other and 0 or 1)
+      end
+    end
+  end
+  local scope = sym.kind == 'parameter' and sym.scope
+  local lines = scope and M.read_lines(file, bufnr, scope[1], scope[4] == 0 and scope[3] - 1 or scope[3]) or {}
+  if (lines[1] or ''):find('^%s*#') then -- the parameter of a macro
+    look(table.concat(lines, '\n'), true)
+    return count
+  end
+  for path in pairs(idx and idx.files or { [file] = true }) do
+    local text = (path == file or langs.group(idx.files[path].lang) == 'c') and text_of(path, sym.name, path == file and bufnr or nil)
+    if text then
+      look(text)
+    end
+  end
+  return count
 end
 
 --- Definitions a rename leaves behind that may have to change with it: overridden and overriding
@@ -2125,11 +2186,12 @@ end
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
 --- other definitions that may have to be renamed as well,
 --- `unread` the files that may use the symbol but have no usable parser, `overrides` how many of the
---- skipped are methods that may override the symbol or be overridden by it.
+--- skipped are methods that may override the symbol or be overridden by it, `macros` how many stand in
+--- the body of a `#define`.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param new_name string
----@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?, overrides: integer?, file: string?)
+---@param cb fun(err: string?, locs: tsl.Location[]?, skipped: integer?, unread: integer?, overrides: integer?, file: string?, macros: integer?)
 ---  `file`: the file that has to get the new name as well, that of a public Java class
 function M.rename(bufnr, pos, new_name, cb)
   local tick = api.nvim_buf_get_changedtick(bufnr)
@@ -2267,7 +2329,8 @@ function M.rename(bufnr, pos, new_name, cb)
       local modifiers = name and name:parent() and name:parent():child(0)
       return modifiers and modifiers:type() == 'modifiers' and langs.has(modifiers, 'public')
     end)
-    cb(nil, edits, skipped, idx and unread_of(idx, analysis.lang) or 0, overrides, named and named.file)
+    local macros = langs.group(analysis.lang) == 'c' and in_macros(idx, file, bufnr, sym) or 0
+    cb(nil, edits, skipped + macros, idx and unread_of(idx, analysis.lang) or 0, overrides, named and named.file, macros)
   end, false, true)
 end
 

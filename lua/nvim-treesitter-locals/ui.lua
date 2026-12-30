@@ -74,7 +74,8 @@ end
 ---@param overrides integer? how many of the skipped are methods that may override it, or be overridden
 ---@param file string? the file that has to be called like the renamed class
 ---@param new_name string?
-function M.renamed(edits, files, skipped, unread, overrides, file, new_name)
+---@param macros integer? how many of the skipped stand in the body of a `#define`
+function M.renamed(edits, files, skipped, unread, overrides, file, new_name, macros)
   skipped, unread = skipped or 0, unread or 0
   local parts = {}
   if files > 1 then
@@ -84,6 +85,9 @@ function M.renamed(edits, files, skipped, unread, overrides, file, new_name)
     parts[#parts + 1] = ('Left %d occurrences that may belong to another definition.'):format(skipped)
     if (overrides or 0) > 0 then
       parts[#parts + 1] = ('%d of them are methods that may override this one, or be overridden by it.'):format(overrides)
+    end
+    if (macros or 0) > 0 then
+      parts[#parts + 1] = ('%d of them stand in the body of a #define, which the parser does not read.'):format(macros)
     end
   end
   if unread > 0 then

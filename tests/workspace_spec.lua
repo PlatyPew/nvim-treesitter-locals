@@ -2378,6 +2378,16 @@ describe('imports', function()
         ['a.lua'] = '\nfunction Run() end\n_G.Run()\n',
         ['b.lua'] = 'Run()\n_G.Run()\nx.Run()\n',
       } },
+      { 'a.h', 4, 'a.h:1:4', 2, { -- in what the parser does not read, but for comments, strings and parameters
+        ['a.h'] = '\nint len(int x);\n#define ONE \\\n  len(1) + a.len // len\n#define NO "len" /* len */\n#define P(len) len\n',
+        ['b.cpp'] = '/*\n#define NO len\n*/\n#define TWO (len)\n',
+      } },
+      { 'a.c', 15, 'a.c:1:15', 1, {
+        ['a.c'] = '\nstruct s { int len; };\n#define LEN(v) ((v)->len)\n',
+      } },
+      { 'a.c', 10, 'a.c:1:10', 1, {
+        ['a.c'] = '\n#define F(x) ((x) + 1)\n#define NO x\n',
+      } },
     }) do
       local file, col, edits, count, files = unpack(case)
       project(files)
