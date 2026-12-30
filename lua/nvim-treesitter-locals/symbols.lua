@@ -317,12 +317,13 @@ end
 --- What `find` finds in C and C++, where headers include each other in circles: one walk through all that
 --- `file` includes, instead of the rounds of `cached`. nil when a file on the way has the name from a
 --- `using`, or only out-of-line members of it: that depends on what others found.
+---@param all? boolean go on behind the files that have the name, whatever has members of it
 ---@return tsl.Place[]?
-local function included(idx, file, name)
+local function included(idx, file, name, all)
   idx.links = idx.links or {}
   local links = idx.links
   links.includes, links.special = links.includes or {}, links.special or {}
-  if links.special[name] then
+  if links.special[name] and not all then
     return nil
   end
   local by_path, owners = idx.names[name] or {}, idx.owners[name] or {}
@@ -331,9 +332,11 @@ local function included(idx, file, name)
     local at = table.remove(stack)
     if not seen[at] then
       seen[at] = true
-      if at ~= file and by_path[at] and defined(idx, at, name) then
+      local has = at ~= file and by_path[at] and defined(idx, at, name)
+      if has then
         places[#places + 1] = { file = at, name = name }
-      else
+      end
+      if all or not has then
         local paths = links.includes[at]
         if not paths then
           paths = { using = {} }
@@ -345,8 +348,8 @@ local function included(idx, file, name)
           end
           links.includes[at] = paths
         end
-        if paths.using[name] or at ~= file and owners[at] then
-          links.special[name] = true
+        if paths.using[name] or not all and at ~= file and owners[at] then
+          links.special[name] = links.special[name] or not all
           return nil
         end
         for n = #paths, 1, -1 do
@@ -1649,12 +1652,12 @@ local function tag_of(idx, loc)
 end
 
 --- In C and C++ a top-level name is one symbol in all files, related or not. When `file` defines it
---- itself, only that is meant.
+--- itself, only that is meant, else what the files it includes define.
 ---@param idx tsl.Index?
 ---@param file string
 ---@param sym tsl.Symbol?
 ---@param locs tsl.Location[]? all occurrences of the symbol
----@param defs tsl.Location[] its definitions
+---@param defs tsl.Location[] its definitions, or its declarations
 ---@return tsl.Location[]
 local function nearest(idx, file, sym, locs, defs)
   if not idx or not sym or sym.vis == 'member' or not pack_of(idx, file).merge_exports or defs[1] and not defs[1].def then
@@ -1664,10 +1667,32 @@ local function nearest(idx, file, sym, locs, defs)
   local own = vim.tbl_filter(function(loc)
     return loc.file == file
   end, defs)
-  local whole = vim.iter(own):any(function(loc)
-    return not cpp or tag_of(idx, loc) ~= name -- `typedef struct Node Node;` says nothing in C++
+  local function whole(part)
+    return vim.iter(part):any(function(loc)
+      return not cpp or tag_of(idx, loc) ~= name -- `typedef struct Node Node;` says nothing in C++
+    end)
+  end
+  local decl = defs[1] and defs[1].decl
+  if not decl and whole(own) and not (cpp and is_function(sym.kind) and overloaded(idx, file, name, locs)) then
+    return own
+  end
+  local places, seen = #defs > 1 and included(idx, file, name, true), { [file] = true }
+  if not places then
+    return defs
+  end
+  for _, place in ipairs(places) do
+    seen[place.file] = true
+  end
+  local near = vim.tbl_filter(function(loc)
+    return seen[loc.file]
+  end, defs)
+  -- what it sees declared may be defined elsewhere: next to a macro of the name, or as a C++ overload
+  local elsewhere = not decl and vim.iter(locs or {}):any(function(loc)
+    return loc.decl and seen[loc.file] and (is_function(loc.kind) or not vim.iter(near):any(function(def)
+      return def.kind == loc.kind
+    end))
   end)
-  return whole and not (cpp and is_function(sym.kind) and overloaded(idx, file, name, locs)) and own or defs
+  return whole(near) and not elsewhere and near or defs
 end
 
 --- The bodies of the struct that a definition stands for when it is such a typedef.
@@ -1778,7 +1803,7 @@ function M.definition(bufnr, pos, cb, class, all)
   linked(bufnr, at or pos, function(occ, analysis, locs, idx)
     local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
     local file = index.path(bufnr)
-    defs = nearest(idx, file, occ and occ.sym, locs, defs)
+    defs, decls = nearest(idx, file, occ and occ.sym, locs, defs), nearest(idx, file, occ and occ.sym, locs, decls)
     if not occ then
       return imported_file(bufnr, analysis, pos, cb)
     end
@@ -1865,7 +1890,7 @@ function M.declaration(bufnr, pos, cb)
         }
       end
     end
-    cb(#decls > 0 and decls or #imports > 0 and sorted(imports, file) or nearest(idx, file, occ.sym, locs, defs))
+    cb(#decls == 0 and #imports > 0 and sorted(imports, file) or nearest(idx, file, occ.sym, locs, #decls > 0 and decls or defs))
   end, true)
 end
 

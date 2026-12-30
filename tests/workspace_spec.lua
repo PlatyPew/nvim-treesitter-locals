@@ -673,6 +673,47 @@ local IMPORTS = {
     "n.c:1:7",
   },
   {
+    "c: of the headers that define a name it is the one the file includes, however far",
+    {
+      ["a/cfg.h"] = "#include \"port.h\"\n",
+      ["a/port.h"] = "struct cfg { int port; };\nint open_it(void);\n",
+      ["b/cfg.h"] = "struct cfg { int other; };\nint open_it(void);\n",
+      ["a/a.c"] = "#include \"cfg.h\"\nint f(struct cfg *c) { return open_it(); }\n",
+    },
+    "a/a.c", 1, 14, "definition",
+    "port.h:0:7",
+  },
+  {
+    "c: of the prototypes of a function it is the one the file includes",
+    {
+      ["a.h"] = "int open_it(void);\n",
+      ["b.h"] = "int open_it(void);\n",
+      ["a.c"] = "#include \"a.h\"\nint f() { return open_it(); }\n",
+    },
+    "a.c", 1, 17, "declaration",
+    "a.h:0:4",
+  },
+  {
+    "c: the body of a function stays, although the file includes a macro of the name next to its prototype",
+    {
+      ["a.h"] = "#ifdef DEBUG\n#define check(x) report(x)\n#else\nint check(int x);\n#endif\n",
+      ["a.c"] = "#include \"a.h\"\nint check(int x) { return x; }\n",
+      ["b.c"] = "#include \"a.h\"\nint f() { return check(1); }\n",
+    },
+    "b.c", 1, 17, "definition",
+    "a.c:1:4 a.h:1:8",
+  },
+  {
+    "cpp: a struct the file only declares is not hidden by something else of the name in a header",
+    {
+      ["kind.hpp"] = "enum kind { url };\n",
+      ["url.hpp"] = "struct url { int port; };\n",
+      ["parser.hpp"] = "#include \"kind.hpp\"\nstruct url;\nint parse(const url *base);\n",
+    },
+    "parser.hpp", 2, 16, "definition",
+    "kind.hpp:0:12 url.hpp:0:7",
+  },
+  {
     "cpp: a function the file defines itself is that one, not that of a file it has nothing to do with",
     {
       ["a.hpp"] = "void run();\n",
