@@ -494,9 +494,22 @@ local IMPORTS = {
 
 local root
 
+--- Write a new project with these files (path = text) into `root` and set the plugin up for it.
+local function project(files)
+  root = vim.fn.tempname()
+  vim.fn.mkdir(root .. '/.git', 'p')
+  root = vim.uv.fs_realpath(root)
+  for path, text in pairs(files) do
+    vim.fn.mkdir(vim.fs.dirname(root .. '/' .. path), 'p')
+    vim.fn.writefile(vim.split(text, '\n'), root .. '/' .. path, 'b')
+  end
+  require('nvim-treesitter-locals').setup({ cross_file = true })
+end
+
+--- Open a file of the project and return its buffer.
 local function open(name)
   vim.cmd.edit(root .. '/' .. name)
-  vim.bo.filetype = name:match('%.py$') and 'python' or 'lua'
+  vim.bo.filetype = vim.filetype.match({ buf = 0 })
   return vim.api.nvim_get_current_buf()
 end
 
@@ -525,14 +538,7 @@ end
 
 describe('workspace', function()
   before_each(function()
-    root = vim.fn.tempname()
-    vim.fn.mkdir(root .. '/.git', 'p')
-    root = vim.uv.fs_realpath(root)
-    for name, text in pairs(FILES) do
-      local f = assert(io.open(root .. '/' .. name, 'w'))
-      f:write(text)
-      f:close()
-    end
+    project(FILES)
     require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
   end)
 
@@ -804,9 +810,7 @@ describe('workspace', function()
   end)
 
   it('answers type hierarchy requests, one level at a time', function()
-    local f = assert(io.open(root .. '/leaf.py', 'w'))
-    f:write('from sub import Sub\n# a comment\nclass Leaf(Sub):\n    pass\n')
-    f:close()
+    vim.fn.writefile({ 'from sub import Sub', '# a comment', 'class Leaf(Sub):', '    pass' }, root .. '/leaf.py')
     local buf = open('base.py')
     local client = assert(vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1])
     vim.lsp.start({ -- one that knows nothing of types does not silence us
@@ -856,24 +860,11 @@ describe('imports', function()
     vim.fn.delete(root, 'rf')
   end)
 
-  local function project(files)
-    root = vim.fn.tempname()
-    vim.fn.mkdir(root .. '/.git', 'p')
-    root = vim.uv.fs_realpath(root)
-    for path, text in pairs(files) do
-      vim.fn.mkdir(vim.fs.dirname(root .. '/' .. path), 'p')
-      vim.fn.writefile(vim.split(text, '\n'), root .. '/' .. path, 'b')
-    end
-    require('nvim-treesitter-locals').setup({ cross_file = true })
-  end
-
   for _, case in ipairs(IMPORTS) do
     local name, files, file, row, col, op, expected = unpack(case)
     it(name, function()
       project(files)
-      vim.cmd.edit(root .. '/' .. file)
-      vim.bo.filetype = vim.filetype.match({ buf = 0 })
-      local buf = vim.api.nvim_get_current_buf()
+      local buf = open(file)
       if op == 'rename' then
         local err, locs = await(symbols.rename, buf, { row, col }, 'zz')
         assert.is_nil(err)
@@ -887,13 +878,9 @@ describe('imports', function()
     local function rename(files, file, col, unsaved)
       project(files)
       for name, text in pairs(unsaved or {}) do
-        vim.cmd.edit(root .. '/' .. name)
-        vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, '\n'))
-        vim.bo.filetype = vim.filetype.match({ buf = 0 })
+        vim.api.nvim_buf_set_lines(open(name), 0, -1, false, vim.split(text, '\n'))
       end
-      vim.cmd.edit(root .. '/' .. file)
-      vim.bo.filetype = vim.filetype.match({ buf = 0 })
-      local err, locs, skipped = await(symbols.rename, vim.api.nvim_get_current_buf(), { 1, col }, 'zz')
+      local err, locs, skipped = await(symbols.rename, open(file), { 1, col }, 'zz')
       vim.cmd('silent! %bwipeout!')
       return { err or fmt(locs), skipped }
     end
@@ -988,9 +975,7 @@ describe('imports', function()
     }) do
       local file, col, edits, count, files = unpack(case)
       project(files)
-      vim.cmd.edit(root .. '/' .. file)
-      vim.bo.filetype = vim.filetype.match({ buf = 0 })
-      local err, locs, skipped = await(symbols.rename, vim.api.nvim_get_current_buf(), { 1, col }, 'zz')
+      local err, locs, skipped = await(symbols.rename, open(file), { 1, col }, 'zz')
       assert.same({ edits, count }, { err or fmt(locs), skipped })
       vim.cmd('silent! %bwipeout!')
     end
@@ -1479,9 +1464,7 @@ describe('imports', function()
   local function served(files, file)
     project(files)
     require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
-    vim.cmd.edit(root .. '/' .. file)
-    vim.bo.filetype = vim.filetype.match({ buf = 0 })
-    return assert(vim.lsp.get_clients({ bufnr = 0, name = 'ts-locals' })[1])
+    return assert(vim.lsp.get_clients({ bufnr = open(file), name = 'ts-locals' })[1])
   end
 
   local function renames(old, new)
