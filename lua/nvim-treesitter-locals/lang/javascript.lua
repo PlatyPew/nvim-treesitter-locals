@@ -176,7 +176,11 @@ local owner
 local function find_owner(body, source)
   local literal = body:type() == 'object'
   local node, element = body:parent(), false
+  local row, col = body:start()
   while true do
+    if not node then -- in the tree of unfinished code a node may have no parent
+      return '@' .. row .. ':' .. col
+    end
     local t = node:type()
     local up = node:parent()
     if literal and (t == 'as_expression' or t == 'satisfies_expression') then
@@ -217,7 +221,6 @@ local function find_owner(body, source)
       return left
     end
   end
-  local row, col = body:start()
   return '@' .. row .. ':' .. col
 end
 

@@ -61,6 +61,12 @@ describe('locals.analyze', function()
       assert.is_true(locals.analyze(tree:root(), src, 'javascript'):at(1, 4).def)
     end
   end)
+
+  it('raises no error for unfinished code', function()
+    for lang, src in pairs({ typescript = 'x = { a, b, [{ f(g(i > s(', rust = 'struct A {\n    e: f,\n<T> {\n}' }) do
+      assert.is_table(locals.analyze(vim.treesitter.get_string_parser(src, lang):parse()[1]:root(), src, lang))
+    end
+  end)
 end)
 
 -- Language packs: { language, behaviour, source, row, col, expected symbol at that position }.

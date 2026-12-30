@@ -269,7 +269,7 @@ local function base_names(node, source, out)
   for i = 0, ntype:find('^subscript') and 0 or count - 1 do -- (`Base[T]`)
     base_names(node:named_child(i) --[[@as TSNode]], source, names)
   end
-  if is_path(ntype) and names[1] then
+  if is_path(ntype) and count > 0 and names[1] then
     local left = node:named_child(0):type()
     local computed = not is_path(left) and (left:find('expression$') or left == 'call' or left == 'subscript')
     if computed or #names > count then
