@@ -413,6 +413,27 @@ local IMPORTS = {
     "src/shape.rs", 0, 10, "implementation",
     "ext.rs:3:15 sq.rs:0:11",
   },
+  {
+    "java: a base class written with its package is that one, whatever class has the name here",
+    {
+      ["a/View.java"] = "package a;\npublic class View { public void on() {} }\n",
+      ["b/View.java"] = "package b;\npublic class View extends a.View { public void on() {} }\n",
+      ["c/V.java"] = "package c;\npublic class V extends b.View { public void on() {} }\nclass W extends lib.View { public void on() {} }\n",
+      ["lib/Use.java"] = "package lib;\nimport a.View;\nclass Use { View v; }\n",
+    },
+    "a/View.java", 1, 32, "implementation",
+    "V.java:1:44 View.java:1:47",
+  },
+  {
+    "cpp: a class of its own is not the one of that name in a file it does not include",
+    {
+      ["b.hpp"] = "class Base { virtual void m(); };\nclass P : public Base {};\n",
+      ["d.cpp"] = "class Base { virtual void m(); };\nclass Z : Base {};\n",
+      ["e.cpp"] = "#include \"b.hpp\"\nclass Q : Base {};\n",
+    },
+    "e.cpp", 1, 10, "implementation",
+    "b.hpp:1:6 e.cpp:1:6",
+  },
 }
 
 local root

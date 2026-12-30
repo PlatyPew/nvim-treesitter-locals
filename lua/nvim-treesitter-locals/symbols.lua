@@ -345,6 +345,12 @@ entity = cached('entity', function(idx, file, name, depth)
     for _, place in ipairs(places) do
       vim.list_extend(out, (find(idx, place.file, rest:match('[^.]*$'), depth)))
     end
+    if #places == 0 and not external and idx.files[file].lang == 'java' then -- `pkg.Base`, without an import
+      local last = rest:match('[^.]*$')
+      for path in pairs((index.resolve_path(idx, file, name))) do
+        out[#out + 1] = defined(idx, path, last) and { file = path, name = last } or nil -- not what it imports
+      end
+    end
     return out, external
   end
   local places, external = find(idx, file, name, depth), nil
@@ -2052,15 +2058,23 @@ local function types_at(bufnr, pos, cb)
       return cb({})
     end
     with_index(bufnr, analysis, function(idx)
-      local find, out = types_of(idx), {}
+      local find, resolve = types_of(idx)
+      local occ, out = origin(bufnr, pos), {}
       for _, def in ipairs(defs) do
         local type = def.kind ~= 'field' and def.kind ~= 'parameter' and find(def.file, def.name)
         out[type or 0] = type and true or nil
       end
       if #defs == 0 then -- `String` in `impl Trait for String`
-        local occ = origin(bufnr, pos)
         local type = occ and find(index.path(bufnr), occ.sym.name)
         out[type or 0] = type and true or nil
+      end
+      if next(out, next(out)) and occ and occ.sym.vis ~= 'member' then
+        -- C++ has a definition in every file with a class of that name: the one this file sees
+        local seen = {}
+        for _, type in ipairs(resolve(index.path(bufnr), occ.sym.name)) do
+          seen[type] = out[type]
+        end
+        out = next(seen) and seen or out
       end
       cb(out, idx)
     end)
