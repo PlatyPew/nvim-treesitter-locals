@@ -1450,14 +1450,17 @@ local function resolve(index, from, import_path)
     end
     return next(out) and out or nil
   end
+  local function at(stem) -- (`types.d.ts` declares what is in `types`)
+    return set(m.stem[stem]) or group == 'ecma' and set(m.stem[stem .. '.d']) or nil
+  end
   --- The file at an absolute path, written with or without extension, or that of the directory.
   local function exact(path)
     if index.files[path] then
       return { [path] = true }
     end
-    local found = set(m.stem[path])
+    local found = at(path)
     for name in pairs(found and {} or DIR_MODULES) do
-      found = found or set(m.stem[path .. '/' .. name])
+      found = found or at(path .. '/' .. name)
     end
     return found
   end

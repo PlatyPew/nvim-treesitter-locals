@@ -53,8 +53,8 @@ M.DIR_FILE = DIR_FILE
 
 local dirname, basename = vim.fs.dirname, vim.fs.basename
 
-local function stem(path)
-  return (path:gsub('%.[^./]*$', ''))
+local function stem(path) -- (`types` for types.d.ts as well)
+  return (path:gsub('%.d(%.[cm]?ts)$', '%1'):gsub('%.[^./]*$', ''))
 end
 
 --- The path without extension that Python knows a file by; the folder, for a package.
@@ -766,7 +766,9 @@ local function respell(mv, from, to, group, path)
   local unknown = next(files) == nil
   local lost = unknown and (group == 'c' and unlisted(mv, path) or vim.iter(list):any(function(way)
     return itself(mv, way.at)
-  end))
+  end)) or file and vim.iter(list):any(function(way) -- a.css moves, but not its a.css.d.ts
+    return file == way.at .. '.d.ts' and mv.moves[way.at] and mv.map(file) == file
+  end)
   local touched = lost or may_move(mv, from, path, group) or not file and vim.iter(list):any(function(way)
     return mv.map(way.at) ~= way.at
   end)

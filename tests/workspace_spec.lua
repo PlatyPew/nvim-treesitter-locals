@@ -485,6 +485,18 @@ local IMPORTS = {
     "Button.tsx:0:24 all.ts:0:7 all.ts:2:9 m.ts:0:7 m.ts:1:0",
   },
   {
+    "typescript: a relative import leads to a declaration file when there is no other",
+    {
+      ["types.d.ts"] = "export interface Opt { a: number }\n",
+      ["both.ts"] = "export class Opt {}\n",
+      ["both.d.ts"] = "export class Opt {}\n",
+      ["m.ts"] = "import { Opt } from './types.js';\nlet o: Opt;\n",
+      ["n.ts"] = "import { Opt } from './both';\n",
+    },
+    "types.d.ts", 0, 17, "references",
+    "m.ts:0:9 m.ts:1:7 types.d.ts:0:17",
+  },
+  {
     "typescript: a malformed config counts as none",
     {
       ["tsconfig.json"] = '{ "compilerOptions": { "paths": 5 } }',
@@ -2663,6 +2675,17 @@ describe('imports', function()
         },
       },
       {
+        'typescript: a declaration file, and a stylesheet that has one',
+        {
+          ['types.d.ts'] = 'export interface A {}\n',
+          ['a.css'] = '',
+          ['a.css.d.ts'] = '',
+          ['m.ts'] = "import { A } from './types';\nimport './types.js';\nimport './a.css';\n",
+        },
+        { ['types.d.ts'] = 'lib/t.d.ts', ['m.ts'] = 'src/m.ts' },
+        { ['m.ts'] = "import { A } from '../lib/t';\nimport '../lib/t.js';\nimport '../a.css';\n" },
+      },
+      {
         'lua: from `lua/`, with dots or slashes',
         {
           ['lua/a/b.lua'] = 'return {}\n',
@@ -2874,6 +2897,11 @@ describe('imports', function()
     }, { logging = 'logs', ['p/_speed.so'] = 'p/_fast.so', ['lua/a'] = 'lua/z' })
     assert.same({ ['n.py'] = 'from logs.setup import run\n' }, out)
     assert.equals(6, move.skipped)
+
+    -- a stylesheet that moves without the file that declares it
+    out, move = moved({ ['a.css'] = '', ['a.css.d.ts'] = '', ['m.ts'] = "import './a.css';\n" }, { ['a.css'] = 'b.css' })
+    assert.same({}, out)
+    assert.equals(1, move.skipped)
 
     -- a system header, two files an include may mean, one that leaves its include directory
     out, move = moved({
