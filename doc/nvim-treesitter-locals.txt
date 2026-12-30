@@ -325,7 +325,9 @@ overridden method), it leaves them alone and tells you how many.
   count as one. Bases outside the project, anonymous classes in Java, and the
   implicit interfaces of Go are not found. Nor is a base class named through
   an alias made in the code (`using Al = Base;`, `typedef`, `type Al = Base`,
-  `Al = Base`); an alias made in an import works.
+  `Al = Base`); an alias made in an import works. Nor one taken from a call
+  (`require('./a').Base`) or, in Python, from a module inside a package
+  (`pkg.mod.Base`); a rename counts the methods of such classes.
 - Signature help shows the text of the declaration. Among overloads it
   picks the one that takes as many arguments as are written; types are not
   compared. A call that creates an object shows the constructor. Calls through

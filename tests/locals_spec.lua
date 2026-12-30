@@ -153,6 +153,7 @@ local BASES = {
   { 'java', 'enum E implements I { ONE { void m() {} } }', 'E@0:5: I, ONE@0:22: E' },
   { 'typescript', 'class A /* see B */ extends C { // or D\n}', 'A@0:6: C' }, -- not comments
   { 'python', 'class A(B, mod.C, G[T], metaclass=M): pass', 'A@0:6: B mod.C G' }, -- not keyword arguments
+  { 'python', 'class A(f().B, g(C).D, h[0].E, m.n.F): pass', 'A@0:6: f .B g C .D h .E m.n.F' }, -- `.B`: of what a call gives
   { 'cpp', 'struct A final : public ns::B<int>, ::a::b::C {};', 'A@0:7: ns.B a.b.C' }, -- not `final`; `ns::B` is one name
   { 'typescript', 'abstract class A extends B { abstract m(): void }', 'A@0:15: B' },
   { 'typescript', 'const K = class extends B {};\nconst L = class M extends B {};', 'K@0:6: B, M@1:16: B' },

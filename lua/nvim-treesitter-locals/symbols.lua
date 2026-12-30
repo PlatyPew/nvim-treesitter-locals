@@ -374,7 +374,7 @@ entity = cached('entity', function(idx, file, name, depth)
   if depth > MAX_DEPTH then
     return {}
   end
-  local first, rest = name:match('^(.-)%.(.+)$')
+  local first, rest = name:match('^([^.]+)%.(.+)$')
   if first and not owns(idx, file, name) then -- `mod.Base`
     local path = name:match('^(.+)%.'):gsub('%.', '::') -- `crate::mod::Base`: listed as an import of `crate::mod`
     first = vim.iter(idx.files[file].imports):any(function(import)
@@ -382,8 +382,11 @@ entity = cached('entity', function(idx, file, name, depth)
     end) and path or first
     local places, external = entity(idx, file, first, depth)
     local out = {}
+    local inner = first ~= path and not pack_of(idx, file).merge_exports and path:match('[^:]*$')
     for _, place in ipairs(places) do
-      vim.list_extend(out, (find(idx, place.file, rest:match('[^.]*$'), depth)))
+      for _, at in ipairs(inner and find(idx, place.file, inner, depth) or { place }) do -- not the `Base` of `pkg`
+        vim.list_extend(out, (find(idx, at.file, rest:match('[^.]*$'), depth)))
+      end
     end
     if #places == 0 and not external and idx.files[file].lang == 'java' then -- `pkg.Base`, without an import
       local last = rest:match('[^.]*$')
@@ -1584,12 +1587,15 @@ end
 ---@return integer
 local function left_behind(links, weak)
   local idx = links.idx
-  --- What the base class `base` may be. A path that leads nowhere (`ns::B`, with a macro that opens or
-  --- names `ns`) counts as its last name: good enough to warn, not to edit.
+  --- What the base class `base` may be. A path that leads nowhere (`pkg.mod.B`, `f().B`, or `ns::B` with
+  --- a macro that opens `ns`) counts as every class of its last name: good enough to warn, not to edit.
   local function base_places(file, base)
     local places, external = entity(idx, file, base)
-    if #places == 0 and not external and (pack_of(idx, file).merge_exports or idx.files[file].lang == 'rust') then
-      return (entity(idx, file, base:match('[^.]*$')))
+    local last = base:match('%.([^.]*)$')
+    if #places == 0 and not external and last then
+      return vim.tbl_map(function(path)
+        return { file = path, name = last }
+      end, vim.tbl_keys(vim.tbl_extend('keep', idx.names[last] or {}, idx.owners[last] or {})))
     end
     return places
   end

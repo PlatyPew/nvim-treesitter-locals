@@ -66,7 +66,7 @@ local M = {}
 ---@field pos? integer[] {row, col, end_col} of `name`
 ---@field path_pos? integer[] {row, col, end_col} of `path`
 
----@class tsl.Bases as written, without type arguments, with `.` for `::`: `Base`, `ns.Base`
+---@class tsl.Bases as written, without type arguments, with `.` for `::`: `Base`, `ns.Base`, `.Base` of a call
 ---@field [integer] string
 ---@field at? integer[] {row, col, end_col} of the owner's name; not of a type parameter (`impl<T> A for T`)
 ---@field impls? { trait: string, scope: integer[] }[] Rust: where the `impl` of each trait is, see
@@ -251,7 +251,8 @@ local function receiver(node, source)
   return left, name(leaf), last and name(last), stype
 end
 
---- Add the names in `node`, a part of the head of a class, to `out`: `a.b` for the path `a::b`.
+--- Add the names in `node`, a part of the head of a class, to `out`: `a.b` for the path `a::b`, and `.b`
+--- for one of something computed (`f().b`), which nothing follows.
 ---@param node TSNode
 ---@param source integer|string
 ---@param out string[]
@@ -266,8 +267,16 @@ local function base_names(node, source, out)
   for i = 0, ntype:find('^subscript') and 0 or count - 1 do -- (`Base[T]`)
     base_names(node:named_child(i) --[[@as TSNode]], source, names)
   end
-  -- (`mixin(Base).Inner` has more names than parts: no path)
-  vim.list_extend(out, is_path(ntype) and names[1] and #names <= count and { table.concat(names, '.') } or names)
+  if is_path(ntype) and names[1] then
+    local left = node:named_child(0):type()
+    local computed = not is_path(left) and (left:find('expression$') or left == 'call' or left == 'subscript')
+    if computed or #names > count then
+      names[#names] = '.' .. names[#names]
+    else
+      names = { table.concat(names, '.') }
+    end
+  end
+  vim.list_extend(out, names)
 end
 
 --- A path written at `node` as it would be at the top of the file (Rust): without the `super` that only

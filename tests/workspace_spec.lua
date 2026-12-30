@@ -901,6 +901,18 @@ describe('imports', function()
         ['a.js'] = import .. 'class X extends Q { m() {} }\nclass Y extends Q { go() { this.m(); } }\n',
       }, 'r.js', 2))
     end
+    -- of what a call gives, or in a module of a package: not followed, so inherited calls are reported too
+    assert.same({ 'r.js:1:2', 2 }, rename({
+      ['r.js'] = 'class R {\n  m() {}\n}\nexports.R = R;\n',
+      ['a.js'] = "class X extends require('./r').R { m() {} }\nclass Y extends require('./r').R { go() { this.m(); } }\n",
+    }, 'r.js', 2))
+    for _, file in ipairs({ 'pkg/r.py', 'pkg/__init__.py' }) do
+      assert.same({ vim.fs.basename(file) .. ':1:6', 3 }, rename({ -- with the other `R`
+        ['pkg/__init__.py'] = 'class R:\n  def m(self): pass\n',
+        ['pkg/r.py'] = 'class R:\n  def m(self): pass\n',
+        ['a.py'] = 'import pkg.r\nclass X(pkg.r.R):\n  def m(self): pass\nclass Y(pkg.r.R):\n  def go(self): self.m()\n',
+      }, file, 6))
+    end
     assert.same({ 'a.ts:1:2 a.ts:4:15', 0 }, rename({
       ['a.ts'] = 'class R {\n  m() {}\n}\nabstract class A extends R {\n  run() { this.m(); }\n}\n',
     }, 'a.ts', 2))
