@@ -1411,6 +1411,25 @@ describe('imports', function()
     end
   end)
 
+  it('renames a module that was saved without BufWritePost', function()
+    for _, format in ipairs({ 'fileformat=unix', 'fileformat=dos fileencoding=latin1' }) do
+      for _, rename in ipairs({ require('nvim-treesitter-locals.rename').smart_rename_ts, vim.lsp.buf.rename }) do
+        served({ ['helper.py'] = 'x = 1', ['a.py'] = 'import helper' }, 'a.py')
+        vim.cmd.split(root .. '/helper.py')
+        vim.cmd('setlocal ' .. format)
+        vim.api.nvim_buf_set_lines(0, -1, -1, false, { "y = 'é'" })
+        local save = vim.api.nvim_create_autocmd('User', { command = 'silent update' }) -- as autosave does, not nested
+        vim.api.nvim_exec_autocmds('User', { pattern = 'Save' })
+        vim.api.nvim_del_autocmd(save)
+        vim.cmd.close()
+        local told = press(rename, 0, 8, 'aid', true)
+        assert.is_truthy(told:find('Renamed', 1, true), format .. ': ' .. told)
+        assert.same({ ['a.py'] = 'import aid' }, state().unsaved)
+        vim.cmd('silent! %bwipeout!')
+      end
+    end
+  end)
+
   it('tells what became of a module rename that failed', function()
     for _, rename in ipairs({ require('nvim-treesitter-locals.rename').smart_rename_ts, vim.lsp.buf.rename }) do
       -- the file has moved but is not saved: the imports follow
