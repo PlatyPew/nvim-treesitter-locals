@@ -1626,6 +1626,9 @@ describe('workspace', function()
     assert.equals('base', offered('pk/child.py', 'from . import |\n')) -- a folder without an __init__.py
     -- a package: what it imports, and the modules in it
     assert.equals('Base base child', offered('pk/__init__.py', 'from .base import Base\n', 'top.py', 'from pk import |\n'))
+    -- not the word that is typed
+    assert.equals('util', offered('pu/util.py', 'x = 1\n', 'pu/__init__.py', 'from . import ut|\n'))
+    assert.equals('util', offered('pv/util.py', 'x = 1\n', 'pv/__init__.py', '', 'pv/side.py', 'from . import ut|\n'))
 
     vim.fn.writefile({ 'export function deep() {}', 'export type Deeper = string;' }, root .. '/deep.ts')
     vim.fn.writefile({ 'export const side = 1' }, root .. '/side.ts')

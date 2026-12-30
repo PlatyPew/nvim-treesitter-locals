@@ -564,7 +564,9 @@ function M.complete(bufnr, pos, cb, dropped)
         end
         local syms = starting(idx, at)
         offer(syms, function(sym)
-          if group ~= 'ecma' then
+          if at == file and vim.iter(sym.defs):all(typed) then
+            return nil
+          elseif group ~= 'ecma' then
             return (sym.vis == 'export' or init and sym.imports) and 1
           elseif sym.vis == 'member' then
             return owned(sym, 'exports') and 1
