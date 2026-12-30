@@ -154,7 +154,15 @@ function M.setup(opts)
   api.nvim_create_autocmd('FileType', {
     group = group,
     callback = function(args)
-      attach(args.buf)
+      if vim.v.vim_did_enter == 0 and #api.nvim_list_uis() > 0 then
+        -- Neovim starts: show the file first. Later on, a request sent right after a file is opened has
+        -- to find our server.
+        vim.schedule(function()
+          attach(args.buf)
+        end)
+      else
+        attach(args.buf)
+      end
     end,
   })
   if config.cross_file then
