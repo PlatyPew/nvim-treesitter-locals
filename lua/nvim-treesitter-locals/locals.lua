@@ -145,7 +145,10 @@ local function is_container(node_type)
   return known[node_type]
 end
 
---- Rows of the whole declaration around a definition, pulling in comments directly above.
+-- Nodes in front of a declaration that belong to it (Rust; TypeScript has those of a method there).
+local ATTRIBUTES = { attribute_item = true, decorator = true }
+
+--- Rows of the whole declaration around a definition, pulling in comments and attributes directly above.
 ---@param node TSNode
 ---@param exact? boolean `node` is the declaration already
 ---@return integer[]
@@ -162,10 +165,10 @@ local function decl_range(node, exact)
   node = decl
   local sr, _, er = node:range()
   local prev = node:prev_sibling()
-  while prev and prev:type():find('comment') and select(3, prev:range()) >= sr - 1 do
+  while prev and (ATTRIBUTES[prev:type()] or prev:type():find('comment')) and select(3, prev:range()) >= sr - 1 do
     local before, start = prev:prev_sibling(), prev:range()
     local row, col = (before or prev):end_()
-    if before and row == start and col > 0 then
+    if before and row == start and col > 0 and not ATTRIBUTES[before:type()] then
       break -- behind other code: `a = 1, -- about a`
     end
     sr, prev = start, before

@@ -202,6 +202,20 @@ it('gives each member of an object literal, object type or table its own range',
   end
 end)
 
+it('gives a declaration the attributes and comments above it, and nothing of its neighbours', function()
+  for _, case in ipairs({
+    { 'rust', 'const M: i32 = 1; // one\n/// Doc.\n#[derive(Debug)] // why\n#[a] #[b]\nstruct A;\n#[c]\nfn f() {}\n', { M = { 0, 0 }, A = { 1, 4 }, f = { 5, 6 } } },
+    { 'typescript', 'class A {\n  p = 1; // p\n  /** Doc. */\n  @On("x")\n  m() {}\n}\n', { A = { 0, 5 }, p = { 1, 1 }, m = { 2, 4 } } },
+  }) do
+    local lang, src, expected = unpack(case)
+    local ranges = {}
+    for _, occ in ipairs(locals.analyze(vim.treesitter.get_string_parser(src, lang):parse()[1]:root(), src, lang).occs) do
+      ranges[occ.sym.name] = occ.range or ranges[occ.sym.name]
+    end
+    assert.same(expected, ranges)
+  end
+end)
+
 it('names the base classes of a declaration', function()
   for _, case in ipairs(BASES) do
     local lang, src, expected = unpack(case)
