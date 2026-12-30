@@ -4,6 +4,17 @@ local api = vim.api
 
 local M = {}
 
+---@param msg string
+function M.warn(msg)
+  vim.notify('nvim-treesitter-locals: ' .. msg, vim.log.levels.WARN)
+end
+
+---@param path string
+---@return string the path as we show it
+function M.short(path)
+  return vim.fn.fnamemodify(path, ':~:.')
+end
+
 ---@param loc tsl.Location
 function M.jump(loc)
   vim.cmd("normal! m'") -- so <C-o> comes back
@@ -82,15 +93,12 @@ end
 ---@param renamed? string what else was done
 function M.moved(files, move, renamed)
   local function names(paths)
-    return table.concat(vim.tbl_map(function(path)
-      return vim.fn.fnamemodify(path, ':~:.')
-    end, paths), ', ')
+    return table.concat(vim.tbl_map(M.short, paths), ', ')
   end
   local parts = { renamed }
   if #files > 0 then
     local unsaved = vim.iter(files):any(function(file)
-      local buf = vim.fn.bufnr(file)
-      return buf ~= -1 and vim.bo[buf].modified
+      return vim.bo[vim.fn.bufadd(file)].modified
     end)
     parts[#parts + 1] = ('Updated imports in %d files%s.'):format(#files, unsaved and ' (not saved: use :wall)' or '')
   end
