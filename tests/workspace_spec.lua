@@ -1634,6 +1634,7 @@ describe('workspace', function()
     -- of a package that is not in the project only what the file uses is known
     assert.equals('dumps', offered('pk/child.py', 'from json import du|\ndumps(1)\n'))
     assert.equals('', offered('pk/child.py', 'from pk.base import du|\ndumps(1)\n'))
+    assert.equals('dumps', offered('pk/child.py', 'from ._native import du|\ndumps(1)\n'))
     assert.equals('useEffect', offered('react_user.ts', 'import { useEf| } from "react";\nuseEffect(() => {});\n'))
     assert.equals('base', offered('pk/child.py', 'from . import |\n')) -- a folder without an __init__.py
     -- a package: what it imports, and the modules in it

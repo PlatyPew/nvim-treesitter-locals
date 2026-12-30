@@ -556,7 +556,7 @@ function M.complete(bufnr, pos, cb, dropped)
     if analysis.lang == 'python' and path:find('^%.') and not next(files) then -- a folder without an __init__.py
       local dots, name = path:match('^(%.+)(.*)$')
       local dir = vim.fs.dirname(from) .. '/' .. ('../'):rep(#dots - 1) .. name:gsub('%.', '/')
-      files = { [vim.fs.normalize(dir) .. '/?.py'] = true }
+      files = vim.uv.fs_stat(dir) and { [vim.fs.normalize(dir) .. '/?.py'] = true } or files
     end
     for at in pairs(#rest == 0 and files or {}) do
       local entry, init = idx.files[at], vim.fs.basename(at):find('^__init__%.') ~= nil
