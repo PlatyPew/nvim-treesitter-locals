@@ -387,6 +387,25 @@ local function has_globals(pack)
   return pack.globals ~= false
 end
 
+--- The files that give every file of a language, whatever it imports, something called `name`.
+---@type fun(idx: tsl.Index, lang: string, name: string): tsl.Place[]
+local globals = cached('globals', function(idx, lang, name)
+  local group, out = langs.group(lang), {}
+  for path, syms in pairs(idx.names[name] or {}) do
+    if langs.group(idx.files[path].lang) == group and vim.iter(syms):any(function(sym)
+      return sym.vis == 'export' and #sym.defs > 0 and not sym.module
+    end) then
+      out[#out + 1] = { file = path, name = name }
+    end
+  end
+  for path in pairs(#out == 0 and langs.get(lang).merge_exports and idx.owners[name] or {}) do
+    if langs.group(idx.files[path].lang) == group then
+      out[#out + 1] = { file = path, name = name }
+    end
+  end
+  return out
+end)
+
 --- What a class, table or module called `name` is in `file`, as seen from its top level.
 ---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[], boolean? external
 local entity
@@ -423,20 +442,7 @@ entity = cached('entity', function(idx, file, name)
     end
   end
   if not external and has_globals(pack_of(idx, file)) then
-    local group, out = langs.group(idx.files[file].lang), {}
-    for path, syms in pairs(idx.names[name] or {}) do
-      if langs.group(idx.files[path].lang) == group and vim.iter(syms):any(function(sym)
-        return sym.vis == 'export' and #sym.defs > 0 and not sym.module
-      end) then
-        out[#out + 1] = { file = path, name = name }
-      end
-    end
-    for path in pairs(#out == 0 and pack_of(idx, file).merge_exports and idx.owners[name] or {}) do
-      if langs.group(idx.files[path].lang) == group then
-        out[#out + 1] = { file = path, name = name }
-      end
-    end
-    return out
+    return (globals(idx, idx.files[file].lang, name))
   end
   return {}, external
 end)
