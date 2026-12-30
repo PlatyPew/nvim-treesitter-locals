@@ -11,6 +11,7 @@ local M = {}
 ---@field keymaps? NvimTreesitterLocalsKeymaps Buffer-local keybindings
 ---@field cross_file? NvimTreesitterLocalsCrossFileOpts|boolean Work across the whole project (default: false)
 ---@field lsp? boolean Attach an in-process LSP server answering from treesitter (default: false)
+---@field rename_files? boolean Update imports when a file explorer renames a file, with `lsp` and `cross_file` (default: true)
 ---@field parsers? boolean Download a prebuilt parser when a language has none installed (default: false)
 
 ---@class NvimTreesitterLocalsKeymaps
@@ -38,6 +39,7 @@ local defaults = {
   keymaps = {},
   cross_file = false,
   lsp = false,
+  rename_files = true,
   parsers = false,
 }
 

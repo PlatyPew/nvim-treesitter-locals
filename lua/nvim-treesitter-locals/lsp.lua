@@ -630,7 +630,11 @@ local function server(dispatchers)
 
     if method == 'initialize' then
       -- at once: a request sent right after the first buffer was opened has to find the client attached
-      callback(nil, { capabilities = capabilities, serverInfo = { name = M.name } })
+      local offered = vim.deepcopy(capabilities)
+      if not require('nvim-treesitter-locals').get_config().rename_files then
+        offered.workspace = nil -- explorers ask, and tell, only servers that want to know
+      end
+      callback(nil, { capabilities = offered, serverInfo = { name = M.name } })
     elseif method == 'shutdown' then
       reply(nil)
     elseif not handlers[method] then

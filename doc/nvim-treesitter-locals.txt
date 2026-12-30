@@ -80,6 +80,10 @@ Options:
     Attach an in-process LSP server that answers from Treesitter.
     See |nvim-treesitter-locals-lsp|.
 
+`rename_files`           boolean, default true
+    Update imports when a file explorer renames a file. Needs `lsp` and
+    `cross_file`. See |nvim-treesitter-locals-file-rename|.
+
 `parsers`                boolean, default false
     Download a prebuilt parser when a language has none installed.
     See |nvim-treesitter-locals-parsers|.
@@ -204,6 +208,23 @@ rename. It works in projects of which you have opened a supported file.
   hear of them, this plugin leaves all of it to that server.
 - When files trade names (`a` to `b` and `c` to `a`), the file whose old name is
   in use again is left alone, with a warning.
+
+To leave imports alone when files are renamed, set `rename_files = false`.
+Renaming a module from an import still works then.
+
+Known problems, so look at the changes before you write them:
+
+- Renaming two things in one go, where the second takes the name the first had
+  without its extension (`api/` to `server/` and `apiClient.ts` to `api.ts`),
+  can point the imports of the second at the first, without a warning
+  (JavaScript, TypeScript, Lua, Python). Rename them one after the other.
+- A Python file with relative imports that moves to another top-level package
+  below a folder scripts are run from (`backend/app/` to `backend/api/`) can
+  get `from ..app import x`, which Python refuses, without a warning.
+- A Python file that moves up into `src/`, or next to the script that imports
+  it, does not get its imports updated. They are counted as left.
+- C and C++: `__has_include("x.h")` keeps the old name, without a warning. This
+  one also happens when you rename from an `#include`.
 
 Renaming a module from an import        *nvim-treesitter-locals-module-rename*
 

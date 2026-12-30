@@ -1720,6 +1720,32 @@ describe('imports', function()
     assert.equals("import './util';", text('main.ts'))
   end)
 
+  it('hears of renamed files unless `rename_files` is off', function()
+    root = vim.fn.tempname()
+    vim.fn.mkdir(root .. '/.git', 'p')
+    vim.fn.writefile({ 'x = 1' }, root .. '/a.py')
+    local function stop() -- what the server offers is settled when it starts
+      for _, client in ipairs(vim.lsp.get_clients({ name = 'ts-locals' })) do
+        client:stop(true)
+      end
+      assert(vim.wait(2000, function()
+        return #vim.lsp.get_clients({ name = 'ts-locals' }) == 0
+      end))
+    end
+    for _, on in ipairs({ true, false }) do
+      stop()
+      require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true, rename_files = on })
+      vim.cmd.edit(root .. '/a.py')
+      vim.bo.filetype = 'python'
+      local client = assert(vim.lsp.get_clients({ name = 'ts-locals', bufnr = 0 })[1])
+      assert.equals(on, client:supports_method('workspace/willRenameFiles'))
+      assert.equals(on, client:supports_method('workspace/didRenameFiles'))
+      assert.is_true(client:supports_method('textDocument/rename'))
+      vim.cmd('silent! %bwipeout!')
+    end
+    stop()
+  end)
+
   it('leaves file renames to a server that handles them', function()
     for glob, ours in pairs({ ['**/*.py'] = false, ['**/*.lua'] = true }) do
       local client = served({ ['helper.py'] = '', ['a.py'] = 'import helper\n' }, 'a.py')

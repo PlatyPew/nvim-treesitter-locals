@@ -28,7 +28,7 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 }
 ```
 
-With any other plugin manager, pass the same `opts` table to `require("nvim-treesitter-locals").setup()`. Every option is off by default.
+With any other plugin manager, pass the same `opts` table to `require("nvim-treesitter-locals").setup()`. Every option is off by default, except `rename_files`.
 
 ## Keymaps
 
@@ -59,7 +59,7 @@ On a module name in an import (Python, JavaScript/TypeScript, Lua, C, C++, Zig; 
 With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answers from Treesitter. Neovim's own LSP keys and functions, LSP pickers and completion plugins then work without a language server:
 
 - `K` hover, `grn` rename, `grr` references, `gri` implementations, `gra` extract or inline variable
-- Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`)
+- Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`). Turn it off with `rename_files = false`; `:help nvim-treesitter-locals-file-rename` lists the known problems
 - `vim.lsp.buf.typehierarchy('subtypes')` or `('supertypes')` lists the subtypes or supertypes of a type
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
 
