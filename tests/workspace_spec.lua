@@ -720,6 +720,26 @@ describe('workspace', function()
     end).files)
   end)
 
+  it('reads a file whose buffer is closed while it looks at the disk', function()
+    local index = require('nvim-treesitter-locals.index')
+    local buf = open('c.lua')
+    vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'function Unsaved() end' })
+    assert.is_truthy(await(index.update, root).names.Unsaved)
+    local stat = vim.uv.fs_stat
+    vim.uv.fs_stat = function(path)
+      if path == root .. '/c.lua' and vim.api.nvim_buf_is_valid(buf) then
+        vim.api.nvim_buf_delete(buf, { force = true })
+      end
+      return stat(path)
+    end
+    local idx = await(function(cb)
+      index.update(root, cb, true)
+    end)
+    vim.uv.fs_stat = stat
+    assert.is_nil(idx.names.Unsaved)
+    assert.is_truthy(idx.files[root .. '/c.lua'].sec)
+  end)
+
   describe('with a lot to index', function()
     local index, analyze, here
     before_each(function()

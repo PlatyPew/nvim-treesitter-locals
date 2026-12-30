@@ -31,13 +31,14 @@ local M = {}
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
 ---@field cpp? boolean its `.h` files are taken for C++; nil: not known yet
 ---@field unread table<string, integer> language without a usable parser -> number of its files
+---@field cache? file* the stored index, while entries are left in it
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 24 -- bump when the stored shape or the analysis changes
+local VERSION = 25 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
-local BUDGET_NS = 10e6 -- parsing time per event-loop turn
+local BUDGET_NS = 10e6 -- working time per event-loop turn
 local MAX_WORKERS = 4
 local WORKER_SIZE = 256 * 1024 -- text that is worth a process of its own
 
@@ -54,6 +55,24 @@ end
 
 local indexes = {} ---@type table<string, tsl.Index>
 local set_file ---@type fun(index: tsl.Index, path: string, entry: tsl.FileEntry?)
+
+--- Call `work` until it returns false, in slices that let Neovim do other things in between, then `done`.
+---@param work fun(): boolean? moves on before it can fail: an error skips what it was at
+---@param done fun()
+local function sliced(work, done)
+  local started = uv.hrtime()
+  repeat
+    local ok, more = pcall(work)
+    if not ok then
+      vim.notify_once('nvim-treesitter-locals: ' .. tostring(more), vim.log.levels.ERROR)
+    elseif not more then
+      return done()
+    end
+  until uv.hrtime() - started >= BUDGET_NS
+  vim.defer_fn(function() -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
+    sliced(work, done)
+  end, 0)
+end
 
 local function config()
   local cfg = require('nvim-treesitter-locals').get_config().cross_file
@@ -93,7 +112,7 @@ function M.path(bufnr)
 end
 
 local ext_lang = {} ---@type table<string, string|false>
-local unusable = {} ---@type table<string, true?> languages
+local unusable = {} ---@type table<string, boolean> languages
 
 --- Whether a language has a parser and a locals query.
 local function usable(lang)
@@ -113,28 +132,30 @@ end
 --- Treesitter language of a file, when it has a parser and a locals query.
 ---@param path string
 ---@param cpp? boolean the project has C++ files, so its `.h` files are taken for C++ too
+---@param known? string when it is this one it need not be usable, and nothing is loaded to find out
 ---@return string? lang
 ---@return string? unusable the language, when it lacks one of them
-local function lang_of(path, cpp)
+local function lang_of(path, cpp, known)
   local ext = path:match('%.([%w_+-]+)$')
   if not ext then
     return nil
   elseif cpp and ext == 'h' then
-    return lang_of('x.hpp') or lang_of('x.h')
+    return lang_of('x.hpp', nil, known) or lang_of('x.h', nil, known)
   end
   local lang = ext_lang[ext]
   if lang == nil then
     local ft = M.filetype(path)
     lang = ft and ts.language.get_lang(ft) or false
-    if ext == 'h' and not (lang and usable(lang)) and usable('c') then
-      lang = 'c' -- Neovim 0.11 takes every `.h` file for C++, and brings a parser for C only
-    end
     ext_lang[ext] = lang
-    if lang then
-      unusable[lang] = not usable(lang) or nil
-    end
   end
-  if unusable[lang] then
+  if lang and lang ~= known and unusable[lang] == nil then
+    unusable[lang] = not usable(lang)
+  end
+  if lang ~= known and ext == 'h' and (not lang or unusable[lang]) and usable('c') then
+    lang = 'c' -- Neovim 0.11 takes every `.h` file for C++, and brings a parser for C only
+    ext_lang[ext] = lang
+  end
+  if lang ~= known and unusable[lang] then
     return nil, lang
   end
   return lang or nil
@@ -163,7 +184,7 @@ end
 
 --- A parser was loaded: look again at the files that had none.
 function M.recheck()
-  ext_lang = {}
+  ext_lang, unusable = {}, {}
   for _, index in pairs(indexes) do
     index.checked = nil
   end
@@ -331,26 +352,78 @@ function M.encode(value)
   return strbuf.new(CODEC):encode(value):tostring()
 end
 
+--- Store the entries that were read from the disk: a header, then a record of path and entry for each,
+--- all with their length in front.
 ---@param index tsl.Index
 local function save(index)
-  if not has_buffer then
+  if not has_buffer or index.saving or not index.dirty then
     return
   end
-  local files = {}
-  for path, entry in pairs(index.files) do
-    if entry.sec then
-      files[path] = entry
+  index.saving, index.dirty = true, false
+  local paths, i = vim.tbl_keys(index.files), 0
+  local out, record = strbuf.new(), strbuf.new(CODEC)
+  local function put()
+    out:put(#record, '\n', record)
+  end
+  record:encode({ version = VERSION, root = index.root, cpp = index.cpp })
+  put()
+  sliced(function()
+    i = i + 1
+    local entry = index.files[paths[i]] -- as it is now: a record is right on its own
+    if entry and entry.sec then
+      record:reset():encode(paths[i]):encode(entry)
+      put()
     end
-  end
-  local file = cache_file(index.root)
-  vim.fn.mkdir(vim.fs.dirname(file), 'p')
-  local f = io.open(file, 'wb')
-  if f then
-    f:write(M.encode({ version = VERSION, root = index.root, files = files, cpp = index.cpp }))
-    f:close()
-  end
+    return i < #paths
+  end, function()
+    local file, text = cache_file(index.root), out:tostring()
+    -- ponytail: quitting during this write leaves the file behind; sweep old ones if that adds up.
+    local part = ('%s.%d.part'):format(file, uv.os_getpid())
+    vim.fn.mkdir(vim.fs.dirname(file), 'p')
+    local fd = uv.fs_open(part, 'w', 420) -- 0644
+    if not fd then
+      index.saving = false
+      return
+    end
+    uv.fs_write(fd, text, -1, vim.schedule_wrap(function(_, size)
+      uv.fs_close(fd)
+      local current = indexes[index.root] == index -- else it was cleared
+      if not (current and size == #text and uv.fs_rename(part, file)) then
+        uv.fs_unlink(part)
+      end
+      index.saving = false
+      if current and not index.updating then -- (else it is saved when that is done)
+        save(index)
+      end
+    end))
+  end)
 end
 
+---@param f file*
+---@return string.buffer
+local function read_record(f)
+  local size = f:read('*n', 1)
+  return strbuf.new(CODEC):set(f:read(size))
+end
+
+--- Load the next entry of the stored index.
+---@param index tsl.Index
+---@return boolean? more
+local function load_next(index)
+  local ok, path, entry = pcall(function()
+    local record = read_record(index.cache)
+    return record:decode(), record:decode()
+  end)
+  if ok then
+    set_file(index, path, entry)
+  elseif index.cache then -- at its end
+    index.cache:close()
+    index.cache = nil
+  end
+  return ok
+end
+
+--- The index of a project, whose stored entries may still have to be loaded.
 ---@param root string
 ---@return tsl.Index
 local function get(root)
@@ -362,15 +435,13 @@ local function get(root)
   indexes[root] = index
   local f = has_buffer and io.open(cache_file(root), 'rb')
   if f then
-    local buffer = strbuf.new(CODEC):set(f:read('*a'))
-    f:close()
-    local ok, data = pcall(buffer.decode, buffer)
-    if ok and type(data) == 'table' and data.version == VERSION and data.root == root then
-      index.cpp = data.cpp
-      for path, entry in pairs(data.files) do
-        entry.tick = nil -- of a buffer of that session
-        set_file(index, path, entry)
-      end
+    local ok, header = pcall(function()
+      return read_record(f):decode()
+    end)
+    if ok and type(header) == 'table' and header.version == VERSION and header.root == root then
+      index.cpp, index.cache = header.cpp, f
+    else
+      f:close()
     end
   end
   return index
@@ -392,12 +463,16 @@ local function list_files(root, cb)
       local skip = function(name)
         return name:sub(1, 1) ~= '.' and name ~= 'node_modules'
       end
-      for name, kind in vim.fs.dir(root, { depth = math.huge, skip = skip }) do
+      local entries = vim.fs.dir(root, { depth = math.huge, skip = skip })
+      return sliced(function()
+        local name, kind = entries()
         if kind == 'file' then
           paths[#paths + 1] = name
         end
-      end
-      return cb(paths)
+        return name ~= nil
+      end, function()
+        cb(paths)
+      end)
     end
     if vim.fn.executable(cmd[1]) ~= 1 then
       return try(i + 1)
@@ -434,17 +509,23 @@ end
 --- when unmodified: the file may be newer than the buffer. So they are not stored, and the file is
 --- read once the buffer is gone.
 ---@param index tsl.Index
+---@return boolean? more there are buffers left that would take too long now
 local function overlay_buffers(index)
+  local started, some = uv.hrtime(), false
   for path, buf in pairs(loaded_buffers()) do
     if vim.startswith(path, index.root .. '/') then
       local tick = api.nvim_buf_get_changedtick(buf)
       local entry = index.files[path]
       if not entry or entry.buf ~= buf or entry.tick ~= tick or entry.lang ~= (M.header_lang(buf) or entry.lang) then
+        if some and uv.hrtime() - started >= BUDGET_NS then
+          return true
+        end
         local ok, analysis = pcall(locals.get, buf) -- a buffer that cannot be analyzed is left out
         if ok and analysis then
           entry = M.entry(analysis, path)
           entry.buf, entry.tick = buf, tick
           set_file(index, path, entry)
+          some = true
         end
       end
     end
@@ -483,7 +564,10 @@ end
 ---@param root string
 ---@return table<string, tsl.FileEntry>
 function M.files(root)
-  return get(root).files
+  local index = get(root)
+  while load_next(index) do
+  end
+  return index.files
 end
 
 ---@param path string
@@ -566,12 +650,24 @@ function M.update(root, cb, fresh)
   end
   index.updating = true
 
+  local buffers = {} -- those whose files were not read
+  local scan ---@type fun()
   local function finish()
-    overlay_buffers(index)
+    if overlay_buffers(index) then
+      vim.defer_fn(finish, 0)
+      return
+    end
+    local open = loaded_buffers()
+    for path in pairs(buffers) do
+      if not open[path] then -- closed since: now the file counts
+        return scan()
+      end
+    end
     index.updating = false
     if index.dirty then
-      index.dirty = false
-      save(index)
+      vim.defer_fn(function()
+        save(index)
+      end, 0)
     end
     local waiters = index.waiters
     index.waiters = {}
@@ -589,7 +685,7 @@ function M.update(root, cb, fresh)
     return finish()
   end
 
-  list_files(root, function(paths)
+  local function listed(paths)
     local function wanted(rel)
       if #globs == 0 then
         return true
@@ -609,7 +705,6 @@ function M.update(root, cb, fresh)
       end
     end
 
-    local buffers = loaded_buffers()
     local cpp, c = false, false
     for _, rel in ipairs(paths) do
       cpp = cpp or rel:find('%.[ch][cpxh+][px+]?$') ~= nil
@@ -617,7 +712,7 @@ function M.update(root, cb, fresh)
     end
     if not cpp and not c then -- a library of headers only: C++ once Neovim took one of them for it
       cpp = index.cpp or false
-      for path, buf in pairs(buffers) do
+      for path, buf in pairs(loaded_buffers()) do
         cpp = cpp or vim.bo[buf].filetype == 'cpp' and path:find('%.h$') ~= nil and vim.startswith(path, root .. '/')
       end
     end
@@ -625,89 +720,109 @@ function M.update(root, cb, fresh)
     index.cpp = cpp
     paths = vim.tbl_filter(wanted, paths)
 
-    local function scan()
+    function scan()
       buffers = loaded_buffers()
-      local seen, count, queue = {}, 0, {}
-      index.unread = {}
-      for _, rel in ipairs(paths) do
-        local lang, without = lang_of(rel, cpp)
-        if without then
-          index.unread[without] = (index.unread[without] or 0) + 1
+      local seen, unread, queue, count, i = {}, {}, {}, 0, 0
+
+      --- Look whether the next file has changed.
+      local function check()
+        i = i + 1
+        local rel = paths[i]
+        if not rel then
+          return false
         end
         local path = root .. '/' .. rel
+        local e = index.files[path]
+        -- loading a parser and its query takes a while: only for files that have to be read
+        local lang, without = lang_of(rel, cpp, e and e.lang)
         local st = lang and uv.fs_stat(path)
-        if st and st.type == 'file' and st.size <= MAX_SIZE then
+        local fresh = st and e and e.lang == lang and e.sec == st.mtime.sec and e.nsec == st.mtime.nsec and e.size == st.size
+        if e and not fresh then
+          lang, without = lang_of(rel, cpp)
+        end
+        if without then
+          unread[without] = (unread[without] or 0) + 1
+        end
+        if lang and st and st.type == 'file' and st.size <= MAX_SIZE then
           if count == MAX_FILES then
             vim.notify_once(('nvim-treesitter-locals: only the first %d files of %s are indexed'):format(MAX_FILES, root), vim.log.levels.WARN)
-            break
+            return false
           end
           count = count + 1
           seen[path] = true
-          local e = index.files[path]
-          local fresh = e and e.lang == lang and e.sec == st.mtime.sec and e.nsec == st.mtime.nsec and e.size == st.size
           if not fresh and not buffers[path] then
             queue[#queue + 1] = { path, lang, st }
           end
         end
-      end
-      for path in pairs(index.files) do
-        if not seen[path] and not buffers[path] then
-          set_file(index, path, nil)
-          index.dirty = true
-        end
+        return true
       end
 
-      local i, outputs = 1, {}
+      local outputs, n = {}, 0
       local function store(file, entry)
         local st = file[3]
         entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
         set_file(index, file[1], entry)
         index.dirty, file.done = true, true
       end
-      local function step()
-        local started = uv.hrtime()
-        while (outputs[1] or i <= #queue) and uv.hrtime() - started < BUDGET_NS do
-          if outputs[1] then
-            local ok, res = pcall(outputs[1].decode, outputs[1])
-            if ok then
-              store(queue[res[1]], res[2])
-            else -- at its end
-              table.remove(outputs, 1)
-            end
-          else
-            local file = queue[i]
-            i = i + 1
-            if not file.done then
-              local path, lang = file[1], file[2]
-              local ok, analysis = pcall(M.analyze_file, path, lang)
-              store(file, ok and analysis and M.entry(analysis, path) or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} })
-            end
+      --- Take the next entry from the other processes, or analyze the next file they left out.
+      local function analyze()
+        if outputs[1] then
+          local ok, res = pcall(outputs[1].decode, outputs[1])
+          if ok then
+            store(queue[res[1]], res[2])
+          else -- at its end
+            table.remove(outputs, 1)
+          end
+          return true
+        end
+        n = n + 1
+        local file = queue[n]
+        if file and not file.done then
+          local path, lang = file[1], file[2]
+          local ok, analysis = pcall(M.analyze_file, path, lang)
+          store(file, ok and analysis and M.entry(analysis, path) or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} })
+        end
+        return file ~= nil
+      end
+
+      sliced(check, function()
+        index.unread = unread
+        for path in pairs(index.files) do
+          if not seen[path] and not buffers[path] then
+            set_file(index, path, nil)
+            index.dirty = true
           end
         end
-        if outputs[1] or i <= #queue then
-          vim.defer_fn(step, 0) -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
-        else
-          index.checked = uv.now()
-          finish()
-        end
-      end
-      delegate(queue, function(found)
-        outputs = found
-        step()
+        delegate(queue, function(found)
+          outputs = found
+          sliced(analyze, function()
+            index.checked = uv.now()
+            finish()
+          end)
+        end)
       end)
     end
 
     if not require('nvim-treesitter-locals').get_config().parsers then
       return scan()
     end
-    local without = {}
-    for _, rel in ipairs(paths) do
-      local _, lang = lang_of(rel, cpp)
+    local without, i = {}, 0
+    sliced(function()
+      i = i + 1
+      local _, lang = lang_of(paths[i] or '', cpp)
       if lang then
         without[lang] = true
       end
-    end
-    require('nvim-treesitter-locals.parsers').load_stored(without, scan)
+      return i < #paths
+    end, function()
+      require('nvim-treesitter-locals.parsers').load_stored(without, scan)
+    end)
+  end
+
+  sliced(function()
+    return load_next(index)
+  end, function()
+    list_files(root, listed)
   end)
 end
 
