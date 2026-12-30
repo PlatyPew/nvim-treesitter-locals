@@ -99,8 +99,10 @@ are paths with an extension, so only the path is respelled; no names in the code
 - An include that is found through an include directory (`"lib/list.h"` in `include/lib/list.h`)
   keeps that directory as its root. It is edited only when a single project file ends in that path,
   before and after the move, and the new path is still under that root. Otherwise skip and count.
-- `<string.h>`, a bare name in angle brackets, may be a system header: skip and count, unless the
-  file is directly in a directory named `include`.
+- An include in angle brackets is never looked for next to the including file, and may be a system
+  header (`<string.h>`, `<sys/types.h>`): skip and count, unless its path starts in a directory named
+  `include` or, when it has a `/`, in the project root.
+- Known limit: `#include <x>` between the values of an initializer is missed.
 - C++ `using` and namespace aliases are recorded as imports as well. They name namespaces, not
   files: never edited, never counted.
 - A moved file's own relative includes and imports follow.

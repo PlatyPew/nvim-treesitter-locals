@@ -967,6 +967,10 @@ function M.analyze(root, source, lang)
           local row, col, s, erow, ecol, e = node:range(true)
           -- a name computed by the query (`#gsub!`) is the end of its node
           local text = metadata[id] and metadata[id].text or ts.get_node_text(node, source)
+          if node:type() == 'preproc_arg' then -- C: the rest of the line, a comment too
+            text = text:match('^"[^"]*"') or text:match('^<[^>]*>') or text
+            ecol, e = col + #text, s + #text
+          end
           local at = { row, math.max(ecol - #text, col), ecol, s = s, e = e }
           if cap == 'import.path' then
             path, seen = text:gsub('^["\'<`]', ''):gsub('["\'>`]$', ''), at

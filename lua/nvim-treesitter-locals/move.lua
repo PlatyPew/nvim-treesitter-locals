@@ -243,8 +243,8 @@ local function mover(idx, moves, known)
 end
 
 --- `index.resolve`, but for C, C++ and Zig what certainly is there, known to the index or not: the file
---- next to the importing one or, in C, at that path from the root. Otherwise every file of the project
---- that an include directory could lead to.
+--- next to the importing one or, in C, at that path from the root. Otherwise, and for angle brackets,
+--- every file of the project that an include directory could lead to.
 ---@param project tsl.MoveView|tsl.Index
 ---@param path string with its `<`, for an include in angle brackets
 ---@return table<string, true>
@@ -257,7 +257,7 @@ local function lookup(project, from, group, path)
   if cache[key] then
     return cache[key]
   end
-  local system = path:find('^<[^/]*$') -- never looked for next to the file
+  local system = path:find('^<') -- never looked for next to the file
   path = path:gsub('^<', '')
   for _, dir in ipairs(system and {} or { dirname(from), group == 'c' and project.root or nil }) do
     local at = index.absolute(dir, path)
@@ -315,6 +315,20 @@ local function on_disk(mv, at)
     return vim.iter(vim.fs.dir(dirname(path))):any(function(name)
       return name == basename(path) or vim.startswith(name, basename(path) .. '.')
     end)
+  end)
+end
+
+--- Whether an include that leads to no file the index lists may mean one that moves (a .def, say).
+---@param mv tsl.Mover
+local function unlisted(mv, path)
+  path = path:gsub('^<', ''):gsub('^[./]*/', '')
+  return vim.iter(pairs(mv.moves)):any(function(old)
+    local head = path -- the part of it that the moved file or folder is called by
+    while head and not vim.endswith(old, '/' .. head) do
+      head = head:match('^(.*)/')
+    end
+    local stat = head and uv.fs_stat((mv.before.at(old .. path:sub(#head + 1))))
+    return stat and stat.type == 'file' or false
   end)
 end
 
@@ -596,21 +610,22 @@ local function lua_dir(root, path)
 end
 
 --- The same as `ways` for C, C++ and Zig, whose paths start next to the file, in the root or in an include
---- directory. That of a bare `<x.h>` has to be called so: it may be a header of the system.
+--- directory. One in angle brackets may be a header of the system, unless it starts in a folder called
+--- `include` or, with a folder in its path, in the root.
 ---@return tsl.Way[]
 local function path_ways(mv, from, to, group, path)
   local file, there = only(lookup(mv.before, from, group, path)), dirname(to)
   local open, name = path:match('^(<?)(.*)$')
-  local function certain(at, text)
-    return open == '' or text:find('/') or basename(dirname(at)) == 'include'
+  local function certain(dir, text)
+    return open == '' or basename(dir) == 'include' or dir == mv.before.root and text:find('/')
   end
   local out = {}
-  for i, dir in ipairs(file and certain(file, name) and {
+  for i, dir in ipairs(file and {
     dirname(from),
     mv.before.root,
     vim.endswith(file, '/' .. name) and file:sub(1, -#name - 2) or nil,
   } or {}) do
-    out[i] = {
+    out[#out + 1] = (open == '' or i > 1) and certain(dir, name) and {
       at = index.absolute(dir, name),
       write = function(at)
         local text = inside(dir, at) and at:sub(#dir + 2) or nil
@@ -618,9 +633,9 @@ local function path_ways(mv, from, to, group, path)
           text = index.absolute(there, name) == at and name or relative(there, at)
           text = name:find('^%./') and text or text:gsub('^%./', '')
         end
-        return text and certain(at, text) and open .. text or nil
+        return text and certain(dir, text) and open .. text or nil
       end,
-    }
+    } or nil
   end
   return out
 end
@@ -697,9 +712,9 @@ local function respell(mv, from, to, group, path)
   end
   -- a stylesheet or the like has no entry in the index
   local unknown = next(files) == nil
-  local lost = unknown and vim.iter(list):any(function(way)
+  local lost = unknown and (group == 'c' and unlisted(mv, path) or vim.iter(list):any(function(way)
     return itself(mv, way.at)
-  end)
+  end))
   local touched = lost or may_move(mv, from, path, group) or not file and vim.iter(list):any(function(way)
     return mv.map(way.at) ~= way.at
   end)
@@ -731,6 +746,9 @@ local function respell(mv, from, to, group, path)
       return next(index.resolve(mv.after, to, path)) and path or nil
     end
     return text
+  end
+  if DIR_FILE[group] == '' and not vim.deep_equal(lookup(mv.after, to, group, path), wanted) then
+    return nil -- where the file is now, there is another one of that name
   end
   return not exact and not touched and not path:find('^%.') and path or nil
 end

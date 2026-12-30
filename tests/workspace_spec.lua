@@ -1232,6 +1232,22 @@ describe('imports', function()
         },
       },
       {
+        'c: an include in angle brackets stays when its file moves; includes in a list, a struct and a class',
+        {
+          ['include/mylib.h'] = '#include <mylib/core.h>\n',
+          ['include/mylib/core.h'] = '',
+          ['src/a.c'] = '#include <sys/queue.h>\nint t[] = {\n#include "t.inc"\n};\nstruct s {\n# include "t.inc" // it\n};\n',
+          ['src/sys/queue.h'] = '',
+          ['src/t.inc'] = '',
+          ['b.cpp'] = 'class X { public:\n#include "src/t.inc"  \n  int z; };\n',
+        },
+        { ['include/mylib.h'] = 'include/compat/mylib.h', ['src/a.c'] = 'src/core/a.c', ['src/t.inc'] = 'src/u.inc' },
+        {
+          ['src/a.c'] = '#include <sys/queue.h>\nint t[] = {\n#include "../u.inc"\n};\nstruct s {\n# include "../u.inc" // it\n};\n',
+          ['b.cpp'] = 'class X { public:\n#include "src/u.inc"  \n  int z; };\n',
+        },
+      },
+      {
         'cpp: a namespace called like the file, and a folder that moves',
         {
           ['main.hpp'] = '',
@@ -1398,6 +1414,37 @@ describe('imports', function()
     assert.same({ ['src/a.c'] = '#include <string.h>\n#include "text.h"\n' }, out)
     assert.equals(3, move.skipped)
     assert.same({ root .. '/src/e.c' }, move.captured)
+
+    -- in angle brackets: never the file next to it, one of two, a system header, out of its directory
+    for _, late in ipairs({ false, true }) do
+      out, move = moved({
+        ['include/mylib/x.h'] = '',
+        ['src/mylib/x.h'] = '',
+        ['src/a.c'] = '#include <mylib/x.h>\n#include "mylib/x.h"\n',
+        ['src/net/if.h'] = '',
+        ['src/m.c'] = '#include <net/if.h>\n#include "net/if.h"\n',
+        ['include/mylib/core.h'] = '',
+        ['include/mylib.h'] = '#include <mylib/core.h>\n',
+      }, { ['src/mylib/x.h'] = 'src/mylib/priv.h', ['src/net/if.h'] = 'src/net/iface.h', ['include/mylib/core.h'] = 'src/core.h' }, late)
+      assert.same({
+        ['src/a.c'] = '#include <mylib/x.h>\n#include "mylib/priv.h"\n',
+        ['src/m.c'] = '#include <net/if.h>\n#include "net/iface.h"\n',
+      }, out)
+      assert.equals(3, move.skipped)
+
+      -- files the index does not list, and a file that moves next to another header of that name
+      out, move = moved({
+        ['include/lib/ops.def'] = '',
+        ['include/lib/Core'] = '',
+        ['include/one.def'] = '',
+        ['src/a.c'] = '#include "lib/ops.def"\n#include <lib/Core>\n#include "one.def"\n#include <lib/none.h>\n',
+        ['include/util.h'] = '',
+        ['tests/util.h'] = '',
+        ['src/b.c'] = '#include "util.h"\n',
+      }, { ['include/lib'] = 'include/lob', ['include/one.def'] = 'include/two.def', ['src/b.c'] = 'tests/b.c' }, late)
+      assert.same({}, out)
+      assert.equals(4, move.skipped)
+    end
   end)
 
   --- Our client, attached to a file of a project.
@@ -1830,6 +1877,7 @@ describe('imports', function()
       { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, '../v', 'not a valid' },
       { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, 'v.ts', 'not a valid' },
       { { ['src/string.h'] = '', ['src/a.c'] = '#include <string.h>' }, { 'src/a.c', 0, 12 }, 'text', 'not certain' },
+      { { ['src/sys/types.h'] = '', ['src/a.c'] = '#include <sys/types.h>' }, { 'src/a.c', 0, 16 }, 'my', 'not certain' },
       { { ['a/u.h'] = '', ['b/u.h'] = '', ['src/a.c'] = '#include "u.h"' }, { 'src/a.c', 0, 10 }, 'v', 'not certain' },
       { { ['b/u.h'] = '', ['a.c'] = '#include "b/u.h"' }, { 'a.c', 0, 10 }, 'v', 'last part' },
       { { ['u.h'] = '', ['a.c'] = '#include "u.h"' }, { 'a.c', 0, 10 }, 'v.h', 'not a valid' },

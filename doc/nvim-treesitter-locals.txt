@@ -189,9 +189,11 @@ rename. It works in projects of which you have opened a supported file.
   `xpcall`, another name for `require`, or a path put together by code.
 - In C and C++ an `#include` that is found next to the file or from the project
   root is edited. One found through an include directory keeps that directory,
-  and is edited only when a single file of the project ends in its path. A bare
-  `<string.h>` may be a system header: it is left and counted, unless its file
-  is directly in a folder named `include`.
+  and is edited only when a single file of the project ends in its path.
+  `<string.h>` and `<sys/types.h>` may be system headers: one in angle brackets
+  is left and counted, unless its path starts in a folder named `include` or,
+  when it has a `/`, in the project root. `#include <x>` between the values of
+  an initializer is not seen.
 - In Zig only paths (`@import("util.zig")`) are edited, never packages.
 - Not done for C, C++ and Zig: renaming `util.c` along with `util.h`, include
   guards, build files (CMakeLists.txt, Makefile, build.zig), C++20 modules,

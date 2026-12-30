@@ -217,7 +217,13 @@ return {
     (preproc_params (identifier) @local.definition.parameter)
     (function_declarator parameters: (parameter_list) @local.scope) ; see `scope`
   ]],
-  imports = '(preproc_include path: [(string_literal) (system_lib_string)] @import.path)',
+  -- (what the parser makes of an `#include` in a struct or class, and in a list of values)
+  imports = [[
+    (preproc_include path: [(string_literal) (system_lib_string)] @import.path)
+    (preproc_call directive: (preproc_directive) @_d argument: (preproc_arg) @import.path
+      (#lua-match? @_d "^#%s*include$") (#lua-match? @import.path "^[\"<]"))
+    ((ERROR "#include" .) . (string_literal) @import.path)
+  ]],
   declare = '__auto_type %s = %s;', -- tree-sitter-c does not parse C23 `auto x = 1;`
   scope = function(node)
     if node:type() == 'struct_specifier' then
