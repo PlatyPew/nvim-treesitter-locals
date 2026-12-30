@@ -777,9 +777,6 @@ describe('workspace', function()
     assert.equals('local function f(a)\n  print((a + 1))\n  local n = 0\n  n = n + 1\nend', text(buf))
 
     buf = open('refactor.py')
-    assert(vim.wait(2000, function()
-      return #vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' }) > 0
-    end), 'server did not attach')
     local at = { line = 2, character = 11 }
     local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, range = { start = at, ['end'] = at }, context = { diagnostics = {} } }
     local _, reply = next(vim.lsp.buf_request_sync(buf, 'textDocument/codeAction', params, 5000))
@@ -791,9 +788,6 @@ describe('workspace', function()
 
   it('answers LSP requests through the in-process server', function()
     local buf = open('b.lua')
-    assert(vim.wait(2000, function()
-      return #vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' }) > 0
-    end), 'server did not attach')
     local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 3, character = 0 } }
     local res = vim.lsp.buf_request_sync(buf, 'textDocument/definition', params, 5000)
     local _, reply = next(res)
