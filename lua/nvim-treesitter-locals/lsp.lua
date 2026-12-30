@@ -131,12 +131,8 @@ for _, kind in ipairs({ 'definition', 'declaration', 'implementation' }) do
 end
 
 handlers['textDocument/references'] = function(bufnr, params, reply)
-  symbols.references(bufnr, { params.position.line, params.position.character }, function(locs)
-    if not (params.context and params.context.includeDeclaration) then
-      locs = vim.tbl_filter(function(loc)
-        return not loc.def
-      end, locs)
-    end
+  local kind = params.context and params.context.includeDeclaration and 'references' or 'usages'
+  symbols[kind](bufnr, { params.position.line, params.position.character }, function(locs)
     reply(vim.tbl_map(M.location, locs))
   end)
 end

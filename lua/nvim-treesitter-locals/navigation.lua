@@ -42,15 +42,13 @@ for target, title in pairs(TARGETS) do
   end
 end
 
---- List every usage of the symbol under the cursor (definitions excluded), across the project
+--- List every usage of the symbol under the cursor (imports included, definitions not), across the project
 --- when `cross_file` is enabled.
 ---@param bufnr? integer
 function M.list_usages(bufnr)
   bufnr = resolve(bufnr)
-  symbols.references(bufnr, symbols.cursor(bufnr), function(locs)
-    ui.show(vim.tbl_filter(function(loc)
-      return not loc.def
-    end, locs), 'Usages')
+  symbols.usages(bufnr, symbols.cursor(bufnr), function(locs)
+    ui.show(locs, 'Usages')
   end)
 end
 

@@ -1770,6 +1770,18 @@ function M.references(bufnr, pos, cb)
   end)
 end
 
+--- The same without the definitions. An import is a usage.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.usages(bufnr, pos, cb)
+  M.references(bufnr, pos, function(locs)
+    cb(vim.tbl_filter(function(loc)
+      return not real_def(loc)
+    end, locs))
+  end)
+end
+
 --- Occurrences of the symbol under `pos` in its own buffer.
 ---@param bufnr integer
 ---@param pos integer[]

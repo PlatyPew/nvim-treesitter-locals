@@ -472,7 +472,7 @@ navigation.goto_implementation_ts({bufnr})
     Go to implementation (treesitter only).
 
 navigation.list_usages({bufnr})
-    List all usages, definitions excluded.
+    List all usages, imports included, definitions excluded.
 
 xref.find_references({bufnr})
     List all occurrences, definitions included: a language server when one is

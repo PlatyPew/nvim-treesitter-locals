@@ -56,6 +56,15 @@ local IMPORTS = {
     "a.py:2:13 b.py:2:2 b.py:3:5 e.py:2:5",
   },
   {
+    "python: an import is a usage, even the only one, and a definition is not",
+    {
+      ["a.py"] = "def f(): pass\n",
+      ["b.py"] = "from a import f\n",
+    },
+    "a.py", 0, 4, "usages",
+    "b.py:0:14",
+  },
+  {
     "python: an attribute set through a variable is a use of a property, not of a method of the same name",
     {
       ["a.py"] = "class Conf:\n    @property\n    def debug(self): pass\n    @debug.setter\n    def debug(self, v): pass\n",
