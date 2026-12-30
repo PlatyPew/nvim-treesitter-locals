@@ -209,7 +209,7 @@ local function out_of_sight(idx, done, known)
     if lang and DIR_FILE[langs.group(lang)] then
       local ok, analysis = pcall(index.analyze_text, table.concat(symbols.read_lines(new, nil, 0, 1e7), '\n'), lang)
       out[old] = known[old] and ok and analysis and index.entry(analysis, old)
-        or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} }
+        or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
     end
   end
   return out
@@ -235,11 +235,14 @@ local function mover(idx, moves, known)
   local unseen = out_of_sight(idx, done, known)
   local files = vim.tbl_extend('keep', idx.files, unseen)
   local before = view(idx.root, files, function(name)
-    local by_path = vim.tbl_extend('keep', {}, idx.names[name] or {})
+    local by_path = {}
+    for path, syms in index.each(idx, name) do
+      by_path[path] = syms
+    end
     for path, entry in pairs(unseen) do
-      by_path[path] = vim.tbl_filter(function(sym)
-        return sym.name == name
-      end, entry.syms)
+      for i = 1, #entry.names, 2 do
+        by_path[path] = entry.names[i] == name and entry.names[i + 1] or by_path[path]
+      end
     end
     return by_path
   end, function(path)

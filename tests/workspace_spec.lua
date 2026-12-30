@@ -843,6 +843,22 @@ describe('workspace', function()
     end)
   end
 
+  it('keeps symbols packed until they are asked for, and then the same tables', function()
+    local index = require('nvim-treesitter-locals.index')
+    local idx = await(index.update, root)
+    local def, use, by_path = root .. '/a.lua', root .. '/b.lua', idx.names.Shout
+    assert.same({ 'number', 'number' }, { type(by_path[def]), type(by_path[use]) })
+    local defined = {}
+    for path in index.each(idx, 'Shout', true) do -- `use` need not be looked at
+      defined[#defined + 1] = path
+    end
+    assert.same({ def }, defined)
+    assert.is_number(by_path[use])
+    local syms = index.at(idx, def, 'Shout')
+    assert.equals('Shout', syms[1].name)
+    assert.is_true(rawequal(syms, index.at(idx, def, 'Shout')))
+  end)
+
   it('leaves nobody waiting when a file pattern is malformed or the project is gone', function()
     local index = require('nvim-treesitter-locals.index')
     require('nvim-treesitter-locals').setup({ cross_file = { file_patterns = { true } } })
@@ -933,10 +949,11 @@ describe('workspace', function()
     local function check(idx)
       assert.equals(9, vim.tbl_count(idx.files))
       for path, entry in pairs(idx.files) do
-        local want = index.entry(analyze(path, entry.lang), path)
-        want.sec, want.nsec, want.size = entry.sec, entry.nsec, entry.size
-        assert.is_true(#want.syms > 0 and entry.sec ~= nil)
-        assert.same(want, entry)
+        local one = index.single(analyze(path, entry.lang), path)
+        local want = one.files[path]
+        assert.is_true(#want.names > 0 and entry.sec ~= nil)
+        assert.same(index.syms(one, path), index.syms(idx, path))
+        assert.same({ want.funcs, want.imports, want.exports, want.bases }, { index.funcs_of(entry), entry.imports, entry.exports, entry.bases })
       end
     end
 

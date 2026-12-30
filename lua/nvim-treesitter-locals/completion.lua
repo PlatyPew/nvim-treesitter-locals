@@ -208,9 +208,9 @@ function M.complete(bufnr, pos, cb)
   --- Symbols of every other file of the language group whose name starts with the prefix.
   local function scan(idx, rank)
     incomplete = true -- the answer depends on the prefix
-    for name, by_path in pairs(idx.names) do
+    for name in pairs(idx.names) do
       if not seen[name] and vim.startswith(name, prefix) then
-        for path, syms in pairs(by_path) do
+        for path, syms in index.each(idx, name, true) do
           local same = path ~= file and langs.group(idx.files[path].lang) == group
           if same and not offer(syms, rank, path, idx.root) then
             return
@@ -307,12 +307,10 @@ function M.complete(bufnr, pos, cb)
       return owned(sym, owner, true) and 1
     end)
     if idx and (pack.merge_exports or not defined) then
-      for path, entry in pairs(idx.files) do
-        if path ~= file and langs.group(entry.lang) == group then
-          found = vim.iter(entry.syms):any(function(sym)
-            return owned(sym, owner)
-          end) or found
-          offer(entry.syms, function(sym)
+      for path in pairs(idx.owners[owner] or {}) do
+        if path ~= file and langs.group(idx.files[path].lang) == group then
+          found = true
+          offer(index.syms(idx, path), function(sym)
             return owned(sym, owner) and 1
           end, path, idx.root)
         end
@@ -331,7 +329,7 @@ function M.complete(bufnr, pos, cb)
     local whole = not item or not import.item and (MODULES[analysis.lang]
       or not ITEMS[group] and last == item and #rest == 0)
     local function has(path, name)
-      return vim.iter((idx.names[name] or {})[path] or {}):any(function(sym)
+      return vim.iter(index.at(idx, path, name) or {}):any(function(sym)
         return sym.vis ~= 'extern' and #sym.defs > 0
       end)
     end
@@ -355,19 +353,19 @@ function M.complete(bufnr, pos, cb)
     end
     local known = false
     for path in pairs(files) do
-      local entry = idx.files[path]
+      local entry, syms = idx.files[path], index.syms(idx, path)
       if not whole then
         local function member(sym)
           return owned(sym, item) and 1
         end
-        known = vim.iter(entry.syms):any(member) or known
-        offer(entry.syms, member, path, idx.root)
+        known = vim.iter(syms):any(member) or known
+        offer(syms, member, path, idx.root)
       elseif langs.group(entry.lang) == group then
         known = true
         local exports = entry.exports or {}
         local owners = vim.list_extend({ 'exports' }, vim.tbl_keys(exports))
         local unknown = entry.lang == 'lua' and #owners == 1
-        offer(entry.syms, function(sym)
+        offer(syms, function(sym)
           if sym.vis == 'member' then
             return (unknown or vim.iter(owners):any(function(owner)
               return owned(sym, owner)

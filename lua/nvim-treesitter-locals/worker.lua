@@ -26,7 +26,7 @@ for n, file in pairs(job.files) do
   local path, lang = unpack(file)
   local ok, analysis = pcall(index.analyze_file, path, lang)
   if ok and analysis then
-    io.write(index.encode({ n, index.entry(analysis, path) }))
+    io.write(index.encode({ n, index.pack(index.entry(analysis, path)) }))
   end
   if uv.os_getppid() ~= job.parent then -- Neovim was closed
     return

@@ -13,8 +13,10 @@ local M = {}
 
 ---@class tsl.FileEntry
 ---@field lang string
----@field syms tsl.Symbol[] occurrences carry no `sym` back-reference
----@field funcs tsl.Location[] every function definition (see M.funcs)
+---@field names (string|integer|tsl.Symbol[])[] each name, followed by its symbols or where they are in `pack`
+---@field owners string[] owners of the members it defines
+---@field funcs tsl.Location[]|integer every function definition (see M.funcs), or where they are in `pack`
+---@field pack? string encoded lists of symbols and functions, decoded when they are asked for
 ---@field imports tsl.Import[]
 ---@field exports? table<string, true> see tsl.Analysis
 ---@field bases table<string, tsl.Bases>
@@ -27,7 +29,7 @@ local M = {}
 ---@class tsl.Index
 ---@field root string
 ---@field files table<string, tsl.FileEntry> by absolute path
----@field names table<string, table<string, tsl.Symbol[]>> name -> path -> symbols
+---@field names table<string, table<string, tsl.Symbol[]|integer>> name -> path -> symbols (see M.at)
 ---@field owners table<string, table<string, true>> owner of members -> paths that define some
 ---@field cpp? boolean its `.h` files are taken for C++; nil: not known yet
 ---@field unread table<string, integer> language without a usable parser -> number of its files
@@ -36,7 +38,7 @@ local M = {}
 ---@field unpacked? fun() called when that is done
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 25 -- bump when the stored shape or the analysis changes
+local VERSION = 26 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
@@ -248,13 +250,17 @@ function M.entry(analysis, path)
     end
     return out
   end
-  local syms = {}
+  local names, lists, owners, owns = {}, {}, {}, {}
   for _, s in ipairs(analysis.symbols) do
     local aliased = s.imports and vim.iter(s.imports):any(function(i)
       return analysis.imports[i].item ~= nil -- `local f = require('m').g`: a use of `f` is one of `g`
     end)
     if aliased or M.shared(s, path, analysis.lang) then
-      syms[#syms + 1] = {
+      if not lists[s.name] then
+        lists[s.name] = {}
+        vim.list_extend(names, { s.name, lists[s.name] })
+      end
+      table.insert(lists[s.name], {
         name = s.name,
         kind = s.kind,
         vis = s.vis,
@@ -264,12 +270,19 @@ function M.entry(analysis, path)
         imports = s.imports,
         defs = strip(s.defs),
         refs = strip(vim.list_extend(vim.list_slice(s.refs), s.keys or {})),
-      }
+      })
+      for _, def in ipairs(s.vis == 'member' and s.defs or {}) do
+        if def.recv and not owns[def.recv] then
+          owns[def.recv] = true
+          owners[#owners + 1] = def.recv
+        end
+      end
     end
   end
   return {
     lang = analysis.lang,
-    syms = syms,
+    names = names,
+    owners = owners,
     funcs = M.funcs(analysis),
     imports = analysis.imports,
     exports = analysis.exports,
@@ -293,19 +306,15 @@ end
 function set_file(index, path, entry)
   local old = index.files[path]
   if old then
-    for _, s in ipairs(old.syms) do
-      local by_path = index.names[s.name]
-      if by_path then
-        by_path[path] = nil
-        if next(by_path) == nil then
-          index.names[s.name] = nil
-        end
+    for i = 1, #old.names, 2 do
+      local by_path = index.names[old.names[i]]
+      by_path[path] = nil
+      if next(by_path) == nil then
+        index.names[old.names[i]] = nil
       end
-      for _, def in ipairs(s.vis == 'member' and s.defs or {}) do
-        if def.recv then
-          index.owners[def.recv][path] = nil
-        end
-      end
+    end
+    for _, owner in ipairs(old.owners) do
+      index.owners[owner][path] = nil
     end
   end
   index.files[path] = entry
@@ -313,20 +322,18 @@ function set_file(index, path, entry)
     index.modules = nil
   end
   index.resolved, index.links = nil, nil -- what symbols.lua found out about names, see there
-  for _, s in ipairs(entry and entry.syms or {}) do
-    local by_path = index.names[s.name]
-    if not by_path then
-      by_path = {}
-      index.names[s.name] = by_path
+  local names = entry and entry.names or {}
+  for i = 1, #names, 2 do
+    local by_path = index.names[names[i]]
+    if by_path then
+      by_path[path] = names[i + 1]
+    else
+      index.names[names[i]] = { [path] = names[i + 1] }
     end
-    by_path[path] = by_path[path] or {}
-    table.insert(by_path[path], s)
-    for _, def in ipairs(s.vis == 'member' and s.defs or {}) do
-      if def.recv then
-        index.owners[def.recv] = index.owners[def.recv] or {}
-        index.owners[def.recv][path] = true
-      end
-    end
+  end
+  for _, owner in ipairs(entry and entry.owners or {}) do
+    index.owners[owner] = index.owners[owner] or {}
+    index.owners[owner][path] = true
   end
 end
 
@@ -348,13 +355,92 @@ local has_buffer, strbuf = pcall(require, 'string.buffer')
 
 -- Field names, stored as numbers. A change here needs a new VERSION, too.
 local CODEC = { dict = vim.list_extend({
-  'files', 'lang', 'syms', 'funcs', 'imports', 'exports', 'bases', 'sec', 'nsec', 'size', 'name', 'vis', 'module', 'scope', 'defs', 'refs',
+  'names', 'owners', 'pack', 'lang', 'funcs', 'imports', 'exports', 'bases', 'sec', 'nsec', 'size', 'name', 'vis', 'module', 'scope', 'defs', 'refs',
   'path', 'item', 'alias', 'star', 'tail', 'as', 'pos', 'path_pos', 'angled',
 }, KEPT) }
 
 ---@return string
 function M.encode(value)
   return strbuf.new(CODEC):encode(value):tostring()
+end
+
+local coder = has_buffer and strbuf.new(CODEC)
+
+--- Turn the symbols and functions of an entry into a string. They take ten times the memory as tables, and
+--- most are never looked at. The place of a name is negative when nothing other files see is defined there.
+---@param entry tsl.FileEntry
+---@return tsl.FileEntry entry
+function M.pack(entry)
+  if not has_buffer or entry.pack then
+    return entry
+  end
+  coder:reset()
+  for i = 1, #entry.names, 2 do
+    local syms, at, defines = entry.names[i + 1], #coder + 1, false
+    for _, s in ipairs(syms) do
+      s.name = nil
+      defines = defines or #s.defs > 0 and (s.vis == 'export' or s.vis == 'member')
+    end
+    coder:encode(syms)
+    entry.names[i + 1] = defines and at or -at
+  end
+  local at = #coder + 1
+  coder:encode(entry.funcs)
+  entry.funcs, entry.pack = at, coder:get()
+  return entry
+end
+
+local function unpack_at(entry, at)
+  return coder:set(entry.pack):skip(math.abs(at) - 1):decode()
+end
+
+--- The symbols called `name` in a file: the same tables each time, as long as the file does not change.
+---@param index tsl.Index
+---@param path string
+---@param name string
+---@return tsl.Symbol[]?
+function M.at(index, path, name)
+  local by_path = index.names[name]
+  local syms = by_path and by_path[path]
+  if type(syms) == 'number' then
+    syms = unpack_at(index.files[path], syms)
+    for _, s in ipairs(syms) do
+      s.name = name
+    end
+    by_path[path] = syms
+  end
+  return syms
+end
+
+--- The symbols called `name` by path, for a loop.
+---@param defined? boolean leave out files that only use the name; some that do may be among the rest
+---@return fun(): string?, tsl.Symbol[]?
+function M.each(index, name, defined)
+  local by_path, path, at = index.names[name] or {}, nil, nil
+  return function()
+    repeat
+      path, at = next(by_path, path)
+    until not (defined and type(at) == 'number' and at < 0)
+    return path, path and M.at(index, path, name)
+  end
+end
+
+--- All symbols of a file.
+---@return tsl.Symbol[]
+function M.syms(index, path)
+  local out, names = {}, index.files[path].names
+  for i = 1, #names, 2 do
+    vim.list_extend(out, M.at(index, path, names[i]))
+  end
+  return out
+end
+
+--- The functions of a file (see M.funcs).
+---@param entry tsl.FileEntry
+---@return tsl.Location[]
+function M.funcs_of(entry)
+  local funcs = entry.funcs
+  return type(funcs) == 'number' and unpack_at(entry, funcs) or funcs
 end
 
 local save ---@type fun(index: tsl.Index)
@@ -831,7 +917,7 @@ function M.update(root, cb, fresh, typing)
       local function store(file, entry)
         local st = file[3]
         entry.sec, entry.nsec, entry.size = st.mtime.sec, st.mtime.nsec, st.size
-        set_file(index, file[1], entry)
+        set_file(index, file[1], M.pack(entry))
         index.dirty, file.done = true, true
       end
       --- Take the next entry from the other processes, or analyze the next file they left out.
@@ -850,7 +936,7 @@ function M.update(root, cb, fresh, typing)
         if file and not file.done then
           local path, lang = file[1], file[2]
           local ok, analysis = pcall(M.analyze_file, path, lang)
-          store(file, ok and analysis and M.entry(analysis, path) or { lang = lang, syms = {}, funcs = {}, imports = {}, bases = {} })
+          store(file, ok and analysis and M.entry(analysis, path) or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} })
         end
         return file ~= nil
       end
@@ -1342,7 +1428,7 @@ local function resolve(index, from, import_path)
         end
       end
     end
-    local here_too = (index.names[wanted[1]] or {})[from]
+    local here_too = wanted[1] and M.at(index, from, wanted[1]) -- (nothing is left of `super`)
     if rooted then
       return {}
     elseif here_too and vim.iter(here_too):any(function(sym)

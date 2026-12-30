@@ -145,12 +145,11 @@ end
 --- The symbol that defines `name` at the top level of (the home of) `file`, or as a member there.
 ---@return tsl.Symbol?, string? path
 local function defined(idx, file, name)
-  local by_path = idx.names[name] or {}
-  local paths = { [file] = by_path[file] }
+  local paths = { [file] = index.at(idx, file, name) }
   if pack_of(idx, file).dir_package then
     local at = home(idx, file)
-    for path, syms in pairs(by_path) do
-      paths[path] = home(idx, path) == at and syms or nil
+    for path in pairs(idx.names[name] or {}) do
+      paths[path] = home(idx, path) == at and index.at(idx, path, name) or nil
     end
   end
   local member, member_path
@@ -438,7 +437,7 @@ end
 ---@type fun(idx: tsl.Index, lang: string, name: string): tsl.Place[]
 local globals = cached('globals', function(idx, lang, name)
   local group, out = langs.group(lang), {}
-  for path, syms in pairs(idx.names[name] or {}) do
+  for path, syms in index.each(idx, name) do
     if langs.group(idx.files[path].lang) == group and vim.iter(syms):any(function(sym)
       return sym.vis == 'export' and #sym.defs > 0 and not sym.module
     end) then
@@ -1002,7 +1001,7 @@ end
 --- Whether the project defines something called `name`.
 ---@param vis? string only of this visibility
 function Links:named(name, vis)
-  for _, syms in pairs(self.idx.names[name] or {}) do
+  for _, syms in index.each(self.idx, name) do
     for _, sym in ipairs(syms) do
       if #sym.defs > 0 and sym.vis ~= 'extern' and (not vis or sym.vis == vis) then
         return true
@@ -1255,7 +1254,7 @@ local function link(idx, from, from_lang, defs_only)
   local pack, group = langs.get(from_lang), langs.group(from_lang)
   local member = sym.vis == 'member'
   local all = {}
-  for path, syms in pairs(idx.names[sym.name] or {}) do
+  for path, syms in index.each(idx, sym.name) do
     local lang = idx.files[path].lang
     if langs.group(lang) == group then
       -- members and top-level names only mix where `mod.name` reaches a top-level name
@@ -1346,7 +1345,7 @@ local function defs_at(idx, places, ns)
   for _, place in ipairs(vim.list_extend(named, places)) do
     if place.name then
       local at = home(idx, place.file)
-      for path, syms in pairs(idx.names[place.name] or {}) do
+      for path, syms in index.each(idx, place.name) do
         if home(idx, path) == at then
           collect(out, path, nil, vim.tbl_filter(function(sym)
             return (sym.vis == 'export' or sym.vis == 'member') and not (ns and is_value(sym))
@@ -1509,9 +1508,11 @@ local function with_aliases(locs, idx, links, far)
   local function add(file, bufnr, i)
     local entry = idx.files[file]
     local import = entry.imports[i]
+    local syms = vim.list_extend({}, index.at(idx, file, import.name) or {})
+    vim.list_extend(syms, import.as ~= import.name and index.at(idx, file, import.as) or {})
     local uses = collect({}, file, bufnr, vim.tbl_filter(function(sym)
       return sym.name == import.name and vim.tbl_contains(sym.imports or {}, i) or sym.name == import.as and sym.ns == 'module'
-    end, entry.syms), function(occ)
+    end, syms), function(occ)
       return not seen[occ] and not (occ.imp and (import.item or import.as))
     end)
     for _, use in ipairs(uses) do
@@ -1774,7 +1775,7 @@ local function keyword_arguments(idx, analysis, sym)
   local name = fn and fn.def and fn.sym.kind ~= 'parameter' and fn.sym.name
   local new = name == '__init__' or name == '__new__'
   name = new and (fn.recv or ''):match('[^.]*$') or name
-  for path, syms in pairs(name and idx.names[sym.name] or {}) do
+  for path, syms in index.each(idx, name and sym.name or '') do
     for _, other in ipairs(idx.files[path].lang == analysis.lang and syms or {}) do
       for _, ref in ipairs((other.ns == 'argument' or new and other.vis == 'member' and not other.ns) and other.refs or {}) do
         count = count + (ref.recv == name and ref.at ~= 'own' and 1 or 0) -- ('own': `self.size`)
@@ -1819,7 +1820,7 @@ function M.rename(bufnr, pos, new_name, cb)
     local outside = {}
     if made_up then -- a name given to an import in this file
       locs, links = sorted(collect({}, file, bufnr, { sym }), file), nil
-      for path, syms in pairs(idx and idx.names[sym.name] or {}) do -- files that import it from here
+      for path, syms in index.each(idx or { names = {} }, sym.name) do -- files that import it from here
         collect(outside, path, nil, path ~= file and syms or {}, function(o)
           return o.imp ~= nil and index.resolve(idx, path, idx.files[path].imports[o.imp].path)[file] ~= nil
         end)
@@ -1866,7 +1867,7 @@ function M.rename(bufnr, pos, new_name, cb)
     skipped = skipped + (links and left_behind(links, skipped > 0) or 0)
 
     for group in pairs(links and links.targets or {}) do
-      for path, syms in pairs(group.member and idx.names[new_name] or {}) do
+      for path, syms in index.each(idx, group.member and new_name or '') do
         for _, s in ipairs(syms) do
           for _, def in ipairs(s.vis == 'member' and same_ns(s.ns, sym.ns, true) and s.defs or {}) do
             if home(idx, path) .. '\0' .. (def.own or def.recv or '') == group.key and (def.own or def.recv or '') ~= '' then
@@ -1877,7 +1878,7 @@ function M.rename(bufnr, pos, new_name, cb)
       end
       if not group.member then
         local shared = has_globals(pack) and not group.module
-        for path, syms in pairs(idx.names[new_name] or {}) do
+        for path, syms in index.each(idx, new_name) do
           for _, s in ipairs(syms) do
             local near = shared or home(idx, path) == home(idx, group.file or path)
             if s.vis == 'export' and near and langs.group(idx.files[path].lang) == langs.group(analysis.lang) and same_ns(s.ns, sym.ns, true) then
@@ -2350,11 +2351,12 @@ end
 ---@param cb fun(calls: tsl.Call[])
 function M.incoming_calls(bufnr, pos, cb)
   linked(bufnr, pos, function(_, analysis, locs, idx, links)
-    local calls, by_key = {}, {}
+    local calls, by_key, funcs = {}, {}, {}
     for _, loc in ipairs((with_aliases(locs or {}, idx, links, true))) do
       if not loc.def and not loc.occ.imp and not loc.occ.range then
         local entry = idx and idx.files[loc.file]
-        local from = enclosing(entry and entry.funcs or index.funcs(analysis), loc)
+        funcs[loc.file] = funcs[loc.file] or entry and index.funcs_of(entry) or index.funcs(analysis)
+        local from = enclosing(funcs[loc.file], loc)
         local key = from.file .. ':' .. from.row .. ':' .. from.col
         if not by_key[key] then
           by_key[key] = { item = from, ranges = {} }
@@ -2547,21 +2549,17 @@ function M.workspace(bufnr, query, cb)
     end, M.document(bufnr)))
   end
   index.update(root, function(idx)
-    local found = {} ---@type table<string, tsl.Symbol[]>
-    for name, by_path in pairs(idx.names) do
-      if name:lower():find(query, 1, true) then
-        for path, syms in pairs(by_path) do
-          for _, sym in ipairs(syms) do
-            if #sym.defs > 0 and (sym.vis == 'export' or sym.vis == 'member') then
-              found[path] = found[path] or {}
-              table.insert(found[path], sym)
-            end
+    local locs = {}
+    for path, entry in vim.spairs(idx.files) do
+      local syms = {}
+      for i = 1, #entry.names, 2 do
+        local name, at = entry.names[i], entry.names[i + 1]
+        if (type(at) == 'table' or at > 0) and name:lower():find(query, 1, true) then
+          for _, sym in ipairs(index.at(idx, path, name)) do
+            syms[#syms + 1] = #sym.defs > 0 and (sym.vis == 'export' or sym.vis == 'member') and sym or nil
           end
         end
       end
-    end
-    local locs = {}
-    for path, syms in vim.spairs(found) do
       vim.list_extend(locs, sorted(collect({}, path, nil, syms, is_def), ''))
       if #locs >= MAX_WORKSPACE_SYMBOLS then
         break
