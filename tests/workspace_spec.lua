@@ -1552,6 +1552,13 @@ describe('workspace', function()
     local java = 'package jv;\nclass Child extends Near {\n  void own() {\n    %s\n  }\n}\n'
     assert.equals('own walkFar walkNear', offered('jv/Far.java', far, 'jv/Near.java', near, 'jv/Child.java', java:format('this.|')))
     assert.equals('walkFar walkNear', offered('jv/Child.java', java:format('wal|')))
+    vim.fn.writefile({ 'struct Base { void other(); };' }, root .. '/cc_base.hpp')
+    vim.fn.writefile({ '#include "cc_base.hpp"', 'class Child : public Base { public: Child(); void own(); int otter; };', 'struct No { int ottawa; };' }, root .. '/cc.hpp')
+    local cpp = '#include "cc.hpp"\nvoid Child::own() {%s}\nChild::Child() {\n  %s\n}\nvoid free_one() {\n  %s\n}\n'
+    assert.equals('other otter', offered('cc.cpp', cpp:format(' ot| ', '', '')))
+    assert.equals('Child free_one other otter own', offered('cc.cpp', cpp:format(' | ', '', '')))
+    assert.equals('other otter', offered('cc.cpp', cpp:format('', 'ot|', '')))
+    assert.equals('', offered('cc.cpp', cpp:format('', '', 'ot|')))
   end)
 
   it('extracts and inlines a variable', function()

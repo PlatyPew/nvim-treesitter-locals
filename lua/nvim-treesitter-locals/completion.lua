@@ -28,7 +28,7 @@ local COLON = { lua = true }
 local MODULES = { lua = true, go = true, zig = true }
 local ITEMS = { java = true, ecma = true }
 -- Languages where the members of the class around the cursor, inherited ones too, have their bare names.
-local BARE = { java = true }
+local BARE = { java = true, cpp = true }
 
 --- What is being typed at `pos`.
 ---@param bufnr integer
@@ -281,11 +281,11 @@ function M.complete(bufnr, pos, cb, dropped)
     return false
   end
 
-  --- The classes, structs or tables whose code the cursor is in, innermost first.
+  --- The classes, structs or tables whose code the cursor is in, innermost first. (A constructor names its class.)
   local function enclosing()
     local owners = {}
     for _, occ in ipairs(analysis.occs) do
-      local kind = occ.range and occ.range[1] <= row and row <= occ.range[2] and occ.def and (occ.kind or occ.sym.kind)
+      local kind = occ.range and occ.range[1] <= row and row <= occ.range[2] and (occ.def and (occ.kind or occ.sym.kind) or 'class')
       local owner = (kind == 'method' or kind == 'function') and occ.recv
         or (kind == 'class' or kind == 'type' or kind == 'enum') and occ.sym.name
       if owner and owner ~= owners[1] then
