@@ -48,5 +48,5 @@
 
 ### Task 4: Release 0.5.2
 
-- [ ] Reviews, all spec files on 0.13.0, 0.12.7, 0.11.7 and 0.11.0, typing in a full configuration with `lsp = true`
-- [ ] `git merge --ff-only` into `main`, tag `0.5.2`, push both together
+- [x] Reviews, all spec files on 0.13.0, 0.12.7, 0.11.7 and 0.11.0, typing in a full configuration with `lsp = true`
+- [x] `git merge --ff-only` into `main`, tag `0.5.2`, push both together
