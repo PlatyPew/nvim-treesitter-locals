@@ -199,6 +199,21 @@ local function rule(node, kind, source)
 end
 
 ---@type tsl.Pack
+-- Whether `#include` stands before a string. In a list of values the parser takes it for an error and
+-- puts the string in a different place depending on what follows.
+vim.treesitter.query.add_predicate('tsl-after-include?', function(match, _, source, predicate)
+  for _, node in ipairs(match[predicate[2]] or {}) do
+    local row, col, byte = node:start()
+    local before = type(source) == 'string' and source:sub(math.max(byte - 200, 0) + 1, byte):match('[^\n]*$')
+      or type(source) == 'number' and vim.api.nvim_buf_get_text(source, row, 0, row, col, {})[1]
+      or ''
+    if not before:find('^%s*#%s*include%s*$') then
+      return false
+    end
+  end
+  return true
+end, { force = true })
+
 return {
   declaration = declaration, -- these four are shared with the C++ pack
   around = around,
@@ -222,7 +237,7 @@ return {
     (preproc_include path: [(string_literal) (system_lib_string)] @import.path)
     (preproc_call directive: (preproc_directive) @_d argument: (preproc_arg) @import.path
       (#lua-match? @_d "^#%s*include$") (#lua-match? @import.path "^[\"<]"))
-    ((ERROR "#include" .) . (string_literal) @import.path)
+    ((string_literal) @import.path (#not-has-parent? @import.path preproc_include) (#tsl-after-include? @import.path))
   ]],
   declare = '__auto_type %s = %s;', -- tree-sitter-c does not parse C23 `auto x = 1;`
   scope = function(node)

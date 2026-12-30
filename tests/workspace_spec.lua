@@ -1236,14 +1236,14 @@ describe('imports', function()
         {
           ['include/mylib.h'] = '#include <mylib/core.h>\n',
           ['include/mylib/core.h'] = '',
-          ['src/a.c'] = '#include <sys/queue.h>\nint t[] = {\n#include "t.inc"\n};\nstruct s {\n# include "t.inc" // it\n};\n',
+          ['src/a.c'] = '#include <sys/queue.h>\nint t[] = {\n#include "t.inc"\n};\nint n[] = {\n#include "t.inc"\n#include "t.inc"\n  0\n};\nconst char *q =\n#include "t.inc"\n"y";\nstruct s {\n# include "t.inc" // it\n};\n',
           ['src/sys/queue.h'] = '',
           ['src/t.inc'] = '',
           ['b.cpp'] = 'class X { public:\n#include "src/t.inc"  \n  int z; };\n',
         },
         { ['include/mylib.h'] = 'include/compat/mylib.h', ['src/a.c'] = 'src/core/a.c', ['src/t.inc'] = 'src/u.inc' },
         {
-          ['src/a.c'] = '#include <sys/queue.h>\nint t[] = {\n#include "../u.inc"\n};\nstruct s {\n# include "../u.inc" // it\n};\n',
+          ['src/a.c'] = '#include <sys/queue.h>\nint t[] = {\n#include "../u.inc"\n};\nint n[] = {\n#include "../u.inc"\n#include "../u.inc"\n  0\n};\nconst char *q =\n#include "../u.inc"\n"y";\nstruct s {\n# include "../u.inc" // it\n};\n',
           ['b.cpp'] = 'class X { public:\n#include "src/u.inc"  \n  int z; };\n',
         },
       },
