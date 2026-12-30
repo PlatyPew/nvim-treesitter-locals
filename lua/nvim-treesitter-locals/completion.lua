@@ -216,7 +216,7 @@ function M.complete(bufnr, pos, cb, dropped)
   local items, seen, incomplete = {}, {}, false
 
   local function add(label, kind, sort, detail)
-    if not seen[label] and vim.startswith(label, prefix) then
+    if not seen[label] and vim.startswith(label, prefix) and not langs.is_operator(label) then
       seen[label] = true
       items[#items + 1] = { label = label, kind = kind, sort = sort, detail = detail }
     end
@@ -266,7 +266,7 @@ function M.complete(bufnr, pos, cb, dropped)
       table.sort(syms, above)
     end
     for _, sym in ipairs(syms) do
-      local sort = sym.defs[1] and not seen[sym.name] and vim.startswith(sym.name, prefix) and rank(sym)
+      local sort = sym.defs[1] and not seen[sym.name] and vim.startswith(sym.name, prefix) and not langs.is_operator(sym.name) and rank(sym)
       if sort then
         if path and taken == MAX_WORKSPACE then
           incomplete = true

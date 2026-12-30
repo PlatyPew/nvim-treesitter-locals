@@ -2105,6 +2105,28 @@ describe('imports', function()
     end
   end)
 
+  it('goes between the prototype and the body of a C++ operator, which is neither offered nor renamed', function()
+    project({
+      ['a.hpp'] = 'class A {\n  bool operator==(const A &o) const;\n  operator bool() const;\n};\nA operator+(A a, A b);\n',
+      ['a.cpp'] = '#include "a.hpp"\nbool A::operator ==(const A &o) const { return true; }\nA::operator bool() const { return true; }\nA operator+(A a, A b) { return a; }\nint operate;\nint n = o;\n',
+    })
+    for _, case in ipairs({
+      { 'a.hpp', 1, 7, 'definition', 'a.cpp:1:8' },
+      { 'a.cpp', 1, 17, 'declaration', 'a.hpp:1:7' },
+      { 'a.hpp', 2, 2, 'definition', 'a.cpp:2:3' },
+      { 'a.cpp', 2, 3, 'declaration', 'a.hpp:2:2' },
+      { 'a.hpp', 4, 2, 'definition', 'a.cpp:3:2' },
+    }) do
+      local file, row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
+    end
+    assert.is_nil(symbols.prepare_rename(open('a.hpp'), { 1, 7 }))
+    local items = await(require('nvim-treesitter-locals.completion').complete, open('a.cpp'), { 5, 9 })
+    assert.same({ 'operate', 'operator' }, vim.tbl_map(function(item)
+      return item.label
+    end, items))
+  end)
+
   it('finds what a Zig file has from an import of its own', function()
     project({
       ['Timer.zig'] = 'const Self = @This();\npub fn init() Self {}\n',

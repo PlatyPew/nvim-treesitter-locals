@@ -4,6 +4,7 @@
 
 ---@class tsl.DefRule
 ---@field kind? string override the capture kind (`function`, `var`, `field`, ...)
+---@field name? string override the text of the node: a C++ operator, however it is spaced
 ---@field scope? 'local'|'parent'|'global'|TSNode where the name is bound, relative to the innermost
 ---  scope; a node binds it in the scope of that node (JS `var` in its function)
 ---@field member? boolean a member name (field/method/property): matched by name, never lexically.
@@ -139,6 +140,14 @@ end
 ---@return boolean
 function M.is_name(pack, name)
   return name:find(pack.ident or '^[%a_\128-\255][%w_\128-\255]*$') ~= nil
+end
+
+--- Whether `name` is that of an operator function in C++ (`operator==`, `operator bool`), which is not
+--- used by name.
+---@param name string
+---@return boolean
+function M.is_operator(name)
+  return name:find('^operator[^%w_$]') ~= nil
 end
 
 --- Text of a query in `locals/`, preceded by the one it names in a first line `; inherits: <name>`.

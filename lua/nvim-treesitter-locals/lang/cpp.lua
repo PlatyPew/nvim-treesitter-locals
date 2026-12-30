@@ -149,6 +149,13 @@ local function constructor(node, source)
   end
 end
 
+--- The name of the operator function at `node`, however it is spaced: `operator==`, `operator bool`.
+local function operator(node, source)
+  local text = vim.treesitter.get_node_text(node, source)
+  text = node:type() == 'operator_cast' and text:match('^[^(]*') or text
+  return vim.trim((text:gsub('%s+', ' '):gsub(' ?([^%w_ ]) ?', '%1')))
+end
+
 -- declarations a type can be defined in: `struct S { ... } s;`
 local HOLDER = { declaration = true, field_declaration = true, type_definition = true }
 
@@ -178,6 +185,9 @@ return vim.tbl_extend('force', c, {
     ; `namespace a::b::c {}`, and the classes and namespaces of `misparsed`
     (qualified_identifier name: (identifier) @local.definition.method)
     (qualified_identifier name: (type_identifier) @local.definition.type)
+    (qualified_identifier name: (operator_name) @local.definition.method)
+    (function_declarator declarator: (operator_name) @local.definition.function)
+    (operator_cast "operator" @local.definition.method) ; its type is a name of its own
     (union_specifier) @local.scope
     (function_definition declarator: (identifier) @local.definition.type)
     ; in a function_definition, but Neovim 0.11 rejects a pattern that says so
@@ -233,6 +243,11 @@ return vim.tbl_extend('force', c, {
 
   def = function(node, kind, name, source)
     local parent = node:parent()
+    if parent:type() == 'operator_cast' and node:type() == 'operator' then
+      node, parent = parent, parent:parent()
+    end
+    local op = node:type():find('^operator_') and operator(node, source) or nil
+    name = op or name
     local ptype, ntype = parent:type(), node:type()
     if TEMPLATE[ptype] or ntype == 'nested_namespace_specifier' or ntype == 'qualified_identifier' then
       return false -- the stock query takes the call `f<int>(1)` and the text `a::b` for definitions
@@ -258,19 +273,19 @@ return vim.tbl_extend('force', c, {
       if kind == 'type' and is_field(top, 'name') and #holder:field('body') > 0 then
         -- `struct A::B { ... }`: a member of A, known by bare name in its own body
         return { member = true, recv = recv, scope = 'local', lexical = CLASS[holder:type()] }
-      elseif recv == name or not c.names(top) then
+      elseif recv == name or not (c.names(top) or op and is_field(top, 'declarator')) then
         return false -- a use `a::f(1)`, or the constructor `A::A() {}` naming its class
       end
       owner = c.declaration(top)
       local variable, body = owner:type() == 'declaration', c.around(owner)
-      if holder:type() == 'function_declarator' then
+      if holder:type() == 'function_declarator' or op then
         -- `void A::f() {}`; without a body `friend void A::f();`
-        return { member = true, recv = recv, decl = variable }
+        return { name = op, member = true, recv = recv, decl = variable }
       elseif not variable or body:type() == 'compound_statement' and not home(body, source) then
         return false
       end
       return { kind = 'field', member = true, recv = recv, decl = c.storage(owner, 'extern') } -- `int A::x = 1;`
-    elseif ptype == 'function_definition' or ptype == 'ERROR' and parent:parent() and parent:parent():type() == 'function_definition' then
+    elseif ptype == 'function_definition' and not op or ptype == 'ERROR' and parent:parent() and parent:parent():type() == 'function_definition' then
       owner = ptype == 'ERROR' and parent:parent() or parent
       local what, called = misparsed(owner, source)
       if not called or not called:equal(node) then
@@ -307,6 +322,12 @@ return vim.tbl_extend('force', c, {
       end
     end
     local inside, called = home(outer, source)
+    if op then
+      if not (otype == 'function_definition' or otype:find('declaration$')) or outer:type() == 'compound_statement' and not inside then
+        return false -- the call `operator+(a, b)`
+      end
+      kind = inside == 'class' and 'method' or 'function'
+    end
     if (kind == 'function' or kind == 'method') and inside == 'class' and word(called, source) == name then
       return false -- a constructor names its class (a "method" when a macro stands before it)
     end
@@ -329,14 +350,14 @@ return vim.tbl_extend('force', c, {
       rule = { kind = 'var' } -- `std::string s(name);` in a body parses like a prototype
     end
     rule.scope = scope or rule.scope
-    rule.kind = rule.kind or kind
+    rule.kind, rule.name = rule.kind or kind, op
     local recv
-    if (at or node):type() == 'field_identifier' then
+    if (at or node):type() == 'field_identifier' or op and kind == 'method' then
       -- a member that `x` finds in the class body as well as `this->x`
       rule.lexical = inside == 'class' and CLASS[outer:parent():type()]
       local static = c.storage(owner, 'static') -- defined outside of the class, unless `inline` or with a value
       local elsewhere = static and not c.storage(owner, 'inline') and #owner:field('default_value') == 0
-      rule.decl = otype == 'field_declaration' and (kind == 'method' or elsewhere)
+      rule.decl = (otype == 'field_declaration' or op and otype == 'declaration') and (kind == 'method' or elsewhere)
       rule.virtual = kind == 'method' and (langs.has(owner, 'virtual') or langs.has((at or node):parent(), 'virtual_specifier')) or nil
       if static then
         rule.virtual = false

@@ -1903,7 +1903,7 @@ end
 ---@return tsl.Location?
 function M.prepare_rename(bufnr, pos)
   local occ = origin(bufnr, pos)
-  return occ and collect({}, index.path(bufnr), bufnr, { occ.sym }, function(o)
+  return occ and not langs.is_operator(occ.sym.name) and collect({}, index.path(bufnr), bufnr, { occ.sym }, function(o)
     return o == occ
   end)[1] or nil
 end
@@ -2121,7 +2121,7 @@ function M.rename(bufnr, pos, new_name, cb)
     if not api.nvim_buf_is_valid(bufnr) or api.nvim_buf_get_changedtick(bufnr) ~= tick then
       return cb('the buffer changed, rename cancelled')
     end
-    if not occ or not analysis or not locs then
+    if not occ or not analysis or not locs or langs.is_operator(occ.sym.name) then
       return cb('No symbol under the cursor')
     end
     local sym, pack = occ.sym, langs.get(analysis.lang)

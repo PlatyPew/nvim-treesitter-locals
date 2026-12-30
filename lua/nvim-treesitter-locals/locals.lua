@@ -873,6 +873,7 @@ function M.analyze(root, source, lang, part)
         item.d = nil
       else
         item.rule = rule or {}
+        item.name = item.rule.name or item.name
         local scope = item.rule.scope
         if part and type(scope) == 'userdata' and scope:parent() and outside(scope) then
           item.skip, item.d = true, nil -- the parameter of another function (`x` of `f(x=1)` in Python)
