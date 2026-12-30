@@ -156,7 +156,7 @@ local function attach(buf, now)
         local index = require('nvim-treesitter-locals.index')
         local root = index.root(buf)
         if root then
-          index.update(root, function() end)
+          index.update(root, function() end, nil, nil, true)
         end
       end
     end, 1000)

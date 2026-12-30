@@ -43,6 +43,8 @@ local M = {}
 
 local VERSION = 26 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
+-- What runs unasked leaves larger buffers alone: to analyze this much takes 0.3 to 1.4 s, after every change.
+local MAX_UNASKED = 512 * 1024
 local MAX_FILES = 20000
 local RECHECK_MS = 2000 -- how long a finished scan of the disk is trusted
 local MAX_AGE = 90 * 24 * 60 * 60 -- seconds a stored index is kept without being used
@@ -700,6 +702,13 @@ local function list_files(root, cb)
   try(1)
 end
 
+--- Whether a buffer is too large to be analyzed when the user did not ask for anything.
+---@param bufnr integer
+---@return boolean
+function M.large(bufnr)
+  return api.nvim_buf_is_loaded(bufnr) and api.nvim_buf_get_offset(bufnr, api.nvim_buf_line_count(bufnr)) > MAX_UNASKED
+end
+
 --- Loaded file buffers by absolute path.
 ---@return table<string, integer>
 local function loaded_buffers()
@@ -769,11 +778,12 @@ end
 ---@param index tsl.Index
 ---@param buffers table<string, integer> gets those whose entries are new
 ---@param typing? integer a buffer whose entry may stay as it is, when there is one
+---@param asked? boolean the user waits for this: read large buffers, too
 ---@return boolean? more there are buffers left that would take too long now
-local function overlay_buffers(index, buffers, typing)
+local function overlay_buffers(index, buffers, typing, asked)
   local started, some = uv.hrtime(), false
   for path, buf in pairs(loaded_buffers()) do
-    if vim.startswith(path, index.root .. '/') then
+    if vim.startswith(path, index.root .. '/') and (asked or not M.large(buf)) then
       local tick = api.nvim_buf_get_changedtick(buf)
       local entry = index.files[path]
       if not entry or entry.buf ~= buf or entry.tick ~= tick and buf ~= typing or entry.lang ~= (M.header_lang(buf) or entry.lang) then
@@ -901,7 +911,8 @@ end
 ---@param cb fun(index: tsl.Index)
 ---@param fresh? boolean look at the disk even when that was done a moment ago: positions become edits
 ---@param typing? integer a buffer whose entry `cb` does not need up to date
-function M.update(root, cb, fresh, typing)
+---@param unasked? boolean the user did not ask for it: `cb` can do without what is new in large buffers
+function M.update(root, cb, fresh, typing, unasked)
   local index = get(root)
   if fresh and index.updating then -- that scan may be past a file that changed since, or `cb` of another edit it
     index.waiters[#index.waiters + 1] = function()
@@ -912,6 +923,7 @@ function M.update(root, cb, fresh, typing)
   -- a malformed pattern raises an error here, while nobody waits
   local globs = vim.tbl_map(vim.glob.to_lpeg, (config() or {}).file_patterns or {})
   index.waiters[#index.waiters + 1] = cb
+  index.asked = index.asked or not unasked
   if index.updating then
     return
   end
@@ -920,7 +932,7 @@ function M.update(root, cb, fresh, typing)
   local buffers = {} -- those that stand in for their files
   local scan ---@type fun()
   local function finish()
-    if overlay_buffers(index, buffers, #index.waiters == 1 and typing or nil) then -- (others need it)
+    if overlay_buffers(index, buffers, #index.waiters == 1 and typing or nil, index.asked) then -- (others need it)
       vim.defer_fn(finish, 0)
       return
     end
@@ -930,7 +942,7 @@ function M.update(root, cb, fresh, typing)
         return scan()
       end
     end
-    index.updating = false
+    index.updating, index.asked = false, nil
     if index.dirty then
       vim.defer_fn(function()
         save(index)

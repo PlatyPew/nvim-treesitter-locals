@@ -696,6 +696,36 @@ describe('workspace', function()
     end))
   end)
 
+  it('does nothing of its own accord in a very large buffer, but what it is asked for', function()
+    local highlight, index = require('nvim-treesitter-locals.highlight'), require('nvim-treesitter-locals.index')
+    local buf = open('b.lua')
+    local ns = vim.api.nvim_create_namespace('nvim-treesitter-locals-highlight')
+    vim.api.nvim_buf_set_lines(buf, -1, -1, false, { 'function Late() end', '-- ' .. ('x'):rep(600 * 1024) })
+    vim.api.nvim_win_set_cursor(0, { 2, 6 })
+    highlight.enable(buf)
+    vim.api.nvim_exec_autocmds('CursorHold', { buffer = buf })
+    assert.same({}, vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {}))
+    highlight.highlight_definitions(buf)
+    assert.equals(2, #vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {}))
+
+    local function ask(method, col, context)
+      local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 3, character = col }, context = context }
+      local _, reply = next(vim.lsp.buf_request_sync(buf, 'textDocument/' .. method, params, 5000))
+      return reply.result
+    end
+    assert.is_nil(ask('documentHighlight', 1))
+    assert.is_nil(ask('completion', 2, { triggerKind = 1 }))
+    assert.is_nil(ask('signatureHelp', 6, { triggerKind = 2 }))
+
+    local idx = await(function(cb)
+      index.update(root, cb, nil, nil, true)
+    end)
+    assert.is_nil(idx.names.Late)
+    assert.equals(1, #ask('definition', 1))
+    assert.is_truthy(ask('signatureHelp', 6))
+    assert.is_truthy(idx.names.Late)
+  end)
+
   it('jumps to definitions in other files', function()
     local buf = open('b.lua')
     assert.equals('a.lua:1:11', fmt(await(symbols.definition, buf, { 2, 8 })))

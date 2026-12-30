@@ -677,6 +677,17 @@ local ASK = {
 -- Requests that are finished even when they are cancelled: they may ask the user, edit and move files.
 local WHOLE = { ['textDocument/rename'] = true, ['workspace/willRenameFiles'] = true }
 
+--- Whether a request is not known to be one the user made: plugins send these while one types or moves
+--- the cursor. (A completion asked for with a key looks the same.)
+---@param method string
+---@param params table
+---@return boolean
+local function unasked(method, params)
+  local kind = params.context and params.context.triggerKind
+  return method == 'textDocument/documentHighlight' or method == 'textDocument/completion'
+    or kind ~= nil and kind ~= 1 -- 1: `Invoked`, for signature help and code actions
+end
+
 --- `cmd` for vim.lsp.start(): the server as an in-process RPC object.
 local function server(dispatchers)
   local closing, id = false, 0
@@ -719,6 +730,8 @@ local function server(dispatchers)
       local bufnr = uri and vim.uri_to_bufnr(uri) or api.nvim_get_current_buf()
       -- (whose turn it is with files does not depend on the buffer, see `handled`)
       if method ~= 'workspace/willRenameFiles' and M.has_server(bufnr, ASK[method] or method) then
+        reply(nil)
+      elseif unasked(method, params) and index.large(bufnr) then
         reply(nil)
       else
         local ok, err = pcall(handlers[method], bufnr, params, reply, function()

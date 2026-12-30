@@ -1,4 +1,5 @@
 local api = vim.api
+local index = require('nvim-treesitter-locals.index')
 local symbols = require('nvim-treesitter-locals.symbols')
 
 local M = {}
@@ -45,7 +46,7 @@ function M.enable(bufnr)
     group = group,
     buffer = bufnr,
     callback = function()
-      if not (asked and has_server(bufnr)) then
+      if not index.large(bufnr) and not (asked and has_server(bufnr)) then
         M.highlight_definitions(bufnr)
       end
     end,

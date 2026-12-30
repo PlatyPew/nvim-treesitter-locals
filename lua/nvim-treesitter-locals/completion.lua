@@ -452,7 +452,7 @@ function M.complete(bufnr, pos, cb, dropped)
 
   local root = (sep or prefix ~= '') and index.root(bufnr)
   if root then
-    index.update(root, run, nil, again and bufnr or nil)
+    index.update(root, run, nil, again and bufnr or nil, true)
   else
     run(nil)
   end

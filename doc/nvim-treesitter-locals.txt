@@ -98,6 +98,14 @@ parsers: the plugin registers these filetypes with Neovim, see
 |vim.treesitter.language.register()|, unless something else has, so
 |vim.treesitter.start()| works in them too.
 
+In a buffer of more than 512 KB, where one look takes from a third of a second
+to several, these do not run unasked: highlighting on |CursorHold|, completion,
+document highlight, and signature help and code actions that a plugin asks for
+while you type. Its text is not read for the project index either until you ask
+for something, so completion in other files may lack its latest names. What you
+ask for with a key works as in any other buffer, except completion, which
+looks the same as one that comes up by itself.
+
 With Neovim 0.12's |vim.pack| and no other plugin, parsers included: >lua
     vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })
     require("nvim-treesitter-locals").setup({
