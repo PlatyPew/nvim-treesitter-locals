@@ -1,16 +1,12 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 
 local ts = vim.treesitter
 
-local SCOPE = {
-  class_definition = true,
-  function_definition = true,
-  lambda = true,
-  generator_expression = true,
-  list_comprehension = true,
-  set_comprehension = true,
-  dictionary_comprehension = true,
-}
+local SCOPE = langs.set(
+  'class_definition function_definition lambda generator_expression list_comprehension set_comprehension'
+    .. ' dictionary_comprehension'
+)
 
 --- The scope node around `node` and its child holding `node`; for a function or class that child
 --- is the `block`, or part of the header (name, parameters, annotations, bases).

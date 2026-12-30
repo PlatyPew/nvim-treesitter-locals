@@ -1,15 +1,12 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 
 -- `struct S`, `union U`, `enum E` (and `class C` for the C++ pack built on this one)
 local TAGS = { struct_specifier = true, union_specifier = true, enum_specifier = true, class_specifier = true }
 -- parents of a forward declaration `struct S;` (the last three for C++: `class A;`)
-local FORWARD = {
-  translation_unit = true,
-  compound_statement = true,
-  declaration_list = true,
-  template_declaration = true,
-  field_declaration_list = true,
-}
+local FORWARD = langs.set(
+  'translation_unit compound_statement declaration_list template_declaration field_declaration_list'
+)
 
 --- What `node` stands in, looking through labels and `#if` blocks (an include guard is one).
 ---@param node TSNode

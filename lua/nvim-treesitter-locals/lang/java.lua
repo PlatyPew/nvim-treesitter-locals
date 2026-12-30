@@ -114,10 +114,8 @@ local function is_private(node, name, source)
 end
 
 -- types whose `case` labels are constants looked up like any other name
-local CONSTANT_TYPES = {}
-for name in ('byte char short int long Byte Character Short Integer Long String'):gmatch('%a+') do
-  CONSTANT_TYPES[name] = true
-end
+local CONSTANT_TYPES =
+  langs.set('byte char short int long Byte Character Short Integer Long String')
 
 --- A bare `case NAME:` label: a constant of the enum that is switched over, or an ordinary name.
 --- With a selector of unknown type it is taken for an enum constant, unless a variable or field

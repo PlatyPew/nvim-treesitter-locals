@@ -1,4 +1,5 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field, set = langs.is_field, langs.set
 local text = vim.treesitter.get_node_text
 
 -- Valid for javascript, typescript and tsx.
@@ -91,14 +92,6 @@ local imports = [[
     ]
     (#eq? @_f "require"))
 ]]
-
-local function set(names)
-  local t = {}
-  for name in names:gmatch('%S+') do
-    t[name] = true
-  end
-  return t
-end
 
 local MEMBER = set('property_identifier private_property_identifier')
 local PATTERN = set('array_pattern object_pattern pair_pattern assignment_pattern object_assignment_pattern rest_pattern')

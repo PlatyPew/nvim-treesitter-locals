@@ -1,4 +1,5 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 
 -- Literal types whose `key: value` keys are expressions, not field names.
 local EXPR_KEYS = { map_type = true, slice_type = true, array_type = true, implicit_length_array_type = true }
@@ -204,14 +205,9 @@ return {
   declare = '%s := %s',
   -- parameter_list: a parameter is visible after its own list, so the package in `func f(url string,
   -- v url.Values)` is not the parameter, and `g := func(x int) { x }` does not wait for the `:=`.
-  ordered = {
-    short_var_declaration = true,
-    var_spec = true,
-    const_spec = true,
-    range_clause = true,
-    receive_statement = true,
-    parameter_list = true,
-  },
+  ordered = langs.set(
+    'short_var_declaration var_spec const_spec range_clause receive_statement parameter_list'
+  ),
   qualified = true,
   dir_package = true,
   globals = false, -- other packages are reached through imports only

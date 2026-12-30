@@ -197,6 +197,17 @@ function M.locals(lang)
   return ok and q or M.own_locals(lang)
 end
 
+--- A set of the space separated `words`, to look node types or names up in.
+---@param words string
+---@return table<string, true>
+function M.set(words)
+  local set = {}
+  for word in words:gmatch('%S+') do
+    set[word] = true
+  end
+  return set
+end
+
 --- True when `node` is the child of its parent stored under `field` (e.g. the `field` of `a.b`).
 ---@param node TSNode
 ---@param field string
