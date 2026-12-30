@@ -1130,16 +1130,14 @@ function M.edits(idx, moves, known)
     skipped[key] = true
   end
 
-  local function editor(file)
-    return function(row, col, end_col, text)
-      out.edits[file] = out.edits[file] or {}
-      table.insert(out.edits[file], { row = row, col = col, end_col = end_col, text = text })
-    end
-  end
-
   for from, entry in pairs(before.files) do
-    local group, to, edit = langs.group(entry.lang), mv.map(from), editor(from)
-    local whole, froms, taken, rebinds = {}, {}, false, false
+    local group, to = langs.group(entry.lang), mv.map(from)
+    -- `changed`: the statements of `whole` and `froms` that do not stay as they are
+    local whole, froms, changed, taken = {}, {}, {}, false
+    local function edit(row, col, end_col, text)
+      out.edits[from] = out.edits[from] or {}
+      table.insert(out.edits[from], { row = row, col = col, end_col = end_col, text = text })
+    end
     for _, s in ipairs(statements_of(entry)) do
       local first, items, names = entry.imports[s.imports[1]], {}, {}
       for _, i in ipairs(group == 'python' and s.imports or {}) do
@@ -1163,9 +1161,10 @@ function M.edits(idx, moves, known)
       end
       if next(names) then
         table.insert(froms, { statement = s, names = names })
+        table.insert(changed, s)
       elseif group == 'python' and first.tail then
         table.insert(whole, s)
-        rebinds = rebinds or s.text ~= s.path
+        changed[#changed + 1] = s.text ~= s.path and s or nil
       elseif s.text ~= s.path then
         edit(s.pos[1], s.pos[2], s.pos[3], s.text)
       end
@@ -1175,7 +1174,7 @@ function M.edits(idx, moves, known)
     local function skip_statement(s)
       skip(from, s.pos)
     end
-    if rebinds or #froms > 0 then
+    if #changed > 0 then
       local lines = symbols.read_lines(from, nil, 0, 1e7)
       lines = #lines > 0 and lines or symbols.read_lines(to, nil, 0, 1e7)
       local source = table.concat(lines, '\n')
@@ -1185,14 +1184,7 @@ function M.edits(idx, moves, known)
           return exported(before, from, name)
         end, edit, skip_statement)
       else -- the file is not the one that was indexed
-        for _, s in ipairs(whole) do
-          if s.text ~= s.path then
-            skip_statement(s)
-          end
-        end
-        for _, item in ipairs(froms) do
-          skip_statement(item.statement)
-        end
+        vim.iter(changed):each(skip_statement)
       end
     end
 
