@@ -670,6 +670,32 @@ describe('workspace', function()
     end
   end)
 
+  it('leaves highlighting to a language server once something asks one for highlights', function()
+    local highlight, buf = require('nvim-treesitter-locals.highlight'), open('b.lua')
+    local ns = vim.api.nvim_create_namespace('nvim-treesitter-locals-highlight')
+    local function marks(event)
+      if event then
+        vim.api.nvim_exec_autocmds(event, { buffer = buf })
+      end
+      return #vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})
+    end
+    highlight.enable(buf)
+    vim.api.nvim_win_set_cursor(0, { 2, 6 })
+    vim.lsp.buf.document_highlight() -- only our own server answers
+    assert.equals(2, marks('CursorHold'))
+    local id = fake_server('highlights', { documentHighlightProvider = true })
+    assert.equals(2, marks('CursorHold')) -- nothing would draw those of the server
+    vim.lsp.buf.document_highlight()
+    assert.equals(0, marks())
+    assert.equals(0, marks('CursorHold'))
+    vim.lsp.buf_detach_client(buf, id)
+    assert.equals(2, marks('CursorHold'))
+    local ours = vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1]
+    assert(vim.wait(1000, function() -- its answers are drawn into the buffer, which is about to go
+      return not next(ours.requests)
+    end))
+  end)
+
   it('jumps to definitions in other files', function()
     local buf = open('b.lua')
     assert.equals('a.lua:1:11', fmt(await(symbols.definition, buf, { 2, 8 })))

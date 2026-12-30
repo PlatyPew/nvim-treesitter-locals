@@ -67,7 +67,11 @@ Using lazy.nvim: >lua
 Options:
 
 `highlight_definitions`  boolean, default false
-    Highlight the symbol under the cursor on |CursorHold|.
+    Highlight the symbol under the cursor on |CursorHold|. Neovim shows the
+    highlights of a language server only when something asks for them
+    (|vim.lsp.buf.document_highlight()|, an autocommand or plugin that uses
+    it). Once that happens in a buffer whose server has them, this stops there
+    for as long as that server is attached.
 
 `keymaps`                table, default {}
     Buffer-local keybindings. See |nvim-treesitter-locals-keymaps|.

@@ -27,16 +27,38 @@ function M.clear_highlights(bufnr)
   api.nvim_buf_clear_namespace(bufnr or 0, ns, 0, -1)
 end
 
---- Enable automatic highlight of definitions on CursorHold for a buffer.
+local METHOD = 'textDocument/documentHighlight'
+
+--- Whether a language server answers for the highlights of a buffer.
+local function has_server(bufnr)
+  return require('nvim-treesitter-locals.lsp').has_server(bufnr, METHOD)
+end
+
+--- Enable automatic highlight of definitions on CursorHold for a buffer. A language server takes over
+--- once something asks it for highlights: Neovim does not by itself, and then there would be none.
 ---@param bufnr? integer
 function M.enable(bufnr)
   bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
   api.nvim_clear_autocmds({ group = group, buffer = bufnr }) -- enabled before: do not add them twice
+  local asked = false -- a server, so what it says is drawn
   api.nvim_create_autocmd('CursorHold', {
     group = group,
     buffer = bufnr,
     callback = function()
-      M.highlight_definitions(bufnr)
+      if not (asked and has_server(bufnr)) then
+        M.highlight_definitions(bufnr)
+      end
+    end,
+  })
+  -- ponytail: a single request, made with a key, counts as well; `enable` again forgets it
+  api.nvim_create_autocmd('LspRequest', {
+    group = group,
+    buffer = bufnr,
+    callback = function(args)
+      if args.data.request.method == METHOD and has_server(bufnr) then
+        asked = true
+        M.clear_highlights(bufnr)
+      end
     end,
   })
   api.nvim_create_autocmd({ 'CursorMoved', 'InsertEnter' }, {
