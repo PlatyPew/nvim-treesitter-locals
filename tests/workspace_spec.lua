@@ -1367,15 +1367,18 @@ describe('workspace', function()
     vim.api.nvim_buf_set_lines(buf, 4, 5, false, { '  Sho' })
     idx.checked = idx.checked - 5000
     local function labels()
-      local out
-      complete(buf, { 4, 5 }, function(items)
-        out = vim.tbl_map(function(item)
+      local out, more
+      complete(buf, { 4, 5 }, function(items, incomplete)
+        out, more = vim.tbl_map(function(item)
           return item.label
-        end, items)
+        end, items), incomplete
       end)
-      return out -- nil when it waits
+      return out, more -- nil when it waits
     end
     assert.same({ 'Shout' }, labels())
+    vim.api.nvim_buf_set_lines(buf, 4, 5, false, { ' mod.' })
+    assert.is_true(select(2, labels())) -- the client asks again with the next letter
+    vim.api.nvim_buf_set_lines(buf, 4, 5, false, { '  Sho' })
     vim.wait(5000, function()
       return idx.updating
     end)
@@ -1395,6 +1398,18 @@ describe('workspace', function()
     for _, item in ipairs(complete_at(buf, 4, '  util.', 'util.')) do
       assert.equals(3, item.sort, item.label)
     end
+
+    vim.fn.writefile({ 'fn first() {}', 'fn main() {', '', '}' }, root .. '/main.rs')
+    buf = open('main.rs')
+    local function labels(...)
+      return vim.tbl_map(function(item)
+        return item.label
+      end, complete_at(buf, ...))
+    end
+    labels(2, '  f', 'f')
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { 'fn renamed() {}' })
+    assert.same({ 'main', 'renamed' }, labels(2, '  crate::', 'crate::'))
+    assert.same({ 'renamed' }, labels(2, '  crate::r', 'crate::r'))
   end)
 
   it('extracts and inlines a variable', function()

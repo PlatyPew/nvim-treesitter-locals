@@ -70,6 +70,7 @@ end
 ---@field after string the text behind the cursor
 
 local last ---@type tsl.Typing? of the last word that stands nowhere else in its file
+local behind = false -- all of a buffer was analyzed since its entry in the index was last looked at
 
 --- Whether `word` stands in `text` anywhere but at byte `at`.
 local function repeated(text, word, at)
@@ -127,6 +128,7 @@ local function analyze(bufnr, pos, parser, prefix, sep)
   end
   typing.analysis = partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
   if not typing.analysis then
+    behind = true
     typing.analysis = nameless and locals.analyze(typing.root, typing.text, typing.lang) or not nameless and locals.get(bufnr) or nil
     partial.keep(bufnr, typing.root, typing.text, typing.analysis)
   end
@@ -463,7 +465,7 @@ function M.complete(bufnr, pos, cb, dropped)
     end
   end
 
-  local function run(idx)
+  local function run(idx, stale)
     -- while the index is read, there is one of these for each key
     if dropped and dropped() then
       return
@@ -473,6 +475,7 @@ function M.complete(bufnr, pos, cb, dropped)
     else
       names(idx)
     end
+    incomplete = incomplete or stale == true
     table.sort(items, function(a, b)
       if a.sort ~= b.sort then
         return a.sort < b.sort
@@ -484,9 +487,10 @@ function M.complete(bufnr, pos, cb, dropped)
 
   local root = (sep or prefix ~= '') and index.root(bufnr)
   if root then
-    -- (this buffer is left out of the index as it is now)
-    -- ponytail: names a file imports from itself may be those of an earlier edit, until another request.
-    index.update(root, run, nil, bufnr, true)
+    -- (a partial analysis defines the same for others as the full one before it)
+    local typed = not behind and bufnr or nil
+    behind = false
+    index.update(root, run, nil, typed, true)
   else
     run(nil)
   end

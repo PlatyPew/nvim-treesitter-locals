@@ -910,7 +910,7 @@ end
 
 --- Bring the index of `root` up to date, then call `cb` with it.
 ---@param root string
----@param cb fun(index: tsl.Index)
+---@param cb fun(index: tsl.Index, stale?: boolean) stale: the disk may have changed since
 ---@param fresh? boolean look at the disk even when that was done a moment ago: positions become edits
 ---@param typing? integer a buffer whose entry `cb` does not need up to date
 ---@param unasked? boolean the user did not ask for it: `cb` can do without what is new in large buffers, and gets an
@@ -918,15 +918,15 @@ end
 function M.update(root, cb, fresh, typing, unasked)
   local index = get(root)
   if unasked and not fresh and index.checked and (index.updating or uv.now() - index.checked >= RECHECK_MS) then
+    overlay_buffers(index, {}, typing)
     if not index.updating then
-      overlay_buffers(index, {}, typing)
       vim.schedule(function()
         if not index.updating then
           M.update(root, function() end, true, typing, true)
         end
       end)
     end
-    local ok, err = pcall(cb, index)
+    local ok, err = pcall(cb, index, true)
     if ok then
       return
     elseif err ~= DAMAGED then
