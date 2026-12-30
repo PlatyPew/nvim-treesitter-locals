@@ -128,8 +128,7 @@ end
 
 --- For the name `node` of a constructor or destructor (`A`, `~A`, `n::A::A`): `range`, `kind` and `decl`
 --- of a tsl.RefRule.
--- ponytail: the prototype `A(int);` in a class of `misparsed` is a call to the parser, so only a use of the class
-local function constructor(node)
+local function constructor(node, source)
   local parent = node:parent()
   local kind = parent:type() == 'destructor_name' and 'destructor' or 'constructor'
   while parent:type() == 'destructor_name' or parent:type() == 'qualified_identifier' and is_field(node, 'name') do
@@ -140,6 +139,12 @@ local function constructor(node)
     local decl = c.declaration(node)
     decl = decl:type() == 'ERROR' and decl:parent() or decl
     return { range = decl, kind = kind, decl = decl:type() ~= 'function_definition' }
+  elseif parent:type() == 'call_expression' and parent:parent():type() == 'expression_statement' then
+    -- the prototype `A(int);` in a class of `misparsed` is a call to the parser
+    local inside, called = home(c.around(parent:parent()), source)
+    if inside == 'class' and word(called, source) == word(node, source) then
+      return { range = parent, kind = kind, decl = true }
+    end
   end
 end
 
@@ -345,9 +350,9 @@ return vim.tbl_extend('force', c, {
       right, left = qualified(left) -- `A::A`, `n::A::~A` name the class again
     end
     if right then -- looked up in what stands left of the `::` (nothing: the top level), not lexically
-      return left and vim.tbl_extend('error', { member = true, recv = word(left, source) }, constructor(node) or {}) or { scope = 'global' }
+      return left and vim.tbl_extend('error', { member = true, recv = word(left, source) }, constructor(node, source) or {}) or { scope = 'global' }
     end
-    local rule = constructor(node)
+    local rule = constructor(node, source)
     if rule then
       rule.member = false -- a constructor names its class
       return rule

@@ -1638,6 +1638,8 @@ describe('imports', function()
       ['b.hpp'] = 'namespace n {\nclass A { A(); };\n}\n',
       ['b.cpp'] = '#include "b.hpp"\nn::A::A() {}\n',
       ['fwd.hpp'] = 'class A;\n',
+      ['m.hpp'] = 'class API M {\npublic:\n  M(int n);\n  M();\n  void f() { M(); }\n};\n', -- (the parser takes these for calls)
+      ['m.cpp'] = '#include "m.hpp"\nM::M(int n) {}\n',
       ['a.cpp'] = '#include "a.hpp"\nA::A(int n) {}\nA::~A() {}\nA a(1);\n',
     })
     for _, case in ipairs({
@@ -1647,6 +1649,9 @@ describe('imports', function()
       { 'a.cpp', 1, 3, 'declaration', 'a.hpp:2:2' },
       { 'a.cpp', 2, 4, 'declaration', 'a.hpp:3:3' },
       { 'b.cpp', 1, 6, 'declaration', 'b.hpp:1:10' },
+      { 'm.hpp', 2, 2, 'definition', 'm.cpp:1:3' },
+      { 'm.cpp', 1, 3, 'declaration', 'm.hpp:2:2 m.hpp:3:2' },
+      { 'm.hpp', 4, 13, 'definition', 'm.hpp:0:10' },
       { 'a.cpp', 1, 3, 'definition', 'a.cpp:1:3' },
       { 'a.cpp', 1, 0, 'definition', 'a.hpp:0:6' },
       { 'a.cpp', 3, 0, 'definition', 'a.hpp:0:6' },
