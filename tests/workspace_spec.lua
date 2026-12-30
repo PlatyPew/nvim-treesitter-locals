@@ -740,6 +740,38 @@ describe('workspace', function()
     assert.is_truthy(idx.files[root .. '/c.lua'].sec)
   end)
 
+  it('reads a file whose buffer is opened during the scan and closed before the answer', function()
+    local index, locals = require('nvim-treesitter-locals.index'), require('nvim-treesitter-locals.locals')
+    local stat, get, bufs, closed = vim.uv.fs_stat, locals.get, nil, nil
+    vim.uv.fs_stat = function(path)
+      if path == root .. '/c.lua' and not bufs then
+        bufs = {}
+        for _, name in ipairs({ 'a.lua', 'c.lua' }) do
+          local buf = open(name)
+          vim.api.nvim_buf_set_lines(buf, 0, 0, false, { 'function Unsaved() end' })
+          bufs[buf] = root .. '/' .. name
+        end
+      end
+      return stat(path)
+    end
+    locals.get = function(buf)
+      if bufs and bufs[buf] and not closed then
+        closed = bufs[buf]
+        vim.schedule(function()
+          vim.api.nvim_buf_delete(buf, { force = true })
+        end)
+        vim.uv.sleep(20) -- longer than an event-loop turn may take: the other buffer is up to the next one
+      end
+      return get(buf)
+    end
+    local idx = await(function(cb)
+      index.update(root, cb, true)
+    end)
+    vim.uv.fs_stat, locals.get = stat, get
+    assert.is_nil(idx.names.Unsaved[closed])
+    assert.is_truthy(idx.files[closed].sec)
+  end)
+
   describe('with a lot to index', function()
     local index, analyze, here
     before_each(function()

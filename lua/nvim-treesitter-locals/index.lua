@@ -509,8 +509,9 @@ end
 --- when unmodified: the file may be newer than the buffer. So they are not stored, and the file is
 --- read once the buffer is gone.
 ---@param index tsl.Index
+---@param buffers table<string, integer> gets those whose entries are new
 ---@return boolean? more there are buffers left that would take too long now
-local function overlay_buffers(index)
+local function overlay_buffers(index, buffers)
   local started, some = uv.hrtime(), false
   for path, buf in pairs(loaded_buffers()) do
     if vim.startswith(path, index.root .. '/') then
@@ -525,7 +526,7 @@ local function overlay_buffers(index)
           entry = M.entry(analysis, path)
           entry.buf, entry.tick = buf, tick
           set_file(index, path, entry)
-          some = true
+          buffers[path], some = buf, true
         end
       end
     end
@@ -650,16 +651,16 @@ function M.update(root, cb, fresh)
   end
   index.updating = true
 
-  local buffers = {} -- those whose files were not read
+  local buffers = {} -- those that stand in for their files
   local scan ---@type fun()
   local function finish()
-    if overlay_buffers(index) then
+    if overlay_buffers(index, buffers) then
       vim.defer_fn(finish, 0)
       return
     end
     local open = loaded_buffers()
     for path in pairs(buffers) do
-      if not open[path] then -- closed since: now the file counts
+      if scan and not open[path] then -- closed since: now the file counts (without a scan, at the next one)
         return scan()
       end
     end
