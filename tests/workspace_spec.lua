@@ -1619,6 +1619,10 @@ describe('workspace', function()
     assert.equals('', offered('pk/child.py', 'from pk.base import first as f|\nfake = 1\n'))
     assert.equals('', offered('pk/child.py', 'from os import |\nfake = 1\n'))
     assert.equals('fake', offered('pk/child.py', 'from pk.base import first\nfake = 1\nfa|'))
+    -- of a package that is not in the project only what the file uses is known
+    assert.equals('dumps', offered('pk/child.py', 'from json import du|\ndumps(1)\n'))
+    assert.equals('', offered('pk/child.py', 'from pk.base import du|\ndumps(1)\n'))
+    assert.equals('useEffect', offered('react_user.ts', 'import { useEf| } from "react";\nuseEffect(() => {});\n'))
     assert.equals('base', offered('pk/child.py', 'from . import |\n')) -- a folder without an __init__.py
     -- a package: what it imports, and the modules in it
     assert.equals('Base base child', offered('pk/__init__.py', 'from .base import Base\n', 'top.py', 'from pk import |\n'))

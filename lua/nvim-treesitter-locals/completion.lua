@@ -201,9 +201,12 @@ function M.complete(bufnr, pos, cb, dropped)
     return cb({}, false)
   end
   local module = not sep and importing(bufnr, pos, prefix, parser:lang())
-  local typing = module and { col = pos[2], analysis = { lang = parser:lang() } } or analyze(bufnr, pos, parser, prefix, sep)
+  if module == '' then
+    return cb({}, false)
+  end
+  local typing = analyze(bufnr, pos, parser, prefix, sep)
   local tree, analysis, source = typing.root, typing.analysis, typing.text
-  if not analysis or module == '' then
+  if not analysis then
     return cb({}, false)
   end
   local pack = langs.get(analysis.lang)
@@ -391,7 +394,7 @@ function M.complete(bufnr, pos, cb, dropped)
         return sym.vis == 'export' and 3
       end)
     end
-    for word in (pack.keywords or ''):gmatch('%S+') do
+    for word in (not module and pack.keywords or ''):gmatch('%S+') do
       add(word, 'keyword', 4)
     end
   end
@@ -537,7 +540,8 @@ function M.complete(bufnr, pos, cb, dropped)
     end
   end
 
-  --- Offer what can be imported by name from the module `path`, as written in `from`.
+  --- Offer what can be imported by name from the module `path`, as written in `from`. False when the project does
+  --- not have that module.
   -- ponytail: `export { a as b }` offers `a` as well, and `import { a } from 'm'; export { a }` nothing: the index
   -- does not hold what such a list names.
   local function exports(idx, from, path, seen)
@@ -592,6 +596,7 @@ function M.complete(bufnr, pos, cb, dropped)
         end
       end
     end
+    return #rest == 0 and next(files) ~= nil
   end
 
   local function run(idx, stale)
@@ -600,8 +605,11 @@ function M.complete(bufnr, pos, cb, dropped)
       return
     end
     if module then
-      if idx then
-        exports(idx, file, module, {})
+      if not (idx and exports(idx, file, module, {})) then -- a package from outside: what the file uses of it
+        incomplete = prefix == ''
+        if prefix ~= '' then
+          names(nil)
+        end
       end
     elseif sep then
       members(idx)
