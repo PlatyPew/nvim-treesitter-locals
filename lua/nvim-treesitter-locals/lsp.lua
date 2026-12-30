@@ -670,21 +670,17 @@ end
 -- Requests implemented next to the feature they belong to. Each module exports
 -- `lsp = { capabilities = {...}, handlers = { [method] = fun(bufnr, params, reply) } }`.
 local FEATURES = { 'signature', 'completion', 'refactor' }
-local features_loaded = false
+for _, name in ipairs(FEATURES) do
+  local feature = require('nvim-treesitter-locals.' .. name).lsp
+  capabilities = vim.tbl_deep_extend('force', capabilities, feature.capabilities)
+  for method, handler in pairs(feature.handlers) do
+    handlers[method] = handler
+  end
+end
 
 --- Attach the server to a buffer. One client serves every buffer.
 ---@param bufnr integer
 function M.start(bufnr)
-  if not features_loaded then
-    features_loaded = true
-    for _, name in ipairs(FEATURES) do
-      local feature = require('nvim-treesitter-locals.' .. name).lsp
-      capabilities = vim.tbl_deep_extend('force', capabilities, feature.capabilities)
-      for method, handler in pairs(feature.handlers) do
-        handlers[method] = handler
-      end
-    end
-  end
   local id = vim.lsp.start({
     name = M.name,
     cmd = server,
