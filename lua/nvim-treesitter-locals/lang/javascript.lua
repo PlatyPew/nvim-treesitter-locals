@@ -158,7 +158,7 @@ local function is_freeze(args, source)
 end
 
 --- What is known about the tree of `node`, kept for the last tree: the hooks ask for every name.
-local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string>, blocks: table<string, table<string, table<string, true>>> }
+local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string>, blocks: table<string, table<string, table<string, true|string>>> }
 local function tree_info(node)
   local root = node:tree():root()
   if not (last.root and last.root:equal(root)) then
@@ -320,10 +320,10 @@ local function adds_member(target, name, source)
     stmt = stmt:parent()
   end
   local members = stmt:type() == 'expression_statement' and declared(stmt:parent(), source)[object]
-  if not members or members[name] then
+  if not members or members[name] and members[name] ~= target:id() then
     return false
   end
-  members[name] = true
+  members[name] = target:id() -- the same tree may be analyzed again, after `:w` for example
   return true
 end
 

@@ -53,6 +53,14 @@ describe('locals.analyze', function()
     assert.equals('file 0:6 | 2:2 2:6', sym('lua', src, 2, 2))
     assert.equals('export 4:0 | 5:6', sym('lua', src, 5, 6))
   end)
+
+  it('finds the same when it analyzes a tree again', function() -- as after `:w`
+    local src = 'const api = {};\napi.get = function () {};\n'
+    local tree = vim.treesitter.get_string_parser(src, 'javascript'):parse()[1]
+    for _ = 1, 2 do
+      assert.is_true(locals.analyze(tree:root(), src, 'javascript'):at(1, 4).def)
+    end
+  end)
 end)
 
 -- Language packs: { language, behaviour, source, row, col, expected symbol at that position }.
