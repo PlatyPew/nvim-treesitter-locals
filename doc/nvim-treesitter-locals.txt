@@ -181,6 +181,25 @@ rename. It works in projects of which you have opened a supported file.
 - When files trade names (`a` to `b` and `c` to `a`), the file whose old name is
   in use again is left alone, with a warning.
 
+Renaming a module from an import        *nvim-treesitter-locals-module-rename*
+
+With `cross_file`, rename (`smart_rename`, or grn with `lsp = true`) on the
+name of a module in an import renames its file too: `helper` in
+`import helper` or `from pkg import helper`, `util` in `from './lib/util'`,
+`b` in `require('a.b')`. Python, JavaScript, TypeScript and Lua.
+
+- You are asked first. Then the file is renamed on disk and saved, with the
+  unsaved changes it had. The files that import it are edited as above and left
+  unsaved: write them with |:wall|. |u| does not undo the rename of the file.
+- It is refused, with the reason, when the new name is taken, not valid, or
+  already imported as something else; when only the case of its letters
+  changes; when the import may mean several files or none of the project
+  (`import logging` with an `app/logging.py`); for a symbolic link; for a name
+  in the middle of a path, and one that stands for a folder (`index`, `init`,
+  `__init__`). Also when another program changed the file since it was opened.
+- When a |BufWritePre| autocommand fails, the file has its new name but the
+  imports are not edited.
+
 ==============================================================================
 5. Keymaps                                     *nvim-treesitter-locals-keymaps*
 
@@ -369,7 +388,8 @@ functions take a callback as last argument; {pos} is `{row, col}`, 0-based:
     hover(bufnr, pos, cb)            workspace(bufnr, query, cb)
     incoming_calls(bufnr, pos, cb)   outgoing_calls(bufnr, pos, cb)
     highlights(bufnr, pos)           document(bufnr)
-    prepare_rename(bufnr, pos)
+    prepare_rename(bufnr, pos)       module_at(bufnr, pos, cb)
+    rename_module(bufnr, pos, new_name, cb)
 
 `signature.signature(bufnr, pos, cb)` and `completion.complete(bufnr, pos, cb)`
 work the same way.

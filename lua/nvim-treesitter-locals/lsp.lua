@@ -134,20 +134,33 @@ handlers['textDocument/documentHighlight'] = function(bufnr, params, reply)
 end
 
 handlers['textDocument/prepareRename'] = function(bufnr, params, reply)
-  local loc = symbols.prepare_rename(bufnr, { params.position.line, params.position.character })
-  reply(loc and { range = range_of(loc), placeholder = loc.name } or nil)
+  local pos = { params.position.line, params.position.character }
+  symbols.module_at(bufnr, pos, function(module, err)
+    local loc = module or not err and symbols.prepare_rename(bufnr, pos)
+    reply(loc and { range = range_of(loc), placeholder = loc.name } or nil, err)
+  end)
 end
 
 handlers['textDocument/rename'] = function(bufnr, params, reply)
-  symbols.rename(bufnr, { params.position.line, params.position.character }, params.newName, function(err, locs, skipped, unread)
-    if locs then
-      local files = {}
-      for _, loc in ipairs(locs) do
-        files[loc.file] = true
-      end
-      require('nvim-treesitter-locals.ui').renamed(#locs, vim.tbl_count(files), skipped, unread)
+  local pos = { params.position.line, params.position.character }
+  symbols.module_at(bufnr, pos, function(module, module_err)
+    if module_err then
+      return reply(nil, module_err)
+    elseif module then
+      return M.rename_module(bufnr, pos, params.newName, function(err, edit)
+        reply(not err and (edit or {}) or nil, err)
+      end)
     end
-    reply(locs and M.workspace_edit(locs, params.newName) or nil, err)
+    symbols.rename(bufnr, pos, params.newName, function(err, locs, skipped, unread)
+      if locs then
+        local files = {}
+        for _, loc in ipairs(locs) do
+          files[loc.file] = true
+        end
+        require('nvim-treesitter-locals.ui').renamed(#locs, vim.tbl_count(files), skipped, unread)
+      end
+      reply(locs and M.workspace_edit(locs, params.newName) or nil, err)
+    end)
   end)
 end
 
@@ -310,6 +323,39 @@ local function editable(path)
     end
   end
   return vim.bo[buf].modifiable
+end
+
+--- Rename the module under `pos` and its file, when the user agrees.
+---@param bufnr integer
+---@param pos integer[]
+---@param new_name string
+---@param cb fun(err?: string, edit?: lsp.WorkspaceEdit) neither when the user does not agree
+function M.rename_module(bufnr, pos, new_name, cb)
+  symbols.rename_module(bufnr, pos, new_name, function(err, move, old, new)
+    if err or not move or not old or not new then
+      return cb(err or 'rename failed')
+    end
+    local function short(path)
+      return vim.fn.fnamemodify(path, ':~:.')
+    end
+    if vim.fn.confirm(('Rename the file %s to %s?'):format(short(old), short(new)), '&Yes\n&No') ~= 1 then
+      return cb()
+    end
+    for path in pairs(move.edits) do
+      if not editable(path) then
+        return cb(short(path) .. ' cannot be modified, rename cancelled')
+      end
+    end
+    local changes = { { kind = 'rename', oldUri = vim.uri_from_fname(old), newUri = vim.uri_from_fname(new) } }
+    for uri, edits in pairs(M.move_edits(move.edits).changes) do
+      -- the edits of the file itself go first: the rename saves it, and a hook may move its text then
+      -- (Neovim cannot do without a version, 0 stands for any)
+      table.insert(changes, uri == changes[1].oldUri and 1 or #changes + 1, { textDocument = { uri = uri, version = 0 }, edits = edits })
+    end
+    move.edits[old] = nil
+    require('nvim-treesitter-locals.ui').moved(vim.tbl_keys(move.edits), move, ('Renamed %s to %s on disk, u does not undo that.'):format(short(old), short(new)))
+    cb(nil, { documentChanges = changes })
+  end)
 end
 
 --- The renames that are ours to follow, by project, and a key for all of them.

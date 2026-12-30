@@ -14,6 +14,7 @@ local M = {}
 ---@field skipped integer import statements left alone that may need an edit
 ---@field captured string[] files (paths before the move) with an import that would newly mean a moved file
 ---@field configs string[] tsconfig.json files that name a moved file or folder
+---@field unread? integer files that may import a renamed module but have no usable parser
 ---@field known? table<string, true> see M.edits
 
 ---@class tsl.MoveEdit
@@ -38,6 +39,7 @@ local M = {}
 
 -- The file that stands for its directory, by language group: the groups imports are respelled in.
 local DIR_FILE = { python = '__init__', lua = 'init', ecma = 'index' }
+M.DIR_FILE = DIR_FILE
 
 local dirname, basename = vim.fs.dirname, vim.fs.basename
 
@@ -344,6 +346,25 @@ local function ways(mv, from, to, group, path, files)
     end)
   end
   return out
+end
+
+--- The file that an import path certainly means; nil when it is a guess, or one of several.
+---@param idx tsl.Index
+---@param from string importing file
+---@param path string
+---@return string?
+function M.target(idx, from, path)
+  local group = langs.group(idx.files[from].lang)
+  local files = index.resolve(idx, from, path)
+  local file = only(files)
+  for _, way in ipairs(file and ways({ before = idx, after = idx }, from, from, group, path, files) or {}) do
+    local found = group == 'python' and module_at(idx, way.at)
+    if found and found ~= file then -- the interpreter would take another one
+      return nil
+    elseif restyle(group, way.at, file, file) then
+      return file
+    end
+  end
 end
 
 --- What Python takes the first name of an absolute import path for: its path without extension, and

@@ -8,24 +8,15 @@ local function warn(msg)
 end
 
 --- Rename the symbol under the cursor with treesitter, in every file that uses it when
---- `cross_file` is enabled. Changed buffers are left unsaved.
+--- `cross_file` is enabled. Changed buffers are left unsaved. On the name of a module in an import the
+--- file is renamed as well.
 ---@param bufnr? integer
 function M.smart_rename_ts(bufnr)
   bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
   local pos = symbols.cursor(bufnr)
-  local target = symbols.prepare_rename(bufnr, pos)
-  if not target then
-    return warn('nothing to rename here')
-  end
   local tick = api.nvim_buf_get_changedtick(bufnr)
 
-  vim.ui.input({ prompt = 'New name: ', default = target.name }, function(new_name)
-    if not new_name or new_name == '' or new_name == target.name then
-      return
-    end
-    if not api.nvim_buf_is_valid(bufnr) or api.nvim_buf_get_changedtick(bufnr) ~= tick then
-      return warn('the buffer changed, rename cancelled')
-    end
+  local function rename(new_name)
     symbols.rename(bufnr, pos, new_name, function(err, locs, skipped, unread)
       if err or not locs then
         return warn(err or 'rename failed')
@@ -45,6 +36,32 @@ function M.smart_rename_ts(bufnr)
         vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
       end
       require('nvim-treesitter-locals.ui').renamed(#locs, vim.tbl_count(files), skipped, unread)
+    end)
+  end
+
+  local function rename_module(new_name)
+    require('nvim-treesitter-locals.lsp').rename_module(bufnr, pos, new_name, function(err, edit)
+      if err then
+        warn(err)
+      elseif edit then
+        vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
+      end
+    end)
+  end
+
+  symbols.module_at(bufnr, pos, function(module, err)
+    local target = module or not err and symbols.prepare_rename(bufnr, pos)
+    if not target then
+      return warn(err or 'nothing to rename here')
+    end
+    vim.ui.input({ prompt = 'New name: ', default = target.name }, function(new_name)
+      if not new_name or new_name == '' or new_name == target.name then
+        return
+      end
+      if not api.nvim_buf_is_valid(bufnr) or api.nvim_buf_get_changedtick(bufnr) ~= tick then
+        return warn('the buffer changed, rename cancelled')
+      end
+      (module and rename_module or rename)(new_name)
     end)
   end)
 end

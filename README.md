@@ -51,6 +51,8 @@ No keys are set by default. Give any of these a key in `keymaps`:
 
 A rename can change many files. It leaves the buffers unsaved, so review them and write with `:wall`.
 
+On a module name in an import (Python, JavaScript/TypeScript, Lua; needs `cross_file`), rename asks first, then renames the file and updates its imports.
+
 ## In-process LSP server
 
 With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answers from Treesitter. Neovim's own LSP keys and functions, LSP pickers and completion plugins then work without a language server:

@@ -1187,4 +1187,168 @@ describe('imports', function()
       vim.cmd('silent! %bwipeout!')
     end
   end)
+
+  --- The files of the project on disk, and the text of the buffers that differ from them.
+  local function state()
+    local disk, unsaved = {}, {}
+    for name, kind in vim.fs.dir(root, { depth = 9 }) do
+      if kind ~= 'directory' then
+        disk[name] = table.concat(vim.fn.readfile(root .. '/' .. name), '\n')
+      end
+    end
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.bo[buf].modified then
+        unsaved[vim.api.nvim_buf_get_name(buf):sub(#root + 2)] = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+      end
+    end
+    return { disk = disk, unsaved = unsaved }
+  end
+
+  --- Rename what is at a position with a rename key, answering its questions. Returns what we told the user.
+  local function press(rename, row, col, new, agree)
+    local told, asked, notify, input = {}, {}, vim.notify, vim.ui.input
+    vim.notify = function(msg)
+      told[#told + 1] = msg
+    end
+    vim.ui.input = function(_, cb)
+      cb(new)
+    end
+    vim.fn.confirm = function(msg)
+      asked[#asked + 1] = msg
+      return agree and 1 or 2
+    end
+    vim.api.nvim_win_set_cursor(0, { row + 1, col })
+    local ok, err = pcall(rename)
+    vim.wait(agree and 5000 or 1000, function()
+      return #told > 0 or not agree and #asked > 0
+    end)
+    vim.wait(50) -- the server replies later
+    vim.notify, vim.ui.input, vim.fn.confirm = notify, input, nil
+    assert.is_true(ok, err)
+    return table.concat(told, ' '), table.concat(asked, ' ')
+  end
+
+  it('renames a module from its import', function()
+    -- files, file and position of the cursor, new name, files on disk and unsaved text that change
+    local cases = {
+      {
+        { ['helper.py'] = 'x = 1', ['a.py'] = 'import helper\nhelper.x', ['b.py'] = 'from helper import x' },
+        { 'a.py', 0, 9 }, 'aid', { 'helper.py', 'aid.py' },
+        { ['a.py'] = 'import aid\naid.x', ['b.py'] = 'from aid import x' },
+      },
+      {
+        { ['pkg/__init__.py'] = '', ['pkg/util.py'] = '', ['a.py'] = 'from pkg import util as u' },
+        { 'a.py', 0, 17 }, 'tool', { 'pkg/util.py', 'pkg/tool.py' },
+        { ['a.py'] = 'from pkg import tool as u' },
+      },
+      {
+        { ['src/util.ts'] = 'export const u = 1;', ['a.ts'] = "import { u } from './src/util.js';", ['src/b.ts'] = "export * from './util';" },
+        { 'a.ts', 0, 25 }, 'my-tool', { 'src/util.ts', 'src/my-tool.ts' },
+        { ['a.ts'] = "import { u } from './src/my-tool.js';", ['src/b.ts'] = "export * from './my-tool';" },
+      },
+      {
+        { ['lua/a/b.lua'] = 'return {}', ['m.lua'] = "local b = require('a.b')" },
+        { 'm.lua', 0, 21 }, 'c', { 'lua/a/b.lua', 'lua/a/c.lua' },
+        { ['m.lua'] = "local b = require('a.c')" },
+      },
+    }
+    for _, case in ipairs(cases) do
+      local files, at, new, names, unsaved = unpack(case)
+      for _, rename in ipairs({ require('nvim-treesitter-locals.rename').smart_rename_ts, vim.lsp.buf.rename }) do
+        served(files, at[1])
+        local _, asked = press(rename, at[2], at[3], new, false)
+        assert.same({ disk = files, unsaved = {} }, state())
+        for _, name in ipairs(names) do
+          assert.is_truthy(asked:find(name, 1, true), asked)
+        end
+
+        local told = press(rename, at[2], at[3], new, true)
+        local disk = vim.deepcopy(files)
+        disk[names[1]], disk[names[2]] = nil, files[names[1]]
+        assert.same({ disk = disk, unsaved = unsaved }, state())
+        assert.is_truthy(told:find(':wall', 1, true), told)
+        vim.cmd('silent! %bwipeout!')
+      end
+    end
+  end)
+
+  it('keeps the renamed file intact under a BufWritePre hook', function()
+    for _, opened in ipairs({ false, true }) do
+      served({
+        ['util.ts'] = "import * as me from './util';\nme;",
+        ['a.ts'] = "import './util';",
+      }, 'a.ts')
+      local buf = vim.api.nvim_get_current_buf()
+      if opened then
+        vim.cmd.edit(root .. '/util.ts')
+        vim.api.nvim_buf_set_lines(0, -1, -1, false, { 'let y;' })
+        vim.api.nvim_set_current_buf(buf)
+      end
+      local hook = vim.api.nvim_create_autocmd('BufWritePre', {
+        callback = function(ev)
+          vim.api.nvim_buf_set_lines(ev.buf, 0, 0, false, { '// header' })
+        end,
+      })
+      press(vim.lsp.buf.rename, 0, 10, 'tool', true)
+      vim.api.nvim_del_autocmd(hook)
+      assert.same({
+        disk = { ['tool.ts'] = "// header\nimport * as me from './tool';\nme;" .. (opened and '\nlet y;' or ''), ['a.ts'] = "import './util';" },
+        unsaved = { ['a.ts'] = "import './tool';" },
+      }, state())
+      vim.cmd('silent! %bwipeout!')
+    end
+  end)
+
+  it('refuses to rename a module when unsure', function()
+    -- files, file and position of the cursor, new name, what we say
+    local python = { ['helper.py'] = '', ['a.py'] = 'import helper' }
+    local function with(more)
+      return vim.tbl_extend('force', python, more)
+    end
+    local cases = {
+      { with({ ['aid.py'] = '' }), { 'a.py', 0, 8 }, 'aid', 'exists' },
+      { with({ ['aid/__init__.py'] = '' }), { 'a.py', 0, 8 }, 'aid', 'cannot follow' },
+      { python, { 'a.py', 0, 8 }, 'open', 'exists', function()
+        vim.fn.bufload(vim.fn.bufadd(root .. '/open.py'))
+      end },
+      { python, { 'a.py', 0, 8 }, 'aid', 'symbolic link', function()
+        vim.fn.delete(root .. '/.git', 'rf') -- git lists links, ripgrep does not
+        vim.system({ 'git', 'init', '-q', root }):wait()
+        vim.fn.rename(root .. '/helper.py', root .. '/real.txt')
+        vim.uv.fs_symlink(root .. '/real.txt', root .. '/helper.py')
+      end },
+      { python, { 'a.py', 0, 8 }, 'aid', 'changed on disk', function() -- saving would undo that
+        local buf = vim.fn.bufadd(root .. '/helper.py')
+        vim.fn.bufload(buf)
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'mine' })
+        vim.fn.writefile({ 'theirs' }, root .. '/helper.py')
+      end },
+      { python, { 'a.py', 0, 8 }, 'Helper', 'case' },
+      { python, { 'a.py', 0, 8 }, 'my-aid', 'not a valid' },
+      { python, { 'a.py', 0, 8 }, 'class', 'reserved' },
+      { python, { 'a.py', 0, 8 }, '__init__', 'folder' },
+      { with({ ['b.py'] = 'import random' }), { 'a.py', 0, 8 }, 'random', 'b.py' },
+      { { ['main.py'] = 'import logging', ['app/logging.py'] = '' }, { 'main.py', 0, 8 }, 'log', 'not certain' },
+      { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['a.py'] = 'import p.m' }, { 'a.py', 0, 7 }, 'q', 'last part' },
+      { { ['p/__init__.py'] = '', ['a.py'] = 'import p' }, { 'a.py', 0, 7 }, 'q', 'folder' },
+      { { ['ui/index.ts'] = '', ['a.ts'] = "import './ui';" }, { 'a.ts', 0, 10 }, 'view', 'folder' },
+      { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, '../v', 'not a valid' },
+      { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, 'v.ts', 'not a valid' },
+    }
+    for _, case in ipairs(cases) do
+      local files, at, new, reason, prepare = unpack(case)
+      for _, rename in ipairs({ require('nvim-treesitter-locals.rename').smart_rename_ts, vim.lsp.buf.rename }) do
+        served(files, at[1])
+        if prepare then
+          prepare()
+        end
+        local before = state()
+        local told, asked = press(rename, at[2], at[3], new, true)
+        assert.is_truthy(told:find(reason, 1, true), ('%s: %s'):format(new, told))
+        assert.equals('', asked)
+        assert.same(before, state(), new)
+        vim.cmd('silent! %bwipeout!')
+      end
+    end
+  end)
 end)

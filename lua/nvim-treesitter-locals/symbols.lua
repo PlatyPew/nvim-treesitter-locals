@@ -1594,6 +1594,17 @@ local function renamed_export(idx, locs)
   end)
 end
 
+--- How many files of related languages have no usable parser.
+---@param idx tsl.Index
+---@param lang string
+local function unread_of(idx, lang)
+  local unread = 0
+  for other, count in pairs(idx.unread or {}) do
+    unread = unread + (langs.group(other) == langs.group(lang) and count or 0)
+  end
+  return unread
+end
+
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
 --- other definitions that may have to be renamed as well,
@@ -1702,14 +1713,172 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
 
-    local unread = 0
-    for lang, count in pairs(idx and idx.unread or {}) do
-      if langs.group(lang) == langs.group(analysis.lang) then
-        unread = unread + count
-      end
-    end
-    cb(nil, edits, skipped, unread)
+    cb(nil, edits, skipped, idx and unread_of(idx, analysis.lang) or 0)
   end, false, true)
+end
+
+---@class tsl.Module a module name in an import
+---@field file string the file it means
+---@field name string
+---@field row integer
+---@field col integer
+---@field end_col integer
+
+--- The import path under `pos` in a file of Python, JavaScript/TypeScript or Lua, or the name taken from
+--- one, which may be a module too (`from pkg import mod`).
+---@param bufnr integer
+---@param pos integer[]
+---@return { group: string, path: string, last: integer, imp?: integer, item?: string }? `last`: end column
+local function import_at(bufnr, pos)
+  local occ, analysis = origin(bufnr, pos)
+  local group = analysis and langs.group(analysis.lang)
+  if not analysis or not require('nvim-treesitter-locals.move').DIR_FILE[group] then
+    return nil
+  end
+  local out
+  for _, import in ipairs(analysis.imports) do
+    local at = import.path_pos
+    local on = at and at[1] == pos[1] and at[2] <= pos[2] and pos[2] <= at[3]
+    if at and on and (not out or #import.path > #out.path) then -- `import a.b` is one of `a` as well
+      local quote = (at[3] - at[2] - #import.path) / 2
+      local path = group == 'ecma' and import.path:match('^[^?]*') or import.path
+      out = { group = group, path = path, last = at[2] + quote + #path }
+    end
+  end
+  local import = not out and group == 'python' and occ and analysis.imports[occ.imp]
+  local item = import and not import.tail and (import.item or not import.alias and import.name)
+  if occ and item and item == occ.sym.name then
+    local path = import.path .. (import.path:find('%.$') and '' or '.') .. item
+    out = { group = group, path = path, last = occ.end_col, imp = occ.imp, item = item }
+  end
+  return out
+end
+
+--- The module whose name is under `pos` in an import, or the reason it cannot be renamed. Neither when
+--- there is something else.
+---@param idx tsl.Index
+---@param bufnr integer
+---@param pos integer[]
+---@return tsl.Module?, string? err
+local function module_of(idx, bufnr, pos)
+  local at = api.nvim_buf_is_valid(bufnr) and import_at(bufnr, pos)
+  if not at then
+    return nil
+  end
+  local from, path, group = index.path(bufnr), at.path, at.group
+  local places = at.imp and locate(idx, from, at.imp) or {}
+  for _, place in ipairs(places) do
+    if place.name or module_name(place.file) ~= at.item then -- a name in the package
+      return nil
+    end
+  end
+  if at.imp and #places == 0 then
+    return nil
+  end
+
+  local written = path:match(group == 'ecma' and '[^/]*$' or '[^./]*$')
+  local col = at.last - #written
+  local move = require('nvim-treesitter-locals.move')
+  local file = move.target(idx, from, path)
+  if pos[2] < col then
+    return nil, ('Only the last part of "%s" can be renamed'):format(path)
+  elseif not file then
+    return nil, ('It is not certain which file of the project "%s" is; not renaming'):format(path)
+  end
+  local name = vim.fs.basename(file):gsub('%.[^.]*$', '')
+  if name == move.DIR_FILE[group] or not vim.startswith(written, name) then
+    return nil, ('"%s" stands for a folder; not renaming'):format(path)
+  end
+  return { file = file, name = name, row = pos[1], col = col, end_col = col + #name }
+end
+
+--- The module whose name is under `pos` in an import, or the reason it cannot be renamed. Neither when
+--- there is something else, or no project.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(target?: tsl.Module, err?: string)
+function M.module_at(bufnr, pos, cb)
+  if not import_at(bufnr, pos) or not index.root(bufnr) then -- no need to wait for the index
+    return cb(nil)
+  end
+  with_index(bufnr, locals.get(bufnr) --[[@as tsl.Analysis]], function(idx)
+    cb(module_of(idx, bufnr, pos))
+  end, true)
+end
+
+-- What the name of a module file may look like, where it need not be a name of the language.
+local MODULE_NAME = { lua = '^[%w_\128-\255][%w_\128-\255-]*$', ecma = '^[%w_$@\128-\255][%w_$@.\128-\255-]*$' }
+
+--- Whether a file was changed by another program since its buffer was read. An unmodified buffer may
+--- be read again on that occasion ('autoread').
+---@param path string
+---@return boolean
+local function outdated(path)
+  if vim.fn.bufloaded(path) == 0 then
+    return false
+  end
+  local buf, changed = vim.fn.bufadd(path), false
+  local tick = api.nvim_buf_get_changedtick(buf)
+  local id = api.nvim_create_autocmd('FileChangedShell', {
+    buffer = buf,
+    callback = function()
+      changed = true
+    end,
+  })
+  vim.cmd.checktime(buf)
+  api.nvim_del_autocmd(id)
+  return changed or api.nvim_buf_get_changedtick(buf) ~= tick
+end
+
+--- What to edit when the module under `pos` and its file get another name, or the reason they cannot.
+--- Nothing is changed yet.
+---@param bufnr integer
+---@param pos integer[]
+---@param new_name string
+---@param cb fun(err?: string, move?: tsl.Move, old?: string, new?: string) paths of the file
+function M.rename_module(bufnr, pos, new_name, cb)
+  local analysis = locals.get(bufnr)
+  if not analysis then
+    return cb('No module under the cursor')
+  end
+  with_index(bufnr, analysis, function(idx)
+    local target, err = module_of(idx, bufnr, pos)
+    if not target then
+      return cb(err or 'No module under the cursor')
+    end
+    local move, old, name = require('nvim-treesitter-locals.move'), target.file, target.name
+    local group, pack = langs.group(analysis.lang), langs.get(analysis.lang)
+    local new = vim.fs.dirname(old) .. '/' .. new_name .. vim.fs.basename(old):sub(#name + 1)
+    if new_name == name then
+      return cb('That is already its name')
+    elseif not (MODULE_NAME[group] and new_name:find(MODULE_NAME[group]) or not MODULE_NAME[group] and langs.is_name(pack, new_name))
+      or group == 'ecma' and (new_name:find('%.$') or new_name:find('%.[cm]?[jt]sx?$')) then
+      return cb(('"%s" is not a valid module name'):format(new_name))
+    elseif group == 'python' and langs.is_keyword(pack, new_name) then
+      return cb(('"%s" is a reserved word'):format(new_name))
+    elseif new_name == move.DIR_FILE[group] then
+      return cb(('"%s" stands for a folder; not renaming'):format(new_name))
+    elseif vim.fn.tolower(new_name) == vim.fn.tolower(name) then
+      return cb('Only the case of the letters changes; not renaming')
+    elseif (vim.uv.fs_lstat(old) or {}).type ~= 'file' then
+      return cb(('%s is a symbolic link or not on disk; not renaming'):format(vim.fn.fnamemodify(old, ':~:.')))
+    elseif vim.uv.fs_lstat(new) or vim.fn.bufloaded(new) == 1 then
+      return cb(('%s already exists'):format(vim.fn.fnamemodify(new, ':~:.')))
+    elseif outdated(old) then -- the rename saves the buffer
+      return cb(('%s was changed on disk, look at it and try again'):format(vim.fn.fnamemodify(old, ':~:.')))
+    end
+
+    local res = move.edits(idx, { [old] = new })
+    if #res.captured > 0 then
+      return cb(('"%s" is already imported, as something else, in %s'):format(new_name, vim.fn.fnamemodify(res.captured[1], ':~:.')))
+    elseif not vim.iter(res.edits[index.path(bufnr)] or {}):any(function(e)
+      return e.row == target.row and e.col <= target.col and e.end_col >= target.end_col
+    end) then -- another module would be found first, say
+      return cb(('This import cannot follow to "%s"; not renaming'):format(new_name))
+    end
+    res.unread = unread_of(idx, analysis.lang)
+    cb(nil, res, old, new)
+  end, true)
 end
 
 ---@class tsl.Call
