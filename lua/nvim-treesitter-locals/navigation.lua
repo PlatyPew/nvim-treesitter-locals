@@ -8,68 +8,37 @@ local function resolve(bufnr)
   return (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
 end
 
---- Go to the definition of the symbol under the cursor (treesitter only).
----@param bufnr? integer
-function M.goto_definition_ts(bufnr)
-  bufnr = resolve(bufnr)
-  symbols.definition(bufnr, symbols.cursor(bufnr), function(locs)
-    ui.show(locs, 'Definition')
-  end)
-end
+-- What to go to, and the title of the list when there are several. Defines, each taking `bufnr?`:
+--   M.goto_definition,     M.goto_definition_ts
+--   M.goto_declaration,    M.goto_declaration_ts: a prototype, or the import that brings the symbol
+--                          into the file
+--   M.goto_implementation, M.goto_implementation_ts: the subtypes of a type, the methods that
+--                          override a method
+local TARGETS = { definition = 'Definition', declaration = 'Declaration', implementation = 'Implementations' }
 
---- Go to the definition of the symbol under the cursor: a language server when one is
---- attached, treesitter otherwise.
----@param bufnr? integer
-function M.goto_definition(bufnr)
-  bufnr = resolve(bufnr)
-  if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/definition') then
-    vim.lsp.buf.definition()
-  else
-    M.goto_definition_ts(bufnr)
+for target, title in pairs(TARGETS) do
+  local name = 'goto_' .. target
+  local name_ts = name .. '_ts'
+
+  --- Go to the target of the symbol under the cursor (treesitter only).
+  ---@param bufnr? integer
+  M[name_ts] = function(bufnr)
+    bufnr = resolve(bufnr)
+    symbols[target](bufnr, symbols.cursor(bufnr), function(locs)
+      ui.show(locs, title)
+    end)
   end
-end
 
---- Go to the declaration of the symbol under the cursor: its prototype, or the import that
---- brings it into the file (treesitter only).
----@param bufnr? integer
-function M.goto_declaration_ts(bufnr)
-  bufnr = resolve(bufnr)
-  symbols.declaration(bufnr, symbols.cursor(bufnr), function(locs)
-    ui.show(locs, 'Declaration')
-  end)
-end
-
---- Go to the declaration of the symbol under the cursor: a language server when one is
---- attached, treesitter otherwise.
----@param bufnr? integer
-function M.goto_declaration(bufnr)
-  bufnr = resolve(bufnr)
-  if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/declaration') then
-    vim.lsp.buf.declaration()
-  else
-    M.goto_declaration_ts(bufnr)
-  end
-end
-
---- Go to what implements the symbol under the cursor: the subtypes of a type, the methods that
---- override a method (treesitter only).
----@param bufnr? integer
-function M.goto_implementation_ts(bufnr)
-  bufnr = resolve(bufnr)
-  symbols.implementation(bufnr, symbols.cursor(bufnr), function(locs)
-    ui.show(locs, 'Implementations')
-  end)
-end
-
---- Go to what implements the symbol under the cursor: a language server when one is attached,
---- treesitter otherwise.
----@param bufnr? integer
-function M.goto_implementation(bufnr)
-  bufnr = resolve(bufnr)
-  if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/implementation') then
-    vim.lsp.buf.implementation()
-  else
-    M.goto_implementation_ts(bufnr)
+  --- Go to the target of the symbol under the cursor: a language server when one is attached,
+  --- treesitter otherwise.
+  ---@param bufnr? integer
+  M[name] = function(bufnr)
+    bufnr = resolve(bufnr)
+    if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/' .. target) then
+      vim.lsp.buf[target]()
+    else
+      M[name_ts](bufnr)
+    end
   end
 end
 
