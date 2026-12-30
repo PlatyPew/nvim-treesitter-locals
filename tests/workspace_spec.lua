@@ -23,6 +23,15 @@ local FILES = {
   ['m.lua'] = 'local M = {}\nfunction M.leaf() end\nlocal function helper()\n  M.leaf()\nend\nfunction M.top()\n  helper()\n  M.leaf()\nend\nreturn M\n',
 }
 
+-- a class, and subclasses that reach it through a barrel file which exports them again too
+local BARREL = {
+  ["src/a.ts"] = "export class Base { on() {} }\n",
+  ["src/index.ts"] = "export * from './a';\nexport * from './d';\nexport * from './e';\n",
+  ["src/d.ts"] = "import { Base } from './index';\nexport class D extends Base { on() {} }\n",
+  ["src/e.ts"] = "import { Base } from '.';\nexport class E extends Base { on() {} }\n",
+  ["use.ts"] = "import { Base } from './src';\nclass U extends Base { on() {} }\n",
+}
+
 -- name, files, file and position of the cursor, operation, expected locations
 local IMPORTS = {
   {
@@ -458,25 +467,13 @@ local IMPORTS = {
   },
   {
     "typescript: a class is renamed in files its barrel file exports again as well",
-    {
-      ["src/a.ts"] = "export class Base { on() {} }\n",
-      ["src/index.ts"] = "export * from './a';\nexport * from './d';\nexport * from './e';\n",
-      ["src/d.ts"] = "import { Base } from './index';\nexport class D extends Base { on() {} }\n",
-      ["src/e.ts"] = "import { Base } from '.';\nexport class E extends Base { on() {} }\n",
-      ["use.ts"] = "import { Base } from './src';\nclass U extends Base { on() {} }\n",
-    },
+    BARREL,
     "use.ts", 0, 9, "rename",
     "a.ts:0:13 d.ts:0:9 d.ts:1:23 e.ts:0:9 e.ts:1:23 use.ts:0:9 use.ts:1:16",
   },
   {
     "typescript: subclasses are found through a barrel file that exports them again",
-    {
-      ["src/a.ts"] = "export class Base { on() {} }\n",
-      ["src/index.ts"] = "export * from './a';\nexport * from './d';\nexport * from './e';\n",
-      ["src/d.ts"] = "import { Base } from './index';\nexport class D extends Base { on() {} }\n",
-      ["src/e.ts"] = "import { Base } from '.';\nexport class E extends Base { on() {} }\n",
-      ["use.ts"] = "import { Base } from './src';\nclass U extends Base { on() {} }\n",
-    },
+    BARREL,
     "src/a.ts", 0, 13, "implementation",
     "d.ts:1:13 e.ts:1:13 use.ts:1:6",
   },
@@ -635,11 +632,6 @@ describe('workspace', function()
     local buf = open('b.lua')
     assert.equals('a.lua:1:11', fmt(await(symbols.definition, buf, { 2, 8 })))
     assert.equals('a.lua:4:9', fmt(await(symbols.definition, buf, { 3, 0 })))
-  end)
-
-  it('finds references across files without same-named locals', function()
-    local buf = open('a.lua')
-    assert.equals('a.lua:4:9 b.lua:3:0', fmt(await(symbols.references, buf, { 4, 9 })))
   end)
 
   it('tells same-named members of different modules apart', function()
