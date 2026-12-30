@@ -402,12 +402,15 @@ local function list_files(root, cb)
     if vim.fn.executable(cmd[1]) ~= 1 then
       return try(i + 1)
     end
-    vim.system(cmd, { cwd = root }, vim.schedule_wrap(function(res)
+    local ok = pcall(vim.system, cmd, { cwd = root }, vim.schedule_wrap(function(res)
       if res.code ~= 0 or res.stdout == '' then
         return try(i + 1)
       end
       cb(vim.split(res.stdout, '\0', { plain = true, trimempty = true }))
     end))
+    if not ok then -- the folder is gone
+      try(i + 1)
+    end
   end
   try(1)
 end
@@ -555,6 +558,8 @@ function M.update(root, cb, fresh)
     end
     return
   end
+  -- a malformed pattern raises an error here, while nobody waits
+  local globs = vim.tbl_map(vim.glob.to_lpeg, (config() or {}).file_patterns or {})
   index.waiters[#index.waiters + 1] = cb
   if index.updating then
     return
@@ -585,11 +590,6 @@ function M.update(root, cb, fresh)
   end
 
   list_files(root, function(paths)
-    local cfg = config() or {}
-    local globs = {}
-    for i, pattern in ipairs(cfg.file_patterns or {}) do
-      globs[i] = vim.glob.to_lpeg(pattern)
-    end
     local function wanted(rel)
       if #globs == 0 then
         return true

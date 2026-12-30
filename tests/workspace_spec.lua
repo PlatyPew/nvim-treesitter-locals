@@ -681,14 +681,43 @@ describe('workspace', function()
 
   it('starts a new session from a cache that does not repeat field names', function()
     local index = require('nvim-treesitter-locals.index')
-    local known = vim.deepcopy(await(index.update, root).files)
     local file = vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
+    local known = vim.deepcopy(await(index.update, root).files)
+    assert(vim.wait(5000, function()
+      return vim.uv.fs_stat(file) ~= nil
+    end))
     assert.is_nil(vim.fn.readblob(file):find('end_col', 1, true))
     package.loaded['nvim-treesitter-locals.index'] = nil
-    local files = require('nvim-treesitter-locals.index').files(root)
+    local session, hrtime, now = require('nvim-treesitter-locals.index'), vim.uv.hrtime, 0
     package.loaded['nvim-treesitter-locals.index'] = index
+    vim.uv.hrtime = function() -- every step takes long, and an event-loop turn of its own
+      now = now + 20e6
+      return now
+    end
+    local idx
+    session.update(root, function(got)
+      idx = got
+    end)
+    local files = vim.deepcopy(session.files(root)) -- asked for while they are being loaded
+    vim.wait(100000, function()
+      return idx ~= nil
+    end)
+    vim.uv.hrtime = hrtime
     assert.is_true(vim.tbl_count(known) > 0)
     assert.same(known, files)
+    assert.same(known, idx.files)
+  end)
+
+  it('leaves nobody waiting when a file pattern is malformed or the project is gone', function()
+    local index = require('nvim-treesitter-locals.index')
+    require('nvim-treesitter-locals').setup({ cross_file = { file_patterns = { '{' } } })
+    assert.is_false(pcall(index.update, root, function() end))
+    require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
+    assert.equals(vim.tbl_count(FILES), vim.tbl_count(await(index.update, root).files))
+    vim.fn.delete(root, 'rf')
+    assert.same({}, await(function(cb)
+      index.update(root, cb, true)
+    end).files)
   end)
 
   describe('with a lot to index', function()
