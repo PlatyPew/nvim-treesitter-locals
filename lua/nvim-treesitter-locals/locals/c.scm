@@ -1,5 +1,5 @@
-; The language pack (lang/c.lua) adds tags of unions, enumerators and pointer or array fields, and
-; decides what a definition really is.
+; The language pack (lang/c.lua) adds tags of unions and enums, enumerators and pointer or
+; array fields, and decides what a definition really is.
 
 [
   (function_definition)
@@ -25,7 +25,6 @@
 (preproc_function_def name: (identifier) @local.definition.macro)
 
 (struct_specifier name: (type_identifier) @local.definition.type)
-(enum_specifier name: (type_identifier) @local.definition.type)
 (type_definition declarator: (type_identifier) @local.definition.type)
 (field_declaration declarator: (field_identifier) @local.definition.field)
 (labeled_statement label: (statement_identifier) @local.definition)
