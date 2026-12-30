@@ -661,7 +661,7 @@ local function modules_of(index)
   end
   -- stem: path without extension; dirs: absolute directory; file, dir: last name of the module path
   -- and of the directory, to the parts of the path before it; read, configs: see the functions below
-  local m = { stem = {}, dirs = {}, file = {}, dir = {}, base = {}, prefix = {}, read = {}, configs = {} }
+  local m = { stem = {}, dirs = {}, file = {}, dir = {}, base = {}, read = {}, configs = {} }
   local function add(map, key, value)
     map[key] = map[key] or {}
     table.insert(map[key], value)
@@ -726,13 +726,8 @@ end
 --- First match of `pattern` in the manifest `name` nearest above `dir`, and the directory it is in.
 ---@return string? match, string? dir
 local function manifest(index, dir, name, pattern)
-  local cache = modules_of(index).prefix
-  local key = name .. dir
-  if cache[key] == nil then
-    local file, text = nearest(index, dir, { name })
-    cache[key] = { (text or ''):match(pattern), file and vim.fs.dirname(file) }
-  end
-  return unpack(cache[key], 1, 2)
+  local file, text = nearest(index, dir, { name })
+  return (text or ''):match(pattern), file and vim.fs.dirname(file)
 end
 
 ---@param dir string
