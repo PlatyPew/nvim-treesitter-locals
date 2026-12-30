@@ -134,7 +134,8 @@ end
 ---@param pos integer[] {row, col}, 0-based byte column
 ---@param cb fun(items: tsl.Completion[], incomplete: boolean) `incomplete`: typing more of the name
 ---  can bring up names that are not in `items`
-function M.complete(bufnr, pos, cb)
+---@param dropped? fun(): boolean whether nobody wants the answer any more
+function M.complete(bufnr, pos, cb, dropped)
   bufnr = bufnr == 0 and api.nvim_get_current_buf() or bufnr
   local parser = locals.parser(bufnr)
   if not parser then
@@ -431,6 +432,10 @@ function M.complete(bufnr, pos, cb)
   end
 
   local function run(idx)
+    -- while the index is read, there is one of these for each key
+    if dropped and dropped() then
+      return
+    end
     if sep then
       members(idx)
     else
@@ -462,7 +467,7 @@ local KINDS = {
 M.lsp = {
   capabilities = { completionProvider = { triggerCharacters = { '.', ':', '>' } } },
   handlers = {
-    ['textDocument/completion'] = function(bufnr, params, reply)
+    ['textDocument/completion'] = function(bufnr, params, reply, dropped)
       local pos = { params.position.line, params.position.character }
       -- a trigger character that is not a member access (`a > b`, `x: int`) completes nothing
       local triggered = params.context and params.context.triggerKind == 2
@@ -477,7 +482,7 @@ M.lsp = {
             return { label = item.label, kind = KINDS[item.kind] or 6, detail = item.detail, sortText = item.sort .. item.label }
           end, items),
         })
-      end)
+      end, dropped)
     end,
   },
 }

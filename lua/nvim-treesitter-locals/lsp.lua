@@ -117,7 +117,8 @@ local function document_symbols(bufnr)
   return top
 end
 
---- Request handlers: `handler(bufnr, params, reply)` where `reply(result, error_message)`.
+--- Request handlers: `handler(bufnr, params, reply, dropped)` where `reply(result, error_message)`, and
+--- `dropped()` tells whether the request was cancelled.
 local handlers = {}
 
 for _, kind in ipairs({ 'definition', 'declaration', 'implementation' }) do
@@ -189,12 +190,12 @@ handlers['textDocument/documentSymbol'] = function(bufnr, _, reply)
   reply(document_symbols(bufnr))
 end
 
-handlers['workspace/symbol'] = function(bufnr, params, reply)
+handlers['workspace/symbol'] = function(bufnr, params, reply, dropped)
   symbols.workspace(bufnr, params.query or '', function(locs)
     reply(vim.tbl_map(function(loc)
       return { name = loc.name, kind = KINDS[loc.kind] or 13, location = M.location(loc) }
     end, locs))
-  end)
+  end, dropped)
 end
 
 ---@param loc tsl.Location a function, with the rows of its declaration in `range`
@@ -673,20 +674,26 @@ local ASK = {
   ['typeHierarchy/subtypes'] = 'textDocument/prepareTypeHierarchy',
 }
 
+-- Requests that are finished even when they are cancelled: they may ask the user, edit and move files.
+local WHOLE = { ['textDocument/rename'] = true, ['workspace/willRenameFiles'] = true }
+
 --- `cmd` for vim.lsp.start(): the server as an in-process RPC object.
 local function server(dispatchers)
   local closing, id = false, 0
+  local open = {} ---@type table<integer, { method: string, done?: fun(id: integer) }> requests without an answer
   local srv = {}
 
   function srv.request(method, params, callback, notify_reply)
     id = id + 1
     local request_id = id
+    open[id] = { method = method, done = notify_reply }
     -- replies are always deferred: core expects them after request() has returned
     local function reply(result, err, code)
       vim.schedule(function()
-        if closing then
+        if closing or not open[request_id] then
           return
         end
+        open[request_id] = nil
         -- -32803: RequestFailed. A null result must be Lua nil, never vim.NIL.
         callback(err and { code = code or -32803, message = err } or nil, result)
         if notify_reply then
@@ -696,6 +703,7 @@ local function server(dispatchers)
     end
 
     if method == 'initialize' then
+      open[id] = nil
       -- at once: a request sent right after the first buffer was opened has to find the client attached
       local offered = vim.deepcopy(capabilities)
       if not require('nvim-treesitter-locals').get_config().rename_files then
@@ -713,7 +721,9 @@ local function server(dispatchers)
       if method ~= 'workspace/willRenameFiles' and M.has_server(bufnr, ASK[method] or method) then
         reply(nil)
       else
-        local ok, err = pcall(handlers[method], bufnr, params, reply)
+        local ok, err = pcall(handlers[method], bufnr, params, reply, function()
+          return not open[request_id]
+        end)
         if not ok then
           reply(nil, tostring(err))
         end
@@ -727,6 +737,18 @@ local function server(dispatchers)
       srv.terminate()
     elseif method == 'workspace/didRenameFiles' then
       did_rename(params)
+    elseif method == '$/cancelRequest' then
+      local request = open[params.id]
+      if request and not WHOLE[request.method] then
+        open[params.id] = nil
+        -- What Neovim makes of the error RequestCancelled (-32800) of other servers: the request is over,
+        -- and its callback, which would show the error, is not called.
+        if request.done then
+          vim.schedule(function()
+            request.done(params.id)
+          end)
+        end
+      end
     end
     return true
   end
@@ -746,7 +768,7 @@ local function server(dispatchers)
 end
 
 -- Requests implemented next to the feature they belong to. Each module exports
--- `lsp = { capabilities = {...}, handlers = { [method] = fun(bufnr, params, reply) } }`.
+-- `lsp = { capabilities = {...}, handlers = { [method] = fun(bufnr, params, reply, dropped) } }`.
 local FEATURES = { 'signature', 'completion', 'refactor' }
 for _, name in ipairs(FEATURES) do
   local feature = require('nvim-treesitter-locals.' .. name).lsp

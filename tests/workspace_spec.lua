@@ -1202,6 +1202,60 @@ describe('workspace', function()
     assert.equals('function Yell(s)', vim.api.nvim_buf_get_lines(a, 4, 5, false)[1])
   end)
 
+  it('drops the work of a cancelled request, but not that of a rename', function()
+    local index, buf = require('nvim-treesitter-locals.index'), open('b.lua')
+    local client = vim.lsp.get_clients({ bufnr = buf, name = 'ts-locals' })[1]
+    local update, waiter, handled, ended = index.update, nil, {}, {}
+    local group = vim.api.nvim_create_augroup('tsl_test', {})
+    vim.api.nvim_create_autocmd('LspRequest', {
+      group = group,
+      callback = function(ev)
+        if ev.data.request.type == 'complete' then
+          ended[#ended + 1] = ev.data.request.method
+        end
+      end,
+    })
+    index.update = function(_, cb)
+      waiter = cb
+    end
+    --- Cancel a request while it waits for the index, or when its reply is on the way.
+    local function cancel(method, idx)
+      local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 3, character = 5 }, query = 'shout', newName = 'Yell' }
+      local _, id = client:request(method, params, function(err)
+        handled[#handled + 1] = { method, err }
+      end, buf)
+      if not idx then
+        client:cancel_request(id)
+      end
+      waiter(idx or setmetatable({}, {
+        __index = function()
+          error('it was cancelled')
+        end,
+      }))
+      if idx then
+        client:cancel_request(id)
+      end
+      client.rpc.notify('$/cancelRequest', { id = id }) -- once more
+    end
+    local idx = await(update, root)
+    local ok, err = pcall(function()
+      cancel('textDocument/completion')
+      cancel('workspace/symbol')
+      cancel('workspace/symbol', idx)
+      cancel('textDocument/rename', idx)
+    end)
+    index.update = update
+    vim.wait(5000, function()
+      return #ended == 4
+    end)
+    vim.wait(20)
+    vim.api.nvim_del_augroup_by_id(group)
+    assert(ok, err)
+    assert.same({ 'textDocument/completion', 'workspace/symbol', 'workspace/symbol', 'textDocument/rename' }, ended)
+    assert.same({ { 'textDocument/rename' } }, handled)
+    assert.same({}, client.requests)
+  end)
+
   it('answers type hierarchy requests, one level at a time', function()
     vim.fn.writefile({ 'from sub import Sub', '# a comment', 'class Leaf(Sub):', '    pass' }, root .. '/leaf.py')
     local buf = open('base.py')

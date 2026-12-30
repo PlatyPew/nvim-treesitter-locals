@@ -2540,7 +2540,8 @@ local MAX_WORKSPACE_SYMBOLS = 1000
 ---@param bufnr integer buffer that selects the workspace
 ---@param query string
 ---@param cb fun(locs: tsl.Location[])
-function M.workspace(bufnr, query, cb)
+---@param dropped? fun(): boolean whether nobody wants the answer any more
+function M.workspace(bufnr, query, cb, dropped)
   query = query:lower()
   local root = index.root(bufnr)
   if not root then
@@ -2549,6 +2550,9 @@ function M.workspace(bufnr, query, cb)
     end, M.document(bufnr)))
   end
   index.update(root, function(idx)
+    if dropped and dropped() then
+      return
+    end
     local locs = {}
     for path, entry in vim.spairs(idx.files) do
       local syms = {}
