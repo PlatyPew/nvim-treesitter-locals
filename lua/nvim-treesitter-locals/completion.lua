@@ -58,19 +58,68 @@ local function context(bufnr, pos, lang)
   return prefix, sep, required or recv ~= '' and recv or nil, first
 end
 
+---@class tsl.Typing the text a word was typed in, and what was found in it
+---@field root TSNode
+---@field analysis? tsl.Analysis
+---@field text string
+---@field col integer of the cursor
+---@field bufnr integer
+---@field lang string
+---@field before string the text in front of the word
+---@field after string the text behind the cursor
+---@field shape? string the types of all nodes
+
+local last ---@type tsl.Typing? of the last word that stands nowhere else in its file
+
+--- Whether `word` stands in `text` anywhere but at byte `at`.
+local function repeated(text, word, at)
+  local from, to = text:find(word, 1, true)
+  while from do
+    if from ~= at and not text:find('^[%w_\128-\255]', to + 1) and not text:sub(from - 1, from - 1):find('[%w_\128-\255]') then
+      return true
+    end
+    from, to = text:find(word, from + 1, true)
+  end
+  return false
+end
+
 --- Syntax tree and symbol table for completing at `pos`. With no name typed yet (`a.`) the parser
 --- takes the next name in the file for the member, so one is put in for it.
----@return TSNode root, tsl.Analysis? analysis, integer|string source
+--- While a word is typed they stay those of its first letters, together with the text and cursor of
+--- then. They tell the same as long as the tree has the same nodes and nothing else has that name.
+-- ponytail: a word with a meaning of its own is not told apart: at the end of `require` a name it binds
+-- (`const requireX = require('x')`) still has the kind of a variable.
+---@return tsl.Typing typing, boolean? again it is the one of an earlier call
 local function analyze(bufnr, pos, parser, prefix, sep)
-  if not sep or prefix ~= '' then
-    return parser:trees()[1]:root(), locals.get(bufnr), bufnr
+  local text = table.concat(api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
+  local at = api.nvim_buf_get_offset(bufnr, pos[1]) + pos[2]
+  ---@type tsl.Typing
+  local typing = {
+    root = parser:trees()[1]:root(),
+    text = text,
+    col = pos[2],
+    bufnr = bufnr,
+    lang = parser:lang(),
+    before = text:sub(1, at - #prefix),
+    after = text:sub(at + 1),
+  }
+  if sep and prefix == '' then
+    typing.text = typing.before .. 'x' .. typing.after
+    typing.root = vim.treesitter.get_string_parser(typing.text, typing.lang):parse()[1]:root()
+    typing.analysis = locals.analyze(typing.root, typing.text, typing.lang)
+    return typing
   end
-  local lines = api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  local line = lines[pos[1] + 1]
-  lines[pos[1] + 1] = line:sub(1, pos[2]) .. 'x' .. line:sub(pos[2] + 1)
-  local text = table.concat(lines, '\n') .. '\n'
-  local root = vim.treesitter.get_string_parser(text, parser:lang()):parse()[1]:root()
-  return root, locals.analyze(root, text, parser:lang()), text
+  local start = at - #prefix + 1
+  local alone = prefix ~= '' and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
+  if alone and last and last.bufnr == bufnr and last.lang == typing.lang and last.before == typing.before and last.after == typing.after then
+    last.shape, typing.shape = last.shape or last.root:sexpr(), typing.root:sexpr()
+    if last.shape == typing.shape then
+      return last, true
+    end
+  end
+  typing.analysis = locals.get(bufnr)
+  last = alone and typing or last
+  return typing
 end
 
 --- Whether the text before `pos` is prose: a comment or a string.
@@ -96,14 +145,15 @@ function M.complete(bufnr, pos, cb)
   if not prefix or in_text(bufnr, pos) then
     return cb({}, false)
   end
-  local tree, analysis, source = analyze(bufnr, pos, parser, prefix, sep)
+  local typing, again = analyze(bufnr, pos, parser, prefix, sep)
+  local tree, analysis, source = typing.root, typing.analysis, typing.text
   if not analysis then
     return cb({}, false)
   end
   local pack = langs.get(analysis.lang)
   local group = langs.group(analysis.lang)
   local file = index.path(bufnr)
-  local row, col = pos[1], pos[2]
+  local row, col, start = pos[1], typing.col, pos[2] - #prefix
   local items, seen, incomplete = {}, {}, false
 
   local function add(label, kind, sort, detail)
@@ -214,7 +264,7 @@ function M.complete(bufnr, pos, cb)
       -- declare-before-use: a variable counts from its definition on
       local declared = not (ordered and sym.kind == 'var' and sym.defs[1] and (sc or pack.ordered_root))
         or vim.iter(sym.defs):any(function(def)
-          return def.row < row or def.row == row and def.end_col < col - #prefix
+          return def.row < row or def.row == row and def.end_col < start
         end)
       if sym.vis ~= 'member' and inside and declared and elsewhere(sym) then
         visible[#visible + 1] = sym
@@ -337,7 +387,7 @@ function M.complete(bufnr, pos, cb)
       members_of(idx, owner)
     elseif not SELF[recv] then
       -- what the pack makes of the receiver can say more than its text: the type of a variable
-      local occ = analysis:at(row, math.max(col - #prefix, 0))
+      local occ = analysis:at(row, start)
       local seen_as = occ and occ.recv
       for _, name in ipairs(recv and { recv, seen_as } or { seen_as }) do
         for _, import in ipairs(analysis.imports) do
@@ -399,7 +449,7 @@ function M.complete(bufnr, pos, cb)
 
   local root = (sep or prefix ~= '') and index.root(bufnr)
   if root then
-    index.update(root, run)
+    index.update(root, run, nil, again and bufnr or nil)
   else
     run(nil)
   end

@@ -930,6 +930,46 @@ describe('workspace', function()
     assert.same({ label = 'greet', kind = 9, sortText = '2greet' }, reply.result.items[1])
   end)
 
+  it('completes the rest of a word without another analysis, unless something else changed', function()
+    local completion, locals = require('nvim-treesitter-locals.completion'), require('nvim-treesitter-locals.locals')
+    local index = require('nvim-treesitter-locals.index')
+    local buf, analyze, runs = open('n.lua'), locals.analyze, 0
+    await(index.update, root)
+    locals.analyze = function(...)
+      runs = runs + 1
+      return analyze(...)
+    end
+    -- make line 4 `text`: what is offered at `col`, and how many analyses that took
+    local function typed(text, col)
+      vim.api.nvim_buf_set_lines(buf, 4, 5, false, { text })
+      runs = 0
+      local labels = vim.tbl_map(function(item)
+        return item.label
+      end, (await(completion.complete, buf, { 4, col })))
+      return table.concat(labels, ' ') .. ' ' .. runs
+    end
+    local ok, err = pcall(function()
+      assert.equals('inner 1', typed('  print(inn)', 11))
+      assert.equals('inner 0', typed('  print(inne)', 12))
+      assert.equals('inner 0', typed('  print(inn)', 11))
+      -- the end of the function moves with the word
+      assert.equals('prefix_of_names 1', typed('  local function f(prefix_of_names) pr end', 38))
+      assert.equals('prefix_of_names 0', typed('  local function f(prefix_of_names) prefix_of_name end', 50))
+      assert.equals(' 1', typed('  local function f(other) prefix_of_name end', 40))
+      -- the word becomes one that the file has elsewhere, and defines it
+      assert.equals('later 1', typed('  local late', 12))
+      assert.equals(' 1', typed('  local later', 13))
+      -- the index is not taken for up to date
+      assert.equals(' 1', typed('  typed_a = 1', 9))
+      assert.equals(' 0', typed('  typed_ab = 1', 10))
+      local names = await(index.update, root).names
+      assert.is_nil(names.typed_a)
+      assert.is_table(names.typed_ab)
+    end)
+    locals.analyze = analyze
+    assert(ok, err)
+  end)
+
   it('extracts and inlines a variable', function()
     local refactor = require('nvim-treesitter-locals.refactor')
     local function text(buf)

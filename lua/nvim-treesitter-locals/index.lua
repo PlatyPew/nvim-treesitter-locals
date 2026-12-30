@@ -510,14 +510,15 @@ end
 --- read once the buffer is gone.
 ---@param index tsl.Index
 ---@param buffers table<string, integer> gets those whose entries are new
+---@param typing? integer a buffer whose entry may stay as it is, when there is one
 ---@return boolean? more there are buffers left that would take too long now
-local function overlay_buffers(index, buffers)
+local function overlay_buffers(index, buffers, typing)
   local started, some = uv.hrtime(), false
   for path, buf in pairs(loaded_buffers()) do
     if vim.startswith(path, index.root .. '/') then
       local tick = api.nvim_buf_get_changedtick(buf)
       local entry = index.files[path]
-      if not entry or entry.buf ~= buf or entry.tick ~= tick or entry.lang ~= (M.header_lang(buf) or entry.lang) then
+      if not entry or entry.buf ~= buf or entry.tick ~= tick and buf ~= typing or entry.lang ~= (M.header_lang(buf) or entry.lang) then
         if some and uv.hrtime() - started >= BUDGET_NS then
           return true
         end
@@ -635,7 +636,8 @@ end
 ---@param root string
 ---@param cb fun(index: tsl.Index)
 ---@param fresh? boolean look at the disk even when that was done a moment ago: positions become edits
-function M.update(root, cb, fresh)
+---@param typing? integer a buffer whose entry `cb` does not need up to date
+function M.update(root, cb, fresh, typing)
   local index = get(root)
   if fresh and index.updating then -- that scan may be past a file that changed since, or `cb` of another edit it
     index.waiters[#index.waiters + 1] = function()
@@ -654,7 +656,7 @@ function M.update(root, cb, fresh)
   local buffers = {} -- those that stand in for their files
   local scan ---@type fun()
   local function finish()
-    if overlay_buffers(index, buffers) then
+    if overlay_buffers(index, buffers, #index.waiters == 1 and typing or nil) then -- (others need it)
       vim.defer_fn(finish, 0)
       return
     end
