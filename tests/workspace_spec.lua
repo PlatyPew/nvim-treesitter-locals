@@ -721,6 +721,20 @@ describe('workspace', function()
     assert.is_string((await(symbols.rename, buf, { 4, 15 }, 'Shout')))
   end)
 
+  it('holds garbage collection off while it works out import edits, also when that fails', function()
+    local move, idx, calls = require('nvim-treesitter-locals.move'), await(require('nvim-treesitter-locals.index').update, root), {}
+    local original = collectgarbage
+    _G.collectgarbage = function(what, ...)
+      calls[#calls + 1] = what
+      return original(what, ...)
+    end
+    local ok = pcall(move.edits, idx, { [root .. '/a.lua'] = root .. '/c.lua' })
+    local worked, err = pcall(move.edits, { root = root }, { [root .. '/a.lua'] = root .. '/c.lua' })
+    _G.collectgarbage = original
+    assert.same({ true, false, 'stop', 'restart', 'stop', 'restart' }, { ok, worked, unpack(calls) })
+    assert.matches(':%d+: ', err)
+  end)
+
   it('answers for a buffer that is gone, and renames nothing in a file that has just changed', function()
     local index, buf = require('nvim-treesitter-locals.index'), open('b.lua')
     local update, before = index.update, nil
