@@ -58,16 +58,6 @@ local function whole(node)
   return node
 end
 
---- Whether `node` has a keyword child like the `class` of `enum class`.
-local function has(node, a, b)
-  for child in node:iter_children() do
-    if child:type() == a or child:type() == b then
-      return true
-    end
-  end
-  return false
-end
-
 --- The parser reads a class or namespace after an unknown macro as a function: `class API A {}`,
 --- `class API A : public B {}`, `NS_BEGIN namespace n {}`. Kind and name of such a "function".
 -- ponytail: a class with a macro and several bases is no function either, but an initializer; only
@@ -284,7 +274,7 @@ return vim.tbl_extend('force', c, {
     end
     local head = owner:named_child(0) -- in a misparsed class `friend` is the type
     local friend = otype == 'friend_declaration' -- `friend class A;`
-    if friend and not has(owner, 'class', 'struct') then
+    if friend and not langs.has(owner, 'class', 'struct') then
       return false -- `friend A;`
     elseif friend or outer:type() == 'friend_declaration' or head and head:type() == 'type_identifier' and vim.treesitter.get_node_text(head, source) == 'friend' then
       -- a friend belongs to the namespace around the class
@@ -330,7 +320,7 @@ return vim.tbl_extend('force', c, {
       rule.decl = otype == 'field_declaration' and kind == 'method'
     elseif otype == 'enumerator' then
       local enum = outer:parent()
-      if has(enum, 'class', 'struct') then -- `enum class`: only `E::name`
+      if langs.has(enum, 'class', 'struct') then -- `enum class`: only `E::name`
         rule.member, recv = true, word(enum:field('name')[1], source)
       end
       inside, called = home(place(enum), source)

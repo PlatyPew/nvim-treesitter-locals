@@ -1,4 +1,5 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 
 --- What the core cannot tell about a declared name: the type whose body it sits in (bodies are
 --- the scopes, the name is on the declaration around them), and the declaration itself where the
@@ -78,14 +79,7 @@ local open = {} ---@type table<string, table<string, true>> names of the members
 ---@return boolean
 local function says_private(decl)
   local modifiers = decl:child(0)
-  if modifiers and modifiers:type() == 'modifiers' then
-    for word in modifiers:iter_children() do
-      if word:type() == 'private' then
-        return true
-      end
-    end
-  end
-  return false
+  return modifiers ~= nil and modifiers:type() == 'modifiers' and langs.has(modifiers, 'private')
 end
 
 --- Whether a member is private, and so is everything else of its name in the type: the core links

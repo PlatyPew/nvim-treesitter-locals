@@ -207,4 +207,19 @@ function M.is_field(node, field)
   return child ~= nil and child:equal(node)
 end
 
+--- Whether `node` has a child of one of the given types, such as a keyword: the `class` of
+--- `enum class`, a `pub`.
+---@param node TSNode
+---@param ... string node types
+---@return boolean
+function M.has(node, ...)
+  local types = { ... }
+  for child in node:iter_children() do
+    if vim.list_contains(types, child:type()) then
+      return true
+    end
+  end
+  return false
+end
+
 return M

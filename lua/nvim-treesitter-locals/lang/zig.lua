@@ -1,14 +1,5 @@
-local is_field = require('nvim-treesitter-locals.lang').is_field
-
---- Whether declaration `node` carries the anonymous keyword `token` (`pub`, `extern`).
-local function has(node, token)
-  for child in node:iter_children() do
-    if child:type() == token then
-      return true
-    end
-  end
-  return false
-end
+local langs = require('nvim-treesitter-locals.lang')
+local is_field = langs.is_field
 
 local CONTAINERS = {
   struct_declaration = 'both',
@@ -135,7 +126,7 @@ return {
       if not kw or (kw:type() ~= 'const' and kw:type() ~= 'var') then
         return false -- `x = 1;` and the value of `const a = b;` are plain uses
       end
-      local rule = { private = not has(parent, 'pub'), decl = has(parent, 'extern'), range = parent }
+      local rule = { private = not langs.has(parent, 'pub'), decl = langs.has(parent, 'extern'), range = parent }
       if CONTAINERS[parent:parent():type()] then
         rule.recv = owner(parent, source)
         local value = parent:named_child(parent:named_child_count() - 1)
@@ -147,7 +138,7 @@ return {
       end
       return rule
     elseif ptype == 'function_declaration' then
-      local rule = { private = not has(parent, 'pub'), decl = not parent:field('body')[1], range = parent }
+      local rule = { private = not langs.has(parent, 'pub'), decl = not parent:field('body')[1], range = parent }
       if is_file_method(parent, source) then
         rule.member, rule.lexical = true, true -- the file is a struct: called as `self.f()`
       end
