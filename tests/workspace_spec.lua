@@ -601,7 +601,7 @@ local IMPORTS = {
       ["d.cpp"] = "#include \"d.hpp\"\nvoid D::m() {}\n",
     },
     "base.hpp", 0, 27, "implementation",
-    "d.cpp:1:8 d.hpp:2:30",
+    "d.cpp:1:8",
   },
   {
     "rust: a trait method is implemented where the trait is, not by other methods of the type",

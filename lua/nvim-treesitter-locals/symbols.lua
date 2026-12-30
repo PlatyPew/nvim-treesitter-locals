@@ -3207,6 +3207,25 @@ local function implicit(idx, places, method, file)
   return any and (method and sorted(methods, file) or declared(idx, types, file)) or nil
 end
 
+--- C++ methods without the prototypes of those that have a body too.
+-- ponytail: overloads are told apart by the number of parameters; of two with as many, one without a
+-- body goes missing.
+---@param locs tsl.Location[]
+---@return tsl.Location[]
+local function without_prototypes(locs)
+  local bodies = {}
+  local function key(loc)
+    local takes = require('nvim-treesitter-locals.signature').count_of(loc)
+    return root_of(loc.group).key .. (takes and takes.total .. tostring(takes.variadic) or '')
+  end
+  for _, loc in ipairs(locs) do
+    bodies[not loc.decl and key(loc) or 0] = true
+  end
+  return vim.tbl_filter(function(loc)
+    return not (loc.decl and bodies[key(loc)])
+  end, locs)
+end
+
 --- What implements the symbol under `pos`: the `impl` blocks of a trait, every subtype of another type, or
 --- the methods of that name in the subtypes of the one a method belongs to. Without any, the symbol itself where it has a body.
 ---@param bufnr integer
@@ -3287,7 +3306,7 @@ function M.implementation(bufnr, pos, cb)
     if rust and #out == 0 then -- a trait in an inline module is a member of that
       return by_type()
     end
-    reply(sorted(out, file))
+    reply(sorted(links.pack.merge_exports and without_prototypes(out) or out, file))
   end, true)
 end
 

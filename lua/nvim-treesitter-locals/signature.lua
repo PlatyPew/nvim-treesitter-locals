@@ -47,6 +47,54 @@ local function callee_name(node)
   return node
 end
 
+---@class tsl.Count how many arguments a C++ call has, or a function takes
+---@field call boolean
+---@field total integer with those that have a default
+---@field required integer
+---@field variadic boolean
+
+--- For the call or declaration of a C++ function with its name at `node`. nil: unclear.
+---@param node TSNode?
+---@param source integer|string
+---@return tsl.Count?
+local function count(node, source)
+  local name, callee = node, nil
+  while node and not callee do
+    callee = node:field('function')[1] or node:type() == 'function_declarator' and node:field('declarator')[1]
+    if not callee then
+      node = node:parent()
+    end
+  end
+  local list = node and (node:field('arguments')[1] or node:field('parameters')[1])
+  local called = list and callee_name(callee)
+  if not called or not called:equal(name) or list:has_error() then
+    return nil
+  end
+  local out = { call = list:type() == 'argument_list', total = 0, required = 0, variadic = false }
+  for child in list:iter_children() do
+    local ctype = child:type()
+    if ctype == 'parameter_pack_expansion' then
+      return nil -- `f(args...)`
+    elseif ctype == '...' or ctype == 'variadic_parameter_declaration' then
+      out.variadic = true
+    elseif child:named() and ctype ~= 'comment' and ts.get_node_text(child, source) ~= 'void' then -- `f(void)`
+      out.total = out.total + 1
+      out.required = out.required + (ctype == 'optional_parameter_declaration' and 0 or 1)
+    end
+  end
+  return out
+end
+
+--- How many arguments the C++ function with its name at `loc` takes, read from its text.
+---@param loc tsl.Location
+---@return tsl.Count?
+function M.count_of(loc)
+  local last = math.min(loc.range and loc.range[2] or loc.row, loc.row + MAX_LINES)
+  local lines = symbols.read_lines(loc.file, loc.bufnr, loc.row, last)
+  local text = 'void ' .. table.concat(lines, '\n'):sub(loc.col + 1)
+  return count(ts.get_string_parser(text, 'cpp'):parse()[1]:root():named_descendant_for_range(0, 5, 0, 6), text)
+end
+
 --- The type a C++ variable is constructed from, for the list in `T name(1, 2)`.
 ---@param list TSNode
 ---@return TSNode?
