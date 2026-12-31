@@ -7,6 +7,7 @@ local locals = require('nvim-treesitter-locals.locals')
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
 local spaces = require('nvim-treesitter-locals.spaces')
+local short = require('nvim-treesitter-locals.ui').short
 
 local M = {}
 
@@ -4514,9 +4515,7 @@ function M.rename(bufnr, pos, new_name, cb)
               and langs.group(idx.files[path].lang) == langs.group(analysis.lang)
               and same_ns(s.ns, sym.ns, true)
             then
-              return cb(
-                ('"%s" already exists in %s'):format(new_name, vim.fn.fnamemodify(path, ':~:.'))
-              )
+              return cb(('"%s" already exists in %s'):format(new_name, short(path)))
             end
           end
         end
@@ -4527,22 +4526,13 @@ function M.rename(bufnr, pos, new_name, cb)
     for _, loc in ipairs(def and edits or {}) do
       -- (a test may be a package of its own in the same directory)
       if loc.occ.at == 'imp' or home(idx, loc.file) ~= home(idx, def.file) then
-        return cb(
-          ('"%s" is not visible in %s, which uses it'):format(
-            new_name,
-            vim.fn.fnamemodify(loc.file, ':~:.')
-          )
-        )
+        return cb(('"%s" is not visible in %s, which uses it'):format(new_name, short(loc.file)))
       end
     end
     for _, loc in ipairs(idx and edits or {}) do -- another program may write while the index is brought up to date
       local e = idx.files[loc.file]
       if e.sec and index.stamp(loc.file) ~= ('%d.%d.%d'):format(e.sec, e.nsec, e.size) then
-        return cb(
-          ('%s has changed, rename cancelled: try again'):format(
-            vim.fn.fnamemodify(loc.file, ':~:.')
-          )
-        )
+        return cb(('%s has changed, rename cancelled: try again'):format(short(loc.file)))
       end
     end
     local of_class = analysis.lang == 'cpp'
@@ -4560,7 +4550,7 @@ function M.rename(bufnr, pos, new_name, cb)
         return cb(
           ('"%s" is already used in the same scope%s'):format(
             new_name,
-            here and '' or ' in ' .. vim.fn.fnamemodify(path, ':~:.')
+            here and '' or ' in ' .. short(path)
           )
         )
       end
@@ -4881,17 +4871,13 @@ function M.rename_module(bufnr, pos, new_name, cb)
     elseif vim.fn.tolower(new_name) == vim.fn.tolower(name) then
       return cb('Only the case of the letters changes; not renaming')
     elseif (vim.uv.fs_lstat(old) or {}).type ~= 'file' then
-      return cb(
-        ('%s is a symbolic link or not on disk; not renaming'):format(
-          vim.fn.fnamemodify(old, ':~:.')
-        )
-      )
+      return cb(('%s is a symbolic link or not on disk; not renaming'):format(short(old)))
     elseif vim.uv.fs_lstat(new) or vim.fn.bufloaded(new) == 1 then
-      return cb(('%s already exists'):format(vim.fn.fnamemodify(new, ':~:.')))
+      return cb(('%s already exists'):format(short(new)))
     elseif outdated(old) then -- the rename saves the buffer
       return cb(
         ('%s may have been changed on disk by another program: keep your text with :w!, or read the file again with :e!, then try again'):format(
-          vim.fn.fnamemodify(old, ':~:.')
+          short(old)
         )
       )
     end
@@ -4901,7 +4887,7 @@ function M.rename_module(bufnr, pos, new_name, cb)
       return cb(
         ('"%s" is already imported, as something else, in %s'):format(
           new_name,
-          vim.fn.fnamemodify(res.captured[1], ':~:.')
+          short(res.captured[1])
         )
       )
     elseif
