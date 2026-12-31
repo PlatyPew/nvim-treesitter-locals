@@ -246,7 +246,7 @@ local BEGINS = langs.set('namespace class struct union enum template using typed
 
 --- Whether `head`, the text behind the last statement, is a declaration that ends in the name it declares.
 local function declares(head)
-  head = head:gsub('/%*.-%*/', ' '):gsub('//[^\n]*', ' '):gsub('%f[^\n]%s*#[^\n]*', ' '):gsub('%f[%w_][%w_]+:%f[^:]', ' '):gsub('%b[]', '')
+  head = head:gsub('/%*.-%*/', ' '):gsub('//[^\n]*', ' '):gsub('%f[^\n%z]%s*#[^\n]*', ' '):gsub('%f[%w_][%w_]+:%f[^:]', ' '):gsub('%b[]', '')
   local before, name = head:match('^(.*[^%w_])([%a_][%w_]*)%s*$')
   if not name or not name:find('%l') or PRIMITIVE[name] or PREFIX[name] or before:find('[="\']') then
     return false
@@ -259,6 +259,49 @@ local function declares(head)
     typed = typed or word:find('%l') ~= nil and not PREFIX[word]
   end
   return typed
+end
+
+--- What to put for which byte of `text` for the grammar to read it, see `readable`.
+---@param text string
+---@param shift integer added to the bytes
+---@param put table<integer, string>
+local function repair(text, shift, put)
+  for at, args, stop, sign in text:gmatch('%s()%u[%u%d_]+()%b()%s*()([;=])') do
+    local s, gap = text:sub(math.max(at - 100, 1), at - 1):match('()[%w_%]](%s+)$')
+    s = s and at - #gap - 1
+    local blank = s and gap:find('[ \t][^ \t]*$')
+    local value = text:match('^%(%s*()=%s*[^{%s]', args)
+    local list = sign == '=' and text:find('^%s*[={]', stop + 1) or not value and text:find('^%(%s*=', args)
+    local from = s and s > 300 and text:find('\n', s - 300, true) or 1
+    if blank and not list and declares((text:sub(from, s):gsub('^.*[;{}]', ''))) then
+      put[shift + at - #gap + blank - 1] = '='
+      put[shift + (value or stop)] = value and ' ' or sign == '=' and '+' or sign
+      local call = text:sub(math.max(s - 100, 1), s):match('%)([ \t]+[%w_]+)$')
+      if call then -- `Map(int, int) name INIT( = 0);`
+        put[shift + s - #call + 1] = ';'
+      end
+    end
+  end
+  for e in text:gmatch('()%(%*%s*[%w_]+%s*%)%s*%(') do
+    local s, words = text:sub(math.max(e - 60, 1), e - 1):match('%f[%w_]%u[%u%d_]+%s+()(%l[%w_ ]*)$')
+    if s and #words > 3 and vim.iter(words:gmatch('%S+')):all(function(word)
+      return PRIMITIVE[word]
+    end) then
+      for i = 1, #words do
+        put[shift + e - #words + i - 1] = i < 5 and ('long'):sub(i, i) or ' '
+      end
+    end
+  end
+  for from, stop in text:gmatch('%f[^\n%z][ \t]*()%u[%u%d_]+()[ \t]*%f[\r\n]') do
+    local at, before = stop, text:sub(math.max(from - 300, 1), from - 1):gsub('//[^\n]*', '')
+    repeat -- over comments
+      local start = at
+      at = text:match('^%s*//[^\n]*()', at) or text:match('^%s*/%*.-%*/()', at) or at
+    until at == start
+    if BEGINS[text:match('^%s*(%l+)', at)] and (before:find('[;{}]%s*$') or not before:find('%S') or before:find('%f[^\n%z]%s*#[^\n]*%s*$')) then
+      put[shift + stop] = ';' .. text:sub(stop, stop)
+    end
+  end
 end
 
 local last = {} -- the last answer of `readable`: files are asked for several times
@@ -278,41 +321,19 @@ local function readable(root, text, lang)
     return last.root
   end
   local put = {} ---@type table<integer, string> by byte
-  for at, args, stop, sign in text:gmatch('%s()%u[%u%d_]+()%b()%s*()([;=])') do
-    local s, gap = text:sub(math.max(at - 100, 1), at - 1):match('()[%w_%]](%s+)$')
-    s = s and at - #gap - 1
-    local blank = s and gap:find('[ \t][^ \t]*$')
-    local value = text:match('^%(%s*()=%s*[^{%s]', args)
-    local list = sign == '=' and text:find('^%s*[={]', stop + 1) or not value and text:find('^%(%s*=', args)
-    local from = s and s > 300 and text:find('\n', s - 300, true) or 1
-    if blank and not list and declares((text:sub(from, s):gsub('^.*[;{}]', ''))) then
-      put[at - #gap + blank - 1] = '='
-      put[value or stop] = value and ' ' or sign == '=' and '+' or sign
-      local call = text:sub(math.max(s - 100, 1), s):match('%)([ \t]+[%w_]+)$')
-      if call then -- `Map(int, int) name INIT( = 0);`
-        put[s - #call + 1] = ';'
-      end
+  local from, before -- of what is wrong at the top level, with what stands before it
+  for child in root:iter_children() do
+    local start, stop = select(3, child:start()) + 1, select(3, child:end_())
+    if child:has_error() then
+      from = from or before or start
+    elseif from then
+      repair(text:sub(from, stop), from - 1, put)
+      from = nil
     end
+    before = start
   end
-  for e in text:gmatch('()%(%*%s*[%w_]+%s*%)%s*%(') do
-    local s, words = text:sub(math.max(e - 60, 1), e - 1):match('%f[%w_]%u[%u%d_]+%s+()(%l[%w_ ]*)$')
-    if s and #words > 3 and vim.iter(words:gmatch('%S+')):all(function(word)
-      return PRIMITIVE[word]
-    end) then
-      for i = 1, #words do
-        put[e - #words + i - 1] = i < 5 and ('long'):sub(i, i) or ' '
-      end
-    end
-  end
-  for from, stop in text:gmatch('%f[^\n%z][ \t]*()%u[%u%d_]+()[ \t]*%f[\r\n]') do
-    local at, before = stop, text:sub(math.max(from - 300, 1), from - 1):gsub('//[^\n]*', '')
-    repeat -- over comments
-      local start = at
-      at = text:match('^%s*//[^\n]*()', at) or text:match('^%s*/%*.-%*/()', at) or at
-    until at == start
-    if BEGINS[text:match('^%s*(%l+)', at)] and (before:find('[;{}]%s*$') or before:find('%f[^\n%z]%s*#[^\n]*%s*$')) then
-      put[stop] = ';' .. text:sub(stop, stop)
-    end
+  if from then
+    repair(text:sub(from), from - 1, put)
   end
   local places = vim.tbl_keys(put)
   last = { own = root, text = text, root = root }
@@ -320,7 +341,8 @@ local function readable(root, text, lang)
     return root
   end
   table.sort(places)
-  local tree, parts, from, added, row, start = root:tree(), {}, 1, {}, 0, 1
+  local tree, parts, added, row, start = root:tree(), {}, {}, 0, 1
+  from = 1
   local few = #places < 50 -- each edit costs, all of the file at some point less
   for _, at in ipairs(places) do
     vim.list_extend(parts, { text:sub(from, at - 1), put[at] })
