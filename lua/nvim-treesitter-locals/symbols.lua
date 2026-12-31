@@ -716,6 +716,15 @@ local function root_of(group)
   return group
 end
 
+--- Make `a` part of `b`: they are only declared when both are.
+local function join(a, b)
+  a, b = root_of(a), root_of(b)
+  if a ~= b then
+    b.decl = a.decl and b.decl
+    a.joined = b
+  end
+end
+
 ---@param idx tsl.Index
 ---@param loc tsl.Location
 ---@param pack tsl.Pack
@@ -882,10 +891,8 @@ function Links.new(idx, name, all, pack)
         for _, other in ipairs(self:owner_places(group)) do
           local target = self.groups[home(idx, other.file) .. '\0' .. (other.name or '')]
           target = target and root_of(target)
-          if target and target ~= root_of(group) and (not path or target.decl or group.decl) then
-            local all_decl = target.decl and root_of(group).decl
-            root_of(group).joined = target
-            target.decl = all_decl
+          if target and (not path or target.decl or group.decl) then
+            join(group, target)
           end
         end
       end
@@ -894,8 +901,8 @@ function Links.new(idx, name, all, pack)
   for key, group in pairs(self.groups) do -- a stub of Python, and the module next to it
     local file = group.file and group.file:match('^(.*%.py)i$')
     local target = file and self.groups[file .. key:sub(#group.file + 1)]
-    if target and root_of(target) ~= root_of(group) then
-      root_of(group).joined = root_of(target)
+    if target then
+      join(group, target)
     end
   end
   if self.spaced then
@@ -904,10 +911,7 @@ function Links.new(idx, name, all, pack)
   local shared = pack.merge_exports and self.groups['\1']
   for _, loc in ipairs(shared and shared.defs or {}) do
     for group in pairs(self:spaceless(loc.file)) do
-      if group ~= root_of(shared) then
-        root_of(shared).decl = root_of(shared).decl and group.decl
-        group.joined = root_of(shared)
-      end
+      join(group, shared)
     end
   end
   if shared and shared.decl and not shared.joined then
@@ -931,8 +935,8 @@ function Links.new(idx, name, all, pack)
           for _, place in ipairs((locate(idx, loc.file, i))) do
             local target = place.name and self:at(place)
             met = met or target ~= nil
-            if target and target ~= root_of(group) then
-              root_of(group).joined = target
+            if target then
+              join(group, target)
             end
           end
           group.split = group.split or not met
@@ -975,9 +979,7 @@ function Links:join_paths()
     local modules = self:called(path:match('[^.]*$'), nil, path)
     local target = next(modules, next(modules)) == nil and next(modules) or root_of(groups[1])
     for _, group in ipairs(groups) do
-      if root_of(group) ~= target then
-        root_of(group).joined = target
-      end
+      join(group, target)
     end
   end
 end
@@ -1066,13 +1068,6 @@ end
 --- a definition includes (`namespace app { class Logger; }`) is that of the only one there is.
 function Links:join_spaces()
   local by_path = {} ---@type table<string, tsl.Group[]>
-  local function join(a, b)
-    a, b = root_of(a), root_of(b)
-    if a ~= b then
-      b.decl = a.decl and b.decl
-      a.joined = b
-    end
-  end
   for key, group in pairs(self.groups) do
     local public = group.private and group.decl and self.groups[(key:gsub('\3$', ''))]
     if public and public ~= group then
