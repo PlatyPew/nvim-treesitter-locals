@@ -112,12 +112,12 @@ end
 
 --- The folder whose files can be typed at `pos`, in the string of an import in a script: `../a/` in `from '../a/|`.
 -- ponytail: nothing behind a `-` or `.` in a name (`./my-f|`): only the word at the cursor is replaced
----@return string?
+---@return string?, integer? col of the quote
 local function folder_at(bufnr, pos, lang)
   local line = langs.group(lang) == 'ecma' and api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''
   local head, path = line:sub(1, pos[2]):match('^(.*)["\'](%.%.?/[^"\']*)$')
   local import = head and (head:find('%f[%w_$]from%s*$') or head:find('%f[%w_$]import%s*%(?%s*$') or head:find('%f[%w_$]require%s*%(%s*$'))
-  return import and path:match('^(.*/)[%w_\128-\255]*$') or nil
+  return import and path:match('^(.*/)[%w_\128-\255]*$') or nil, head and #head
 end
 
 --- The files and folders in `folder`, as an import in `file` names them.
@@ -238,10 +238,18 @@ function M.complete(bufnr, pos, cb, dropped)
   if not parser then
     return cb({}, false)
   end
-  parser:parse() -- `in_text` reads the tree
+  parser:parse() -- the tree is read below
   local prefix, sep, recv, first = context(bufnr, pos, parser:lang())
-  local folder = prefix and folder_at(bufnr, pos, parser:lang())
+  local folder, quote
+  if prefix then
+    folder, quote = folder_at(bufnr, pos, parser:lang())
+  end
   if folder then
+    -- a comment, or a string around this one, starts further left; one that is not closed is an error
+    local node = parser:named_node_for_range({ pos[1], quote, pos[1], quote + 1 })
+    if not node or node:type() ~= 'string' and node:type() ~= 'ERROR' then
+      return cb({}, false)
+    end
     return cb(files_in(index.path(bufnr), folder, prefix), false)
   elseif not prefix or in_text(bufnr, pos) then
     return cb({}, false)

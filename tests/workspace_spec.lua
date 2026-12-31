@@ -1963,6 +1963,11 @@ describe('workspace', function()
     assert.equals('inner other x.css', offered('sib/other.d.ts', '', 'sib/inner/x.ts', '', 'sib/main.ts', "import a from './|';\n"))
     assert.equals('main', offered('sib/inner/x.ts', "const a = require('../ma|');\n"))
     assert.equals('', offered('sib/inner/x.ts', "const a = f('../ma|');\n"))
+    assert.equals('main', offered('sib/inner/x.ts', "const b = 1;\nimport a from '../ma|\nconst c = `${1}`;\n"))
+    assert.equals('main', offered('sib/inner/x.ts', "const a = `${require('../ma|')}`;\n"))
+    for _, text in ipairs({ "// taken from '../ma|'", "/* from '../ma| */", "const a = `from '../ma|'`;", "const a = \"from '../ma|'\";" }) do
+      assert.equals('', offered('sib/inner/x.ts', text .. '\n'))
+    end
 
     vim.fn.writefile({ 'export function deep() {}', 'export type Deeper = string;' }, root .. '/deep.ts')
     vim.fn.writefile({ 'export const side = 1' }, root .. '/side.ts')
