@@ -693,6 +693,13 @@ function Links.new(idx, name, all, pack)
       end
     end
   end
+  for key, group in pairs(self.groups) do -- a stub of Python, and the module next to it
+    local file = group.file and group.file:match('^(.*%.py)i$')
+    local target = file and self.groups[file .. key:sub(#group.file + 1)]
+    if target and root_of(target) ~= root_of(group) then
+      root_of(group).joined = root_of(target)
+    end
+  end
   local spaces = {} ---@type table<string, tsl.Group> namespaces in a namespace, which every file may open again
   for _, group in pairs(self.groups) do
     local inner = pack.merge_exports and group.member and not group.private and vim.iter(group.defs):all(function(loc)

@@ -448,6 +448,19 @@ local IMPORTS = {
     "a.js:0:16 c.js:0:9 c.js:1:0",
   },
   {
+    "python: a stub declares what the module next to it defines, however others reach that",
+    {
+      ["pkg/__init__.py"] = "from .impl import run, C\n",
+      ["pkg/__init__.pyi"] = "from .impl import run as run, C as C\n",
+      ["pkg/impl.py"] = "def run(x): pass\nclass C:\n    def go(self): self.go()\n",
+      ["pkg/impl.pyi"] = "def run(x: int) -> None: ...\nclass C:\n    def go(self) -> None: ...\n",
+      ["use.py"] = "import pkg as p\np.run(1)\np.C.go()\n",
+      ["other.py"] = "def run(x): pass\n",
+    },
+    "pkg/impl.py", 0, 4, "references",
+    "__init__.py:0:18 __init__.pyi:0:18 __init__.pyi:0:25 impl.py:0:4 impl.pyi:0:4 use.py:1:2",
+  },
+  {
     "python: a name nothing in the file binds is the builtin, not another file's definition",
     {
       ["s.py"] = "def len(x):\n    pass\n",
