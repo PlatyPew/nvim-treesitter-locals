@@ -1749,6 +1749,16 @@ describe('workspace', function()
     assert.equals('function line(a, b)', sig and sig.label)
   end)
 
+  it('shows the signature of a function that the file also defines as another name', function()
+    project({
+      ['plat.h'] = 'void m_free(void *ptr);\n',
+      ['plat.c'] = '#include "plat.h"\nvoid m_free(void *ptr) { }\n',
+      ['a.c'] = '#if defined(P)\n#include "plat.h"\n#else\n#define m_free free\n#endif\nvoid f(void *p) {\n    m_free(\n}\n',
+    })
+    local sig = await(require('nvim-treesitter-locals.signature').signature, open('a.c'), { 6, 11 })
+    assert.equals('void m_free(void *ptr)', sig and sig.label)
+  end)
+
   it('completes visible names, members and workspace exports', function()
     local completion = require('nvim-treesitter-locals.completion')
     -- put `text` on a new line `row`, complete at its end: 'label/kind/rank ...'

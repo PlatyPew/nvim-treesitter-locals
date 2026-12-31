@@ -394,7 +394,7 @@ function M.signature(bufnr, pos, cb)
   for _, import in ipairs(analysis.imports) do
     call.imports[import.name or ''] = true
   end
-  symbols.definition(bufnr, call.name, function(locs)
+  symbols.definition(bufnr, call.name, function(locs, decls)
     local best, score
     local function consider(loc, constructor)
       local sig, variadic = describe(loc, call, bufnr, constructor)
@@ -432,6 +432,8 @@ function M.signature(bufnr, pos, cb)
       end, analysis)
     end
     construct(best and {} or locs, function()
+      -- only the header has it: `#define m_free free` stands for it where that is not included
+      vim.iter(not best and decls or {}):each(consider)
       cb(best)
     end)
   end, true, true, analysis)
