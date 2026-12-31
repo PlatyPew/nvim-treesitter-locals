@@ -2106,11 +2106,14 @@ describe('imports', function()
     project({
       ['l.zig'] = 'pub const Node = struct { v: i32 };\npub fn add(a: i32) i32 {\n    return a;\n}\n',
       ['m.zig'] = 'const Node = l.Node;\nconst add = l.add;\nconst l = @import("l.zig");\nvar a: Node = undefined;\nconst n = add(1);\nvar add2 = l.add;\nconst x: l.Node = a;\n',
+      ['r.zig'] = 'pub const Node = l.Node;\nconst l = @import("l.zig");\nconst add = l.;\n',
+      ['u.zig'] = 'const r = @import("r.zig");\nconst n = r.;\n',
     })
     for _, case in ipairs({
       { 'm.zig', 3, 7, 'definition', 'l.zig:0:10' },
       { 'm.zig', 3, 7, 'declaration', 'm.zig:0:6' },
       { 'm.zig', 6, 6, 'definition', 'm.zig:6:6' },
+      { 'r.zig', 2, 6, 'definition', 'r.zig:2:6' }, -- not finished
       { 'l.zig', 1, 7, 'references', 'l.zig:1:7 m.zig:1:14 m.zig:1:6 m.zig:4:10 m.zig:5:13' },
       { 'm.zig', 4, 10, 'references', 'l.zig:1:7 m.zig:1:14 m.zig:1:6 m.zig:4:10 m.zig:5:13' },
     }) do
@@ -2120,6 +2123,10 @@ describe('imports', function()
     local _, locs, skipped = await(symbols.rename, open('l.zig'), { 1, 7 }, 'sum')
     assert.equals('l.zig:1:7 m.zig:1:14 m.zig:1:6 m.zig:4:10 m.zig:5:13', fmt(locs))
     assert.equals(0, skipped)
+    -- what it exports again is still a name of the file
+    assert.equals('r.zig:0:10 r.zig:2:6', fmt(symbols.document(open('r.zig'))))
+    local items = await(require('nvim-treesitter-locals.completion').complete, open('u.zig'), { 1, 12 })
+    assert.equals('Node', items[1] and items[1].label)
   end)
 
   it('renames a method with its overrides and implementations, or none of them', function()

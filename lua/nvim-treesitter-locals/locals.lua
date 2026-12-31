@@ -1089,7 +1089,9 @@ function M.analyze(root, source, lang, part)
       end)
       if from and not from.item and own and #own.sym.defs == 1 then
         import.path = from.path
-        own.sym.kind, own.sym.vis = 'import', 'extern'
+        if own.sym.vis == 'file' then -- (else `pub`: the file offers it to others)
+          own.sym.kind, own.sym.vis = 'import', 'extern'
+        end
         imports[#imports + 1] = import
       end
     end
