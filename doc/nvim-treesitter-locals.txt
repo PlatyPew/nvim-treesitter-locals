@@ -114,6 +114,14 @@ completion in other files may lack its latest names. What you ask for with a key
 works as in any other buffer, except completion, which looks the same as one
 that comes up by itself.
 
+With |vim.pack| and no other plugin, parsers included: >lua
+    vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })
+    require("nvim-treesitter-locals").setup({
+      parsers = true,
+      lsp = true,
+      cross_file = true,
+    })
+<
 Unused names                                   *nvim-treesitter-locals-unused*
 
 With `unused = true`, the names of local variables and imports that nothing
@@ -140,14 +148,6 @@ uses are faded with |TSUnused|. There are no diagnostics, signs or messages.
   nor an import that may be a trait or stands in a file that calls a macro
   which is neither its own nor a common one of the standard library.
 
-With |vim.pack| and no other plugin, parsers included: >lua
-    vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })
-    require("nvim-treesitter-locals").setup({
-      parsers = true,
-      lsp = true,
-      cross_file = true,
-    })
-<
 Prebuilt parsers                              *nvim-treesitter-locals-parsers*
 
 With `parsers = true`, opening a C++, Go, Java, JavaScript, Python, Rust, TSX,
