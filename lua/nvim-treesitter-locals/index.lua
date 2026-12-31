@@ -20,6 +20,7 @@ local M = {}
 ---@field imports tsl.Import[]
 ---@field exports? table<string, true> see tsl.Analysis
 ---@field bases table<string, tsl.Bases>
+---@field spaces? tsl.Space[] see tsl.Analysis
 ---@field sec? integer mtime the entry was built from (absent: built from a buffer)
 ---@field nsec? integer
 ---@field size? integer
@@ -41,6 +42,7 @@ local M = {}
 ---@field used? integer when it was last asked for
 ---@field freed? boolean its files are to be loaded again (see M.release)
 ---@field under? tsl.Index the one that this one stands in for, see M.with
+---@field spaces? tsl.Spaces the last one, see spaces.lua
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 M.STD = langs.set('std core alloc') -- the crates that come with Rust
@@ -242,7 +244,7 @@ function M.shared(sym, path, lang)
 end
 
 local KEPT = {
-  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot', 'loose', 'virtual', 'sets',
+  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot', 'loose', 'virtual', 'sets', 'top',
 }
 
 --- The index entry for an analysis: its workspace-relevant part, detached from it.
@@ -302,6 +304,7 @@ function M.entry(analysis, path, attached)
     imports = analysis.imports,
     exports = analysis.exports,
     bases = analysis.bases,
+    spaces = analysis.spaces,
   }
 end
 
@@ -469,7 +472,7 @@ local has_buffer, strbuf = pcall(require, 'string.buffer')
 -- Field names, stored as numbers. A change here needs a new VERSION, too.
 local CODEC = { dict = vim.list_extend({
   'names', 'owners', 'pack', 'lang', 'funcs', 'imports', 'exports', 'bases', 'sec', 'nsec', 'size', 'name', 'vis', 'module', 'scope', 'defs', 'refs',
-  'path', 'item', 'alias', 'star', 'tail', 'as', 'pos', 'path_pos', 'angled',
+  'path', 'item', 'alias', 'star', 'tail', 'as', 'pos', 'path_pos', 'angled', 'spaces',
 }, KEPT) }
 
 ---@return string

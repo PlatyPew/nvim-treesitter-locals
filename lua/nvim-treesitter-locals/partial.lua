@@ -441,6 +441,14 @@ function M.analyze(bufnr, root, text, lang, row, col)
     end
   end
   analysis.bases = vim.tbl_extend('keep', analysis.bases, whole.analysis.bases)
+  local spaces, move = analysis.spaces or {}, last - was
+  for _, space in ipairs(whole.analysis.spaces or {}) do
+    if space[1] < first or space[1] > was then
+      local by = space[1] < first and 0 or move
+      spaces[#spaces + 1] = { space[1] + by, space[2], space[3] + by, space[4], space[5], space[6] }
+    end
+  end
+  analysis.spaces = spaces[1] and locals.sort(spaces)
   return analysis
 end
 

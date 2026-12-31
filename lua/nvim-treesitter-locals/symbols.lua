@@ -6,6 +6,7 @@ local api = vim.api
 local locals = require('nvim-treesitter-locals.locals')
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
+local spaces = require('nvim-treesitter-locals.spaces')
 
 local M = {}
 
@@ -241,22 +242,6 @@ local function is_namespace(idx, file, name)
   end)
 end
 
---- Where the namespace `name` of `file` stands: `a::b` for the `b` in `namespace a { namespace b {} }`. nil when it is
---- none, or in several others.
----@return string?
-local function space_path(idx, file, name)
-  local sym = is_namespace(idx, file, name) and defined(idx, file, name)
-  if not sym or sym.vis == 'export' then
-    return sym and name or nil
-  end
-  local around = sym.defs[1].recv
-  local one = around and around ~= name and vim.iter(sym.defs):all(function(def)
-    return def.recv == around
-  end)
-  local path = one and space_path(idx, file, around)
-  return path and path .. '::' .. name or nil
-end
-
 --- Whether members of something called `name` are defined in `file`.
 local function owns(idx, file, name)
   local paths = idx.owners[name] or {}
@@ -353,7 +338,7 @@ end
 local function included(idx, file, name, all)
   idx.links = idx.links or {}
   local links = idx.links
-  links.includes, links.special = links.includes or {}, links.special or {}
+  links.special = links.special or {}
   if links.special[name] and not all then
     return nil
   end
@@ -370,17 +355,7 @@ local function included(idx, file, name, all)
         places[#places + 1] = { file = at, name = name }
       end
       if all or not has then
-        local paths = links.includes[at]
-        if not paths then
-          paths = { using = {} }
-          for _, import in ipairs(idx.files[at].imports) do
-            paths.using[import.name or 0] = true
-            for path in pairs(not import.name and index.resolve(idx, at, import.path) or {}) do
-              paths[#paths + 1] = path
-            end
-          end
-          links.includes[at] = paths
-        end
+        local paths = spaces.includes(idx, at)
         if paths.using[name] or not all and at ~= file and owners[at] then
           links.special[name] = links.special[name] or not all
           return nil
@@ -573,6 +548,7 @@ end)
 ---@field defs tsl.Location[]
 ---@field decl boolean nothing but declarations
 ---@field private? boolean
+---@field space? string C++: path of the namespace it is in, see `spaces.around`
 ---@field cpp_only? boolean in a namespace: see `Links:spaceless`
 ---@field split? boolean top-level names: an import that leads elsewhere binds the name too
 ---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
@@ -585,6 +561,7 @@ end)
 ---@class tsl.Links the groups of one name, and what its references are bound to
 ---@field groups table<string, tsl.Group>
 ---@field by_home table<string, tsl.Group[]> groups of members by the file or directory they are in
+---@field spaced? boolean some of them are in a namespace (C++)
 ---@field embedded table<tsl.Group, true> types that are also members (see tsl.RefRule.embed)
 local Links = {}
 Links.__index = Links
@@ -601,7 +578,12 @@ end
 ---@param pack tsl.Pack
 local function group_key(idx, loc, pack)
   if loc.vis == 'member' then
-    return home(idx, loc.file) .. '\0' .. (loc.occ.own or loc.recv or '')
+    local key = home(idx, loc.file) .. '\0' .. (loc.occ.own or loc.recv or '')
+    local path, hidden = nil, nil
+    if loc.def then
+      path, hidden = spaces.around(idx, loc.file, loc.name, loc.occ, loc.kind)
+    end
+    return path and key .. '\2' .. path .. ((loc.occ.private or hidden) and '\3' or '') or key
   end
   return (pack.merge_exports and loc.vis ~= 'file' and '' or home(idx, loc.file)) .. '\1'
 end
@@ -637,8 +619,10 @@ function Links.new(idx, name, all, pack)
         module = loc.sym.module,
         defs = {},
         decl = true,
-        private = loc.occ.private,
+        private = loc.occ.private or key:find('\3', 1, true) ~= nil or nil,
+        space = key:match('\2([^\3]*)'),
       }
+      self.spaced = self.spaced or group.space ~= nil
       self.groups[key] = group
       self.private = self.private or group.private
       if member then
@@ -680,7 +664,7 @@ function Links.new(idx, name, all, pack)
   end
   -- join members whose owner is declared in another file, and declarations with what they declare
   for _, group in pairs(self.groups) do
-    if group.member and group.owner and group.owner ~= '' and not group.own then
+    if group.member and group.owner and group.owner ~= '' and not group.own and not group.space then
       local _, path = defined(idx, group.file, group.owner)
       if not path or group.decl or pack.merge_exports then
         for _, other in ipairs(self:owner_places(group)) do
@@ -702,16 +686,8 @@ function Links.new(idx, name, all, pack)
       root_of(group).joined = root_of(target)
     end
   end
-  local spaces = {} ---@type table<string, tsl.Group> namespaces in a namespace, which every file may open again
-  for _, group in pairs(self.groups) do
-    local inner = pack.merge_exports and group.member and not group.private and vim.iter(group.defs):all(function(loc)
-      return loc.kind == 'namespace'
-    end)
-    local path = inner and space_path(idx, group.file, group.owner)
-    if path then
-      spaces[path] = root_of(spaces[path] or group)
-      root_of(group).joined = root_of(group) ~= spaces[path] and spaces[path] or nil
-    end
+  if self.spaced then
+    self:join_spaces()
   end
   local shared = pack.merge_exports and self.groups['\1']
   for _, loc in ipairs(shared and shared.defs or {}) do
@@ -732,9 +708,7 @@ function Links.new(idx, name, all, pack)
     shared.joined = #bodies == 1 and bodies[1] or nil
   end
   for _, group in pairs(self.groups) do
-    if group.member and group.decl and not group.joined and pack.merge_exports and is_namespace(idx, group.file, group.owner) then
-      self:join_forward(group)
-    elseif not group.member then
+    if not group.member then
       -- `try: from fast import f / except ImportError: f = None`: both are the `f` of this file
       for _, loc in ipairs(group.defs) do
         for _, i in ipairs(loc.sym.imports or {}) do
@@ -823,21 +797,159 @@ function Links:sees(file)
   return self.memo[key]
 end
 
---- Join a declaration in a namespace (`namespace app { class Logger; }`) with the one definition in a
---- namespace of that name: the file need not include it.
-function Links:join_forward(group)
-  local target
-  for _, other in pairs(self.groups) do
-    other = root_of(other)
-    if other ~= target and other.owner == group.owner and not other.decl and is_namespace(self.idx, other.file, other.owner) then
-      if target then
-        group.loose = true -- one of several
-        return
-      end
-      target = other
+--- Join what is defined in the same namespace, in files of which one includes the other. A declaration no file with
+--- a definition includes (`namespace app { class Logger; }`) is that of the only one there is.
+function Links:join_spaces()
+  local by_path = {} ---@type table<string, tsl.Group[]>
+  local function join(a, b)
+    a, b = root_of(a), root_of(b)
+    if a ~= b then
+      b.decl = a.decl and b.decl
+      a.joined = b
     end
   end
-  group.joined = target
+  for key, group in pairs(self.groups) do
+    local public = group.private and group.decl and self.groups[(key:gsub('\3$', ''))]
+    if public and public ~= group then
+      join(group, public) -- `static int f();` in front of `int f() {}`
+    elseif group.space and not group.private then
+      by_path[group.space] = by_path[group.space] or {}
+      table.insert(by_path[group.space], group)
+    end
+  end
+  for _, groups in pairs(by_path) do
+    local inner = groups[2] and vim.iter(groups):all(function(group) -- a namespace, which every file may open again
+      return group.defs[1].kind == 'namespace'
+    end)
+    for _, group in ipairs(groups[2] and groups or {}) do
+      local sees = not inner and spaces.seen(self.idx, group.file)
+      for _, other in ipairs(groups) do
+        if not sees or sees[other.file] then
+          join(group, other)
+        end
+      end
+    end
+    local target, several = nil, false
+    for _, group in ipairs(groups) do
+      group = root_of(group)
+      several = several or target ~= nil and not group.decl and group ~= target
+      target = not group.decl and group or target
+    end
+    for _, group in ipairs(target and groups or {}) do
+      if root_of(group).decl then
+        if several then
+          group.loose = true -- of one of them
+        else
+          join(group, target)
+        end
+      end
+    end
+  end
+end
+
+--- Whether the name may be in the namespace `path`, which does not have it: when a macro in front of a definition
+--- opens a namespace, the path of that is too short.
+---@param path string
+function Links:unseen(path)
+  return not (path .. '::'):find('^std::') and vim.iter(self.groups):any(function(_, group)
+    local at = group.space or not group.member and ''
+    return at and (vim.startswith(path, at) or at:match('[^:]*$') == path:match('[^:]*$'))
+  end)
+end
+
+--- What there is of the name in the namespace `path` for `file`, for `spaces.look`.
+---@param own? boolean leave out what a `using` declaration brings there
+---@return tsl.Hit[]
+function Links:held(file, path, own)
+  if not self.memo.held then
+    self.memo.held = {}
+    for _, group in pairs(self.groups) do
+      local at = group.space or not group.member and ''
+      if at then
+        self.memo.held[at] = self.memo.held[at] or {}
+        table.insert(self.memo.held[at], group)
+      end
+    end
+  end
+  local out, has = {}, {}
+  for _, group in ipairs(self.memo.held[path] or {}) do
+    local files = {}
+    for _, loc in ipairs(group.defs) do
+      files[loc.file], has[loc.file] = true, true
+    end
+    if group.file == nil or not (group.private or path == '') or group.file == file or spaces.seen(self.idx, file)[group.file] then
+      out[#out + 1] = { to = root_of(group), files = files }
+    end
+  end
+  for _, using in ipairs(not own and spaces.of(self.idx).usings[self.name] or {}) do
+    if using.space == path then
+      local to, why = spaces.target(self.idx, using)
+      local held = to and self:held(using.file, to, true) or {}
+      for _, hit in ipairs(held) do
+        out[#out + 1] = { to = hit.to, files = { [using.file] = true }, using = using }
+      end
+      if #held == 0 then -- `using std::f;`, or something the parser did not see
+        local either = has[using.file] or nil -- `#if A`, `using std::f;`, `#else`, `int f() {}`, unless it is in a function
+        local missing = to and self:unseen(to) or why == 'doubt'
+        out[#out + 1] = { why = missing and 'doubt' or 'other', at = to, files = { [using.file] = true }, using = using, either = either }
+      end
+    end
+  end
+  return out
+end
+
+--- What a use in C++ is bound to, as `resolve` says it, when that is in a namespace. nil: nothing that has to do
+--- with one.
+---@return 'bound'|'doubt'|'none'|nil, table<tsl.Group, true>|string|nil
+function Links:in_space(loc)
+  local idx, file, occ = self.idx, loc.file, loc.occ
+  local way = spaces.way(idx, file, self.name, occ, loc.vis)
+  if way.how == 'other' or way.how == 'doubt' then
+    return way.how == 'doubt' and 'doubt' or nil
+  end
+  local function has(path)
+    return self:held(file, path)
+  end
+  local hits, unclear
+  if way.names then
+    local path, why = spaces.resolve(idx, file, occ.row, way.space, way.names, way.top)
+    if not path then
+      return why == 'doubt' and why or nil
+    end
+    hits = spaces.within(idx, file, path, has)
+    if #hits == 0 then
+      if self:unseen(path) then
+        return 'doubt'
+      end
+      return 'none', 'free\0' .. path
+    end
+  else
+    for owner in (occ.self or ''):gmatch('%S+') do
+      if not way.inside[owner] and self:member(file, owner) then
+        return nil -- of the class around it
+      end
+    end
+    hits, unclear = spaces.look(idx, file, occ.row, way.top and '' or way.space, has)
+    if #hits == 0 then
+      return unclear and 'doubt' or nil
+    end
+  end
+  local found, other, outside = {}, false, nil
+  for _, hit in ipairs(hits) do
+    if hit.to then
+      found[hit.to] = true
+    elseif hit.near or not hit.either then
+      if hit.why == 'doubt' then
+        return 'doubt'
+      end
+      other, outside = true, hit.at
+    end
+  end
+  if next(found) then
+    return other and 'doubt' or 'bound', found
+  elseif outside or loc.vis ~= 'extern' then
+    return 'none', 'free' .. (outside and '\0' .. outside or '')
+  end
 end
 
 --- Where else the owner of `group` is declared.
@@ -999,7 +1111,7 @@ function Links:candidates(loc, how)
   local out, count, unlikely = {}, 0, false
   for _, group in pairs(self.groups) do
     local fits = group.member == member or (loc.occ.self or self.pack.merge_exports) and group.member or member and self.embedded[group] or file and not group.private
-    local space = value and group.member and is_namespace(self.idx, group.file, group.owner or '')
+    local space = value and group.member and (group.space ~= nil or is_namespace(self.idx, group.file, group.owner or ''))
     -- `text.compare(x)`: never one of a namespace, but in TypeScript a value can be one (`const d = ns`)
     fits = fits and not (space and langs.group(self.idx.files[loc.file].lang) ~= 'ecma')
     if fits and not (group.private and group.file ~= loc.file) then
@@ -1065,6 +1177,12 @@ function Links:resolve(loc)
     end
   end
 
+  if self.spaced and idx.files[file].lang == 'cpp' then
+    local how, res = self:in_space(loc)
+    if how then
+      return how, res
+    end
+  end
   if occ.imp and not (sym.imports and #sym.imports > 1) then
     imported(occ.imp)
   elseif sym.imports and (loc.vis == 'extern' or not vim.iter(sym.defs):any(real)) then
@@ -1465,6 +1583,7 @@ function Links:bind(loc)
   local key = table.concat({
     loc.file, loc.vis, occ.at or '', occ.own or '', loc.recv or '', occ.self or '', occ.imp or '', occ.lex and 'x' or '', occ.ns or loc.sym.ns or '',
     occ.deep and (self.pack.this and occ.row .. ':' .. occ.col or 'd') or '', table.concat(occ.via or {}, ','), table.concat(loc.vis ~= 'member' and loc.sym.imports or {}, ','),
+    self.spaced and self.idx.files[loc.file].lang == 'cpp' and spaces.way(self.idx, loc.file, loc.name, occ, loc.vis).key or '',
   }, '\0')
   local hit = self.memo[key]
   if not hit then
@@ -2775,8 +2894,12 @@ local function left_behind(links, weak)
     for _, target in ipairs(group.member and not links.targets[root_of(group)] and targets or {}) do
       -- (`e.name = v` on a local `e` of unknown type)
       local open = anonymous(group) or anonymous(target) or group.loose or target.loose
-      kin = not open and related(target, group)
-      left = left or weak or open or kin
+      -- (`int NS::d::f() {}`, with a macro for the namespace)
+      left = left or target.space and not group.space and target.space:match('[^:]*$') == group.owner
+      if target.space == group.space then -- (what is in another namespace is something else)
+        kin = not open and related(target, group)
+        left = left or weak or open or kin
+      end
       if kin then
         break
       end
@@ -3013,14 +3136,16 @@ function M.rename(bufnr, pos, new_name, cb)
 
     local owners = {} -- of the members that are renamed
     for key, group in pairs(links and links.groups or {}) do
-      owners[key] = group.member and links.targets[root_of(group)]
+      key = key:gsub('\3$', '')
+      owners[key] = owners[key] or group.member and links.targets[root_of(group)]
     end
     for group in pairs(links and links.targets or {}) do
       for path, syms in index.each(idx, group.member and new_name or '') do
         for _, s in ipairs(syms) do
           for _, def in ipairs(s.vis == 'member' and same_ns(s.ns, sym.ns, true) and s.defs or {}) do
             local owner = def.own or def.recv or ''
-            if owner ~= '' and owner ~= '@' and owners[home(idx, path) .. '\0' .. owner] then -- (both: tables without a name)
+            local space = links.spaced and idx.files[path].lang == 'cpp' and spaces.around(idx, path, new_name, def, def.kind or s.kind)
+            if owner ~= '' and owner ~= '@' and owners[home(idx, path) .. '\0' .. owner .. (space and '\2' .. space or '')] then -- (both: tables without a name)
               return cb(('"%s" already exists in %s'):format(new_name, def.recv))
             end
           end
@@ -3057,7 +3182,7 @@ function M.rename(bufnr, pos, new_name, cb)
       end
     end
     local of_class = analysis.lang == 'cpp' and vim.iter(links and links.targets or {}):any(function(group)
-      return group.member and (group.owner or '') ~= '' and not is_namespace(idx, group.file, group.owner)
+      return group.member and (group.owner or '') ~= '' and not group.space and not is_namespace(idx, group.file, group.owner)
     end)
     for path, list in pairs(by_file) do
       local here = path == file

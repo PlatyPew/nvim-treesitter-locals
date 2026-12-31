@@ -43,6 +43,7 @@ local M = {}
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
 ---@field cols? integer[] {start_col, end_col} of the same; not in the index
 ---@field embed? string see tsl.RefRule
+---@field top? true C++: `::name`
 ---@field given? table<string, true> a name in a format string: the names of arguments, which it cannot be renamed to
 ---@field ns? string the namespace asked for, of a name found without it: `mod` for the `a` of `a::b`,
 ---  which is no function though `use x::a` may bring in one as well
@@ -89,11 +90,16 @@ local M = {}
 ---@field facts? table what the language pack found out about the whole file
 ---@field by_name? table<string, integer[]> the imports of names no occurrence stands for
 
+---@class tsl.Space {start row, start column, end row, end column, name, whether it is a class}. The name of a
+---  namespace is as written, `a::b`, with a `=` in front of what is inline, '' without one
+---@field [integer] integer|string|true
+
 ---@class tsl.Analysis
 ---@field lang string
 ---@field imports tsl.Import[]
 ---@field exports? table<string, true> owners whose members are what the file exports (`M` in `return M`)
 ---@field bases table<string, tsl.Bases> owner -> the base classes its declaration names
+---@field spaces? tsl.Space[] the bodies of the namespaces and named classes of C++, sorted by position
 ---@field symbols tsl.Symbol[]
 ---@field occs tsl.Occ[] sorted by position
 ---@field single? tsl.Index see index.single
@@ -313,6 +319,19 @@ local function receiver(node, source)
   return left, name(leaf), last and name(last), stype
 end
 
+--- Sort by position, what is outside first.
+---@param spaces tsl.Space[]
+---@return tsl.Space[]
+function M.sort(spaces)
+  table.sort(spaces, function(a, b)
+    if a[1] ~= b[1] then
+      return a[1] < b[1]
+    end
+    return a[2] < b[2]
+  end)
+  return spaces
+end
+
 --- The path `a::b` in front of a name in Rust, `left` being its end: in a macro call the parser makes no paths.
 --- nil when it is only one name, or starts with a type or something else than a name.
 ---@param left TSNode
@@ -463,8 +482,17 @@ function M.analyze(root, source, lang, part)
   -- 2. Scope tree. The root scope always exists and spans everything.
   local root_scope = { node = root, s = -1, e = math.huge, syms = {} }
   local scopes, scope_by_id = {}, { [root:id()] = root_scope }
+  local spaces = {} ---@type tsl.Space[]
   for nid, node in pairs(scope_nodes) do
     local verdict, called
+    if pack.space then
+      local name, body, class = pack.space(node, source)
+      if name then
+        local space = { body:range() }
+        space[5], space[6] = name, class
+        spaces[#spaces + 1] = space
+      end
+    end
     if pack.scope then
       verdict, called = pack.scope(node, source)
     end
@@ -721,7 +749,9 @@ function M.analyze(root, source, lang, part)
   local function owner_name(scope)
     if scope.recv == nil then
       local owner = scope.called or scope.node:field('name')[1] or scope.node:field('type')[1] -- `impl Type`
-      scope.recv = owner and ts.get_node_text(owner, source):match('^[%w_$]+') or false
+      -- (`namespace a::b {`)
+      local name = owner and owner:type() == 'nested_namespace_specifier' and '[%w_]+$' or '^[%w_$]+'
+      scope.recv = owner and ts.get_node_text(owner, source):match(name) or false
     end
     return scope.recv or nil
   end
@@ -1063,6 +1093,7 @@ function M.analyze(root, source, lang, part)
       end
     end
     reach.ns = bare and rule.ns == 'mod' and 'mod' or nil
+    reach.top = lang == 'cpp' and rule.scope == 'global' or nil
     add(sym, reach)
   end
 
@@ -1211,7 +1242,7 @@ function M.analyze(root, source, lang, part)
     end
   end
 
-  local analysis = setmetatable({ lang = lang, symbols = symbols, occs = occs, imports = {}, bases = bases }, Analysis)
+  local analysis = setmetatable({ lang = lang, symbols = symbols, occs = occs, imports = {}, bases = bases, spaces = spaces[1] and M.sort(spaces) }, Analysis)
   analysis.top = not part and {
     syms = root_scope.syms,
     members = members,

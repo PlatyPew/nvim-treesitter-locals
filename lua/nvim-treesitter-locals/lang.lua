@@ -77,6 +77,8 @@
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil, TSNode? judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes; then the name of it, where
 ---  no node has it in its field `name`
+---@field space? fun(node: TSNode, source: integer|string): string?, TSNode?, true? for a scope of the stock query that is a
+---  namespace or class: see tsl.Analysis.spaces
 ---@field ordered? table<string, true> set for declare-before-use languages. Keys are declaration
 ---  node types: a variable becomes visible only after the end of such an ancestor.
 ---@field ordered_root? boolean whether top-level variables are ordered too

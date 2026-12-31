@@ -3242,6 +3242,54 @@ describe('imports', function()
     }, 'a.ts', 2))
   end)
 
+  it('tells C++ namespaces of the same name apart by the whole path', function()
+    local two = 'namespace a { namespace d {\nint f();\n} }\nnamespace b::d {\nint f();\n}\n'
+    for what, case in pairs({ -- files, the locations a rename of the `f` in a.hpp changes, and how many uses it leaves
+      ['one file, nested definitions'] = { { ['m.cpp'] = '#include "a.hpp"\nint x = a::d::f() + b::d::f();\nint a::d::f() { return 1; }\nint b::d::f() { return 1; }\nnamespace other { namespace a { using namespace ::a; } }\nint y = other::a::d::f();\n' }, 'a.hpp:1:4 m.cpp:1:14 m.cpp:2:10 m.cpp:5:21', 0 },
+      ['the end of the path from inside'] = {
+        { ['m.cpp'] = '#include "a.hpp"\nnamespace a {\nint x = d::f();\nnamespace d {\nint f() { return f(); }\n}\n}\nnamespace b {\nint x = d::f();\nnamespace d {\nint y = f();\n}\n}\n' },
+        'a.hpp:1:4 m.cpp:2:11 m.cpp:4:17 m.cpp:4:4', 0,
+      },
+      ['a using-directive'] = { { ['m.cpp'] = '#include "a.hpp"\nusing namespace a;\nint x = d::f();\n', ['n.cpp'] = '#include "a.hpp"\nusing namespace b;\nint x = d::f();\n', ['o.cpp'] = '#include "a.hpp"\nusing namespace a::d;\nint x = f();\n' }, 'a.hpp:1:4 m.cpp:2:11 o.cpp:2:8', 0 },
+      ['two using-directives'] = { { ['m.cpp'] = '#include "a.hpp"\nusing namespace a;\nusing namespace b;\nint x = d::f();\n' }, 'a.hpp:1:4', 1 },
+      ['using-declarations and aliases'] = {
+        { ['m.cpp'] = '#include "a.hpp"\nusing a::d::f;\nint x = f();\nnamespace q = a::d;\nint y = q::f();\n', ['n.cpp'] = '#include "a.hpp"\nusing b::d::f;\nint x = f();\nnamespace q = b::d;\nint y = q::f();\n' },
+        'a.hpp:1:4 m.cpp:1:12 m.cpp:2:8 m.cpp:4:11', 0,
+      },
+      ['a using-declaration in a function, or for the preprocessor'] = {
+        { ['m.cpp'] = '#include "a.hpp"\nnamespace a::d {\n#if A\nusing std::f;\n#else\nint f() { return 1; }\n#endif\nvoid g() {\n  using std::f;\n  f();\n}\nvoid h() {\n  f();\n}\n}\nint x = a::d::f();\n' },
+        'a.hpp:1:4 m.cpp:12:2 m.cpp:15:14 m.cpp:5:4', 0,
+      },
+      ['the body of a function outside of its namespace'] = {
+        { ['m.cpp'] = '#include "a.hpp"\nint f();\nint a::d::g() { return f(); }\nint b::d::g() { return f(); }\nint g() { return f() + ::f(); }\nnamespace a::d { int x = ::f(); }\n' }, 'a.hpp:1:4 m.cpp:2:23', 0,
+      },
+      ['a namespace that has it from outside the project'] = {
+        { ['m.cpp'] = '#include "a.hpp"\nnamespace t { int g(); }\nusing t::f;\nint x = f() + t::f();\n' }, 'a.hpp:1:4', 0,
+      },
+      ['a macro in front'] = { { ['m.cpp'] = '#include "a.hpp"\nNS_BEGIN\nnamespace a {\nnamespace d {\nint x = f();\n}\n}\nnamespace b {\nNS_BEGIN\nnamespace d {\nint x = f();\n}\nNS_END\n}\n' }, 'a.hpp:1:4 m.cpp:4:8', 0 },
+      ['code the parser reads as something else'] = {
+        { ['m.cpp'] = '#include "a.hpp"\nnamespace a {\nNS_BEGIN\nusing ::a::d::f;\n}\nstruct A { friend class ::b::d::f; friend class ::a::d::f; };\nint x = a::d::\n  f();\nchar* nonnull a::d::f(int) {}\n' },
+        'a.hpp:1:4 m.cpp:3:14 m.cpp:5:56 m.cpp:7:2 m.cpp:8:20', 0,
+      },
+      ['namespaces that are inline or have no name'] = {
+        { ['m.cpp'] = '#include "a.hpp"\nnamespace a { inline namespace v1 { namespace d {\nint f() { return 1; }\n} } }\nint x = a::v1::d::f() + a::d::f();\nnamespace b { namespace d { namespace {\nint y = f();\n} } }\nnamespace a { namespace d { namespace {\nint y = f();\n} } }\n' },
+        'a.hpp:1:4 m.cpp:2:4 m.cpp:4:18 m.cpp:4:30 m.cpp:9:8', 0,
+      },
+      ['a namespace nobody knows, and one that is not included'] = {
+        { ['c.hpp'] = 'namespace c { namespace a { namespace d {\nint f();\n} } }\n', ['m.cpp'] = '#include "a.hpp"\nint x = NS::d::f();\nnamespace c { int y = a::d::f(); }\n', ['n.cpp'] = '#include "a.hpp"\n#include "c.hpp"\nnamespace c { int y = a::d::f(); }\n' },
+        'a.hpp:1:4 m.cpp:2:28', 1,
+      },
+    }) do
+      project(vim.tbl_extend('force', { ['a.hpp'] = two }, case[1]))
+      local err, locs, skipped = await(symbols.rename, open('a.hpp'), { 1, 4 }, 'zz')
+      assert.same({ case[2], case[3] }, { err or fmt(locs), skipped }, what)
+      vim.cmd('silent! %bwipeout!')
+      vim.fn.delete(root, 'rf')
+    end
+    project({ ['a.hpp'] = two .. 'namespace b { int x = d::f(); }\n' })
+    assert.equals('a.hpp:4:4 a.hpp:6:25', fmt(await(symbols.references, open('a.hpp'), { 6, 25 })))
+  end)
+
   it('goes between the prototype and the body of a C++ constructor or destructor, which name their class for all else', function()
     project({
       ['a.hpp'] = 'class A {\npublic:\n  A(int n);\n  ~A();\n};\n',

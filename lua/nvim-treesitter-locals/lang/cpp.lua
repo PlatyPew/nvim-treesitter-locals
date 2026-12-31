@@ -52,6 +52,9 @@ local function qualified(node)
   if not sep and parent:parent():type() == ptype then
     sep = parent:prev_sibling() -- `a::b::c` nests to the right: (a (b c))
   end
+  if sep and sep:missing() then
+    return false -- `MACRO a::f();`, see `def`
+  end
   return sep ~= nil, sep and sep:prev_sibling()
 end
 
@@ -239,10 +242,12 @@ return vim.tbl_extend('force', c, {
     ((using_declaration [
       (qualified_identifier scope: (namespace_identifier) @import.path name: (identifier) @import.name)
       (qualified_identifier (qualified_identifier
-        scope: (namespace_identifier) @import.path name: (identifier) @import.name))]) @_using
+        scope: (namespace_identifier) @import.path name: (identifier) @import.name))
+      (qualified_identifier (qualified_identifier (qualified_identifier
+        scope: (namespace_identifier) @import.path name: (identifier) @import.name)))]) @_using
       (#not-lua-match? @_using "^using%s+namespace")
       (#not-has-parent? @_using field_declaration_list)) ; there it names a base class
-    (using_declaration "namespace" [(identifier) (qualified_identifier)] @import.path)
+    (using_declaration "namespace" [(identifier) (qualified_identifier)] @import.path (#set! import.star))
     (namespace_alias_definition name: (namespace_identifier) @import.alias . (_) @import.path @import.item)
   ]],
   packages = true, -- the path of a `using` is a namespace, never the directory called like it
@@ -271,6 +276,25 @@ return vim.tbl_extend('force', c, {
       return false -- `namespace { ... }`: its names belong to the scope around it
     elseif ntype == 'parameter_list' then
       return c.scope(node)
+    end
+  end,
+
+  space = function(node, source)
+    local ntype, list = node:type(), node
+    if CLASS[ntype] then
+      list = node:field('body')[1]
+    elseif ntype ~= 'declaration_list' and ntype ~= 'compound_statement' then
+      return nil
+    end
+    local kind, called = nil, nil
+    if list then
+      kind, called = home(list, source)
+    end
+    if kind == 'class' then
+      return called and word(called, source), list, true
+    elseif kind then
+      local name = called and vim.treesitter.get_node_text(called, source):gsub('::%s*inline%s+', '::='):gsub('%s+', '') or ''
+      return (langs.has(list:parent(), 'inline') and '=' or '') .. name, list
     end
   end,
 

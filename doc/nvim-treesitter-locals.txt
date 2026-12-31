@@ -434,6 +434,11 @@ leaves them alone and tells you how many.
   class or interface (Java) from outside the project declares is renamed and
   counted, as are its uses on something of unknown type, which are left alone.
   A name that a derived or base class has already is refused.
+- What is in a namespace of C++ is told by the whole path: `a::d::f` is not
+  `b::d::f`. A use is left alone and counted when it is unclear which one it
+  means: after two `using namespace`, behind a macro that stands for a
+  namespace, or when the file does not include what defines the name. Classes
+  of the same name in two namespaces do share their members.
 - In Go, an exported name that another package uses is not renamed to an
   unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
