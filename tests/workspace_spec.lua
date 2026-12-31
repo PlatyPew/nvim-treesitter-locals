@@ -62,6 +62,16 @@ local IMPORTS = {
     "a.py:1:18 a.py:2:22 a.py:3:22",
   },
   {
+    "python: a part of a module path leads to that package, not to the module at the end",
+    {
+      ["pkg/__init__.py"] = "",
+      ["pkg/mod.py"] = "x = 1\n",
+      ["a.py"] = "from pkg.mod import x\n",
+    },
+    "a.py", 0, 6, "definition",
+    "__init__.py:0:0",
+  },
+  {
     "python: an import is a usage, even the only one, and a definition is not",
     {
       ["a.py"] = "def f(): pass\n",

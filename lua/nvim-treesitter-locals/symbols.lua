@@ -2133,13 +2133,22 @@ end
 ---@param analysis tsl.Analysis?
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
----@param look? fun(idx: tsl.Index, file: string, i: integer, module: true): tsl.Location[] gives what to list instead
+---@param look? fun(idx: tsl.Index, file: string, i: integer, part?: string): tsl.Location[] gives what to list instead
 local function imported_file(bufnr, analysis, pos, cb, look)
   for i, import in ipairs(analysis and analysis.imports or {}) do
     local at = import.path_pos
     if at and at[1] == pos[1] and at[2] <= pos[2] and pos[2] <= at[3] then
+      local part ---@type string? the package in front of it that the cursor is on: `a.b` in `from a.b.c import d`
+      if analysis.lang == 'python' and #import.path == at[3] - at[2] then
+        local n = pos[2] - at[2]
+        part = import.path:sub(1, n) .. import.path:sub(n + 1):match('^%.*[^.]*')
+        part = part ~= import.path and part or nil
+      end
       return with_index(bufnr, analysis, function(idx)
-        cb((look or follow)(idx, index.path(bufnr), i, true))
+        if look then
+          return cb(look(idx, index.path(bufnr), i, part))
+        end
+        cb(follow(idx, index.path(bufnr), part or i, true))
       end)
     end
   end
@@ -2565,15 +2574,15 @@ local function with_aliases(locs, idx, links, far)
 end
 
 --- The imports in the project of the file that import number `i` of `file` certainly leads to.
-local function imports_like(idx, file, i)
+local function imports_like(idx, file, i, part)
   local import = idx.files[file].imports[i]
   -- (the files of a package in Go have the same importers, but for its tests, which have none)
   local files = vim.tbl_filter(function(path)
     return not path:find('_test%.go$')
-  end, vim.tbl_keys(index.resolve(idx, file, import.path)))
+  end, vim.tbl_keys(index.resolve(idx, file, part or import.path)))
   local target = (#files == 1 or pack_of(idx, file).dir_package) and files[1]
   local locs = target and require('nvim-treesitter-locals.move').importers(idx, target) or {}
-  local certain = vim.iter(locs):any(function(loc)
+  local certain = part or vim.iter(locs):any(function(loc)
     return loc.file == file and loc.row == import.path_pos[1] and loc.col == import.path_pos[2]
   end)
   return certain and sorted(locs, file) or {}
