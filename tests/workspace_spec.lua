@@ -1281,6 +1281,12 @@ local IMPORTS = {
     "a.ts:0:24 b.ts:2:10 b.ts:2:49 b.ts:3:25",
   },
   {
+    "javascript: the `exports` of `module.exports` is no field of the project",
+    { ["a.js"] = "class A {}\nmodule.exports = A;\nmodule.exports.b = 1;\n", ["b.js"] = "class M { constructor() { this.exports = {}; this.module = 1; } }\n" },
+    "a.js", 1, 8, "definition",
+    "",
+  },
+  {
     "typescript: a key of a literal with a type is no other definition of the property",
     {
       ["cfg.ts"] = "export interface Config { port: number; db: { url: string } }\nconst d: Config = { port: 2, db: { url: '' } };\n",

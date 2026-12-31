@@ -773,6 +773,8 @@ return {
     elseif ptype == 'string' and parent:parent():type() == 'literal_type' then
       local key, recv = key_type(parent:parent(), source)
       return key and { member = true, recv = recv, loose = true }
+    elseif ptype == 'member_expression' and name == 'exports' and is_exports(parent, source) and not is_shadowed(parent, 'module', source) then
+      return false -- (ponytail: also with a `var module` at the top of the file)
     elseif ntype == 'property_identifier' or quoted then
       parent = quoted and parent:parent() or parent
       local class = not quoted and prototype_owner(node, source) -- `P.prototype.run.call(x)`
