@@ -395,6 +395,15 @@ An index that was not used for ten minutes or more is dropped from memory when
 the last buffer of the project is gone, or a language server answers for all of
 them. The next request loads it again from the disk.
 
+Neovim reuses freed memory but returns little of it to the system before it
+exits, and Lua lets its memory about double before it frees any. To have it freed
+sooner, for all plugins, put this in your config (default 200): in tests with
+large projects the peak was a quarter lower and requests took about a tenth
+longer. >lua
+
+    collectgarbage('setpause', 130)
+<
+
 When there is a lot to read, up to four more Neovim processes (`nvim -l`) do it
 for a few seconds, one less than the machine has cores.
 

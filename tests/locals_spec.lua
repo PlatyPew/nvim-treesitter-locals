@@ -1170,7 +1170,7 @@ describe('completion while a function is typed in', function()
 
   it('lets go of the symbols of hidden buffers one has not been to for long', function()
     local first, shown = {}, nil
-    for n = 1, 105 do
+    for n = 1, 25 do
       local buf = vim.api.nvim_create_buf(true, false)
       vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'local a = 1' })
       vim.bo[buf].filetype = 'lua'
@@ -1182,7 +1182,7 @@ describe('completion while a function is typed in', function()
     end
     local kept = vim.tbl_map(function(at)
       return locals.get(first[at][1]) == first[at][2]
-    end, { 105, 20, 1, 2 })
+    end, { 25, 20, 1, 2 })
     assert.same({ true, true, true, false }, kept)
     vim.api.nvim_win_set_buf(0, shown)
     for _, item in ipairs(first) do

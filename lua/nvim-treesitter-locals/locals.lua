@@ -1664,7 +1664,7 @@ function M.supported(bufnr)
   return parser ~= nil and langs.locals(parser:lang()) ~= nil
 end
 
-local MAX_CACHED = 100 -- a symbol table may take 1 MB or more: hidden buffers beyond that are analyzed again when needed
+local MAX_CACHED = 20 -- a symbol table may take 1 MB or more: hidden buffers beyond that are analyzed again when needed
 local cache = {} ---@type table<integer, {tick: integer, used: integer, [string]: tsl.Analysis|false}>
 local uses = 0
 
