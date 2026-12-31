@@ -1109,6 +1109,13 @@ describe('workspace', function()
     assert.same({ 'Cat 3' }, calls('outgoing_calls', 'a.cpp', { 3, 5 }))
     assert.same({}, calls('outgoing_calls', 'a.cpp', { 1, 5 })) -- the name of a constructor is no call of it
     assert.same({ 'Pt 1', 'g 1' }, calls('incoming_calls', 't.ts', { 1, 9 }))
+    -- where the text does not tell, every use counts
+    project({
+      ['a.go'] = 'package a\ntype Conf struct{ A int }\nfunc f() { _ = Conf{A: 1} }\n',
+      ['a.rs'] = 'struct S(i32);\nfn f() { S(1); }\n',
+    })
+    assert.same({ 'f 1' }, calls('incoming_calls', 'a.go', { 1, 5 }))
+    assert.same({ 'f 1' }, calls('incoming_calls', 'a.rs', { 0, 7 }))
   end)
 
   it('nests the outline by declarations, with constructors and the members of a typedef', function()

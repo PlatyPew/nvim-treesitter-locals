@@ -114,6 +114,9 @@ local function creates(loc, line, lang, fn)
       and after:find('^%s+[%w_]+%s*[({;]') ~= nil
 end
 
+-- Languages `creates` knows, by group or name.
+local CREATES = { cpp = true, ecma = true, java = true, python = true }
+
 local function is_class(kind)
   return kind == 'class' or kind == 'type'
 end
@@ -3419,7 +3422,9 @@ function M.incoming_calls(bufnr, pos, cb)
         local from = enclosing(funcs[loc.file], loc)
         local key = from.file .. ':' .. from.row .. ':' .. from.col
         texts[loc.file] = texts[loc.file] or class and M.read_lines(loc.file, loc.bufnr, 0, 1e7) or {}
-        local called = not class or creates(loc, texts[loc.file][loc.row + 1] or '', (entry or analysis).lang, from)
+        local lang = (entry or analysis).lang
+        local called = not class or not (CREATES[lang] or CREATES[langs.group(lang)])
+          or creates(loc, texts[loc.file][loc.row + 1] or '', lang, from)
         if called and not by_key[key] then
           by_key[key] = { item = from, ranges = {} }
           calls[#calls + 1] = by_key[key]

@@ -407,8 +407,9 @@ leaves them alone and tells you how many.
   The name of a package of the project leads to the `source`, `types`,
   `module` or `main` of its package.json that is there, else to `index` or
   `src/index`; when a file moves, imports by such a name are left alone.
-- Call hierarchy groups references by the function they sit in. Every use
-  counts, not only calls.
+- Call hierarchy groups references by the function they sit in. Every use of
+  a function counts, not only calls. Of a class in C++, Java, JavaScript,
+  Python and TypeScript only the places that make an object of it do.
 - Implementation and type hierarchy follow the base classes, interfaces and
   traits that declarations name, in C++, Java, JavaScript, Python, Rust and
   TypeScript. Implementation lists subtypes however far down, for a trait its
