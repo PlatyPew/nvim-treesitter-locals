@@ -7,8 +7,6 @@ local ts = vim.treesitter
 local locals = require('nvim-treesitter-locals.locals')
 local partial = require('nvim-treesitter-locals.partial')
 local locations = require('nvim-treesitter-locals.locations')
-local definition = require('nvim-treesitter-locals.definition')
-local hierarchy = require('nvim-treesitter-locals.hierarchy')
 local langs = require('nvim-treesitter-locals.lang')
 
 local M = {}
@@ -433,6 +431,7 @@ function M.signature(bufnr, pos, cb)
   for _, import in ipairs(analysis.imports) do
     call.imports[import.name or ''] = true
   end
+  local definition = require('nvim-treesitter-locals.definition') -- (here: start-up has no use for it)
   definition.definition(bufnr, call.name, function(locs, decls)
     local best, score
     local function consider(loc, constructor)
@@ -468,7 +467,7 @@ function M.signature(bufnr, pos, cb)
       if best or not INHERITS[langs.group(analysis.lang)] then
         return construct(classes, done)
       end
-      hierarchy.bases(bufnr, class, function(bases)
+      require('nvim-treesitter-locals.hierarchy').bases(bufnr, class, function(bases)
         construct(vim.list_extend(bases, classes), done)
       end, analysis)
     end

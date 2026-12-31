@@ -8,13 +8,15 @@ local index = require('nvim-treesitter-locals.index')
 local move = require('nvim-treesitter-locals.move')
 local locations = require('nvim-treesitter-locals.locations')
 local lookup = require('nvim-treesitter-locals.lookup')
-local rename_symbol = require('nvim-treesitter-locals.rename_symbol')
-local rename_module = require('nvim-treesitter-locals.rename_module')
-local hierarchy = require('nvim-treesitter-locals.hierarchy')
-local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
 local M = {}
+
+--- A file that start-up has no use for: loaded when an answer needs it.
+---@param name string
+local function on_demand(name)
+  return require('nvim-treesitter-locals.' .. name)
+end
 
 M.name = 'ts-locals'
 
@@ -120,7 +122,7 @@ local function document_symbols(bufnr)
     return row * 2 ^ 32 + col
   end
   local decls = {} ---@type { loc: tsl.Location, name: number, first: number, last: number }[]
-  for i, loc in ipairs(symbols.document(bufnr)) do
+  for i, loc in ipairs(on_demand('symbols').document(bufnr)) do
     local name, range, cols =
       at(loc.row, loc.col),
       loc.range or { loc.row, loc.row },
@@ -192,9 +194,13 @@ local handlers = {}
 
 for _, kind in ipairs({ 'definition', 'declaration', 'implementation', 'type_definition' }) do
   handlers['textDocument/' .. kind:gsub('_d', 'D')] = function(bufnr, params, reply)
-    symbols[kind](bufnr, { params.position.line, params.position.character }, function(locs)
-      reply(vim.tbl_map(M.location, locs))
-    end)
+    on_demand('symbols')[kind](
+      bufnr,
+      { params.position.line, params.position.character },
+      function(locs)
+        reply(vim.tbl_map(M.location, locs))
+      end
+    )
   end
 end
 
@@ -213,22 +219,22 @@ end
 
 handlers['textDocument/prepareRename'] = function(bufnr, params, reply)
   local pos = { params.position.line, params.position.character }
-  rename_module.module_at(bufnr, pos, function(module, err)
-    local loc = module or not err and rename_symbol.prepare_rename(bufnr, pos)
+  on_demand('rename_module').module_at(bufnr, pos, function(module, err)
+    local loc = module or not err and on_demand('rename_symbol').prepare_rename(bufnr, pos)
     reply(loc and { range = range_of(loc), placeholder = loc.name } or nil, err)
   end)
 end
 
 handlers['textDocument/rename'] = function(bufnr, params, reply)
   local pos = { params.position.line, params.position.character }
-  rename_module.module_at(bufnr, pos, function(module, module_err)
+  on_demand('rename_module').module_at(bufnr, pos, function(module, module_err)
     if module or module_err then
       -- done here and not by the client: only then can we tell what became of it
       return M.rename_module(bufnr, pos, params.newName, function(err)
         reply(not err and {} or nil, err)
       end)
     end
-    rename_symbol.rename(bufnr, pos, params.newName, function(err, locs, ...)
+    on_demand('rename_symbol').rename(bufnr, pos, params.newName, function(err, locs, ...)
       local edit = locs and M.workspace_edit(locs, params.newName) or nil
       if edit then
         ui.renamed(locs, edit, params.newName, ...)
@@ -239,9 +245,13 @@ handlers['textDocument/rename'] = function(bufnr, params, reply)
 end
 
 handlers['textDocument/hover'] = function(bufnr, params, reply)
-  symbols.hover(bufnr, { params.position.line, params.position.character }, function(hover)
-    reply(hover and { contents = ui.markdown(hover) } or nil)
-  end)
+  on_demand('symbols').hover(
+    bufnr,
+    { params.position.line, params.position.character },
+    function(hover)
+      reply(hover and { contents = ui.markdown(hover) } or nil)
+    end
+  )
 end
 
 handlers['textDocument/documentSymbol'] = function(bufnr, _, reply)
@@ -249,7 +259,7 @@ handlers['textDocument/documentSymbol'] = function(bufnr, _, reply)
 end
 
 handlers['workspace/symbol'] = function(bufnr, params, reply, dropped)
-  symbols.workspace(bufnr, params.query or '', function(locs)
+  on_demand('symbols').workspace(bufnr, params.query or '', function(locs)
     reply(vim.tbl_map(function(loc)
       return { name = loc.name, kind = KINDS[loc.kind] or 13, location = M.location(loc) }
     end, locs))
@@ -281,14 +291,18 @@ local function item_origin(item)
 end
 
 handlers['textDocument/prepareCallHierarchy'] = function(bufnr, params, reply)
-  hierarchy.functions(bufnr, { params.position.line, params.position.character }, function(locs)
-    reply(#locs > 0 and vim.tbl_map(call_item, locs) or nil)
-  end)
+  on_demand('hierarchy').functions(
+    bufnr,
+    { params.position.line, params.position.character },
+    function(locs)
+      reply(#locs > 0 and vim.tbl_map(call_item, locs) or nil)
+    end
+  )
 end
 
 handlers['callHierarchy/incomingCalls'] = function(_, params, reply)
   local bufnr, pos = item_origin(params.item)
-  hierarchy.incoming_calls(bufnr, pos, function(calls)
+  on_demand('hierarchy').incoming_calls(bufnr, pos, function(calls)
     reply(vim.tbl_map(function(call)
       return { from = call_item(call.item), fromRanges = vim.tbl_map(range_of, call.ranges) }
     end, calls))
@@ -297,7 +311,7 @@ end
 
 handlers['callHierarchy/outgoingCalls'] = function(_, params, reply)
   local bufnr, pos = item_origin(params.item)
-  hierarchy.outgoing_calls(bufnr, pos, function(calls)
+  on_demand('hierarchy').outgoing_calls(bufnr, pos, function(calls)
     reply(vim.tbl_map(function(call)
       return { to = call_item(call.item), fromRanges = vim.tbl_map(range_of, call.ranges) }
     end, calls))
@@ -318,15 +332,19 @@ local function type_item(loc)
 end
 
 handlers['textDocument/prepareTypeHierarchy'] = function(bufnr, params, reply)
-  hierarchy.types(bufnr, { params.position.line, params.position.character }, function(locs)
-    reply(#locs > 0 and vim.tbl_map(type_item, locs) or nil)
-  end)
+  on_demand('hierarchy').types(
+    bufnr,
+    { params.position.line, params.position.character },
+    function(locs)
+      reply(#locs > 0 and vim.tbl_map(type_item, locs) or nil)
+    end
+  )
 end
 
 for _, kind in ipairs({ 'supertypes', 'subtypes' }) do
   handlers['typeHierarchy/' .. kind] = function(_, params, reply)
     local bufnr, pos = item_origin(params.item)
-    hierarchy[kind](bufnr, pos, function(locs)
+    on_demand('hierarchy')[kind](bufnr, pos, function(locs)
       reply(vim.tbl_map(type_item, locs))
     end)
   end
@@ -488,7 +506,7 @@ end
 ---@param new_name string
 ---@param cb fun(err?: string) no error when it is done, or the user does not agree
 function M.rename_module(bufnr, pos, new_name, cb)
-  rename_module.rename_module(bufnr, pos, new_name, function(err, asked, old, new)
+  on_demand('rename_module').rename_module(bufnr, pos, new_name, function(err, asked, old, new)
     if not asked then
       return cb(err)
     end
@@ -508,7 +526,7 @@ function M.rename_module(bufnr, pos, new_name, cb)
       end
       -- files may have changed since the question; what is edited is loaded now, so the positions are
       -- those of the buffers
-      rename_module.rename_module(bufnr, pos, new_name, function(late, todo, old_now)
+      on_demand('rename_module').rename_module(bufnr, pos, new_name, function(late, todo, old_now)
         if not todo then
           return cb(late)
         end

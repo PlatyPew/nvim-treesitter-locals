@@ -9,8 +9,6 @@ local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
 local locations = require('nvim-treesitter-locals.locations')
 local places = require('nvim-treesitter-locals.places')
-local definition = require('nvim-treesitter-locals.definition')
-local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
 local M = {}
@@ -804,6 +802,7 @@ function M.complete(bufnr, pos, cb, dropped)
     local owner = SELF[recv] and enclosing()[1]
     if TYPED[analysis.lang] and sep ~= '::' and not owner then
       local known = false
+      local definition = require('nvim-treesitter-locals.definition') -- (here: start-up has no use for it)
       definition.type_definition(bufnr, { row, start }, function(places, open)
         known = members_at(idx, places) and not open
       end, typing, idx)
@@ -1095,7 +1094,7 @@ local function document(item, cb)
   end
   local typing, file = from.typing, item.detail and from.root .. '/' .. item.detail
   local known = setmetatable({ typed = true }, { __index = typing.analysis })
-  symbols.hover(
+  require('nvim-treesitter-locals.symbols').hover(
     typing.bufnr,
     { row, col, name = item.label, file = file, entry = from.files[file] },
     function(hover)
