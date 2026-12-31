@@ -578,7 +578,7 @@ function M.analyze(root, source, lang, part)
     end
     occs[#occs + 1] = occ
     bound[item.s] = sym
-    if shorthand and not item.exported and sym.vis ~= 'member' and is_shorthand(item.node) then
+    if shorthand and not item.exported and sym.vis ~= 'member' and (rule and rule.short or is_shorthand(item.node)) then
       shorts[#shorts + 1] = { occ, item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, rule) or nil }
     end
     return occ

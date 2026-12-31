@@ -34,10 +34,11 @@ local function self_type(node, source)
 end
 
 --- Owner of the fields in a struct literal or pattern: `A` in `m::A { x: 1 }`, and the enum in
---- `E::Closed { x: 1 }`. `body` is the struct_expression or struct_pattern.
-local function literal_type(body, source)
-  local name = body and (body:field('name')[1] or body:field('type')[1]) -- no body in a broken file
-  local path = name and text(name, source):gsub('%s*:*<.*', '') or ''
+--- `E::Closed { x: 1 }`. `body` is the struct_expression or struct_pattern; in a macro call the braces, with
+--- the `path` in front of them.
+local function literal_type(body, source, path)
+  local name = body and not path and (body:field('name')[1] or body:field('type')[1]) -- no body in a broken file
+  path = path or name and text(name, source):gsub('%s*:*<.*', '') or ''
   local enum = path:match('(%u[%w_]*)::[%w_]+$')
   local recv = enum or path:match('[%w_]+$')
   if recv == 'Self' then
@@ -127,6 +128,27 @@ end
 local function names_argument(node)
   local prev, next = node:prev_sibling(), node:next_sibling()
   return next ~= nil and next:type() == '=' and prev ~= nil and prev:type():find('^[,(%[{]$') ~= nil
+end
+
+--- What `node`, directly in the braces `tree` of a macro call, is as the field of a struct literal or pattern:
+--- `x` in `S { x: 1 }` or `S { x }`. nil when it is none.
+---@return tsl.RefRule?
+local function literal_field(node, tree, source)
+  local before, after = node:prev_sibling(), node:next_sibling()
+  before, after = before and before:type(), after and after:type()
+  if tree:child(0):type() ~= '{' or before ~= '{' and before ~= ',' or after ~= ':' and after ~= ',' and after ~= '}' then
+    return nil
+  end
+  local path, at = '', tree:prev_sibling()
+  while at and (at:type() == '::' or path:find('^:') or path == '') and text(at, source):find('^[%w_:]+$') do
+    path, at = text(at, source) .. path, at:prev_sibling()
+  end
+  if after ~= ':' then
+    local name = path:match('%f[%w_]%u%w*$')
+    return name and (#name == 1 or name:find('%l')) and { short = true } or nil -- not `if x == MAX { x }`
+  end
+  local recv = literal_type(tree, source, path)
+  return { member = true, recv = recv or '', loose = not recv } -- `json!({ x: 1 })`, `S<T> { x: 1 }`
 end
 
 --- The text of a string in the arguments of a macro with blanks around the variables it captures: `x`
@@ -440,6 +462,10 @@ return {
         return { ns = 'mod', fallback = true }
       elseif names_argument(node) and format_after(parent, source) then
         return false -- `x` of `println!("{x}", x = y)`
+      end
+      local field = literal_field(node, parent, source)
+      if field then
+        return field
       end
       -- ponytail: no `fallback`: it would bind `vec![]` to a local `vec`, not only to an import
       return after == '!' and { ns = 'macro' } or nil -- `m!(inner!(x))`

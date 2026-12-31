@@ -2812,6 +2812,19 @@ describe('imports', function()
     end
   end)
 
+  it('tells the field of a struct literal in a macro call from a variable (Rust)', function()
+    project({ ['a.rs'] = 'struct P { x: i32 }\nfn f(x: i32) { m!(P { x: x }, a::P { x, .. }, E::P { x: 1 }, |x: i32| x); }\nfn g() { json!({ x: 1 }) }\n' })
+    local _, locs, skipped = await(symbols.rename, open('a.rs'), { 0, 11 }, 'zz')
+    assert.equals('a.rs:0:11 a.rs:1:22 a.rs:1:37', fmt(locs))
+    assert.equals(1, skipped) -- that of `json!`
+    _, locs, skipped = await(symbols.rename, open('a.rs'), { 1, 5 }, 'zz')
+    assert.equals('a.rs:1:25 a.rs:1:37 a.rs:1:5 a.rs:1:62 a.rs:1:70', fmt(locs))
+    assert.same({ 'x: zz' }, vim.iter(locs):map(function(loc)
+      return loc.text
+    end):totable())
+    assert.equals(0, skipped)
+  end)
+
   it('does not rename `self` of Rust', function()
     project({ ['a.rs'] = 'struct A;\nimpl A { fn me(&self) -> &A { self } }\n' })
     assert.equals('No symbol under the cursor', (await(symbols.rename, open('a.rs'), { 1, 16 }, 'zz')))

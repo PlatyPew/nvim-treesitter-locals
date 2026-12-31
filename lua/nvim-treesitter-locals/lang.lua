@@ -39,8 +39,9 @@
 ---@field ns? string
 ---@field key? string `{ name }` in JavaScript, which also defines a member: name of its owner
 ---@field sets? boolean with key: see tsl.DefRule
+---@field short? boolean both a variable and a key, where the parser does not say so: `S { x }` in a macro call of Rust
 ---@field types? boolean names a type: a variable of that name does not hide it (C++ `struct stat`)
----@field loose? boolean members: a string (`x['name']`), which may be no name of the project at all
+---@field loose? boolean members: a string (`x['name']`) or a key in a macro call, which may be no name of the project at all
 ---@field embed? string the type is also a member of this owner, under its own name (Go)
 ---@field range? TSNode the reference names a function without being its definition: the whole
 ---  declaration of a constructor, which belongs to the symbol of its class
