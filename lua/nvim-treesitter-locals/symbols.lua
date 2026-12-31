@@ -1584,27 +1584,41 @@ end
 -- ponytail: a chain over several lines is not followed
 ---@param idx tsl.Index
 ---@param file string
----@param analysis tsl.Analysis
 ---@param occ tsl.Occ
+---@param name string that of `occ`
 ---@return tsl.Location[]
-local function passed_on(idx, file, analysis, occ)
-  local out, froms = {}, {}
-  if analysis.lang ~= 'zig' or occ.at ~= 'imp' then
+local function passed_on(idx, file, occ, name)
+  local out, files = {}, {}
+  if idx.files[file].lang ~= 'zig' or occ.at ~= 'imp' then
     return out
-  elseif occ.deep then -- `root.net.Timer`
-    local before = analysis:at(occ.row, occ.col - 2)
-    froms = before and before.sym.name == occ.recv and passed_on(idx, file, analysis, before) or {}
-  else
-    for _, i in ipairs(occ.via or {}) do
-      froms[#froms + 1] = { file = file, occ = { imp = i } }
+  end
+  local function add(from, i)
+    for _, place in ipairs((locate(idx, from, i))) do
+      files[#files + 1] = not place.name and place.file or nil
     end
   end
-  for _, from in ipairs(froms) do
-    for _, place in ipairs((locate(idx, from.file, from.occ.imp))) do
-      collect(out, place.file, nil, not place.name and index.at(idx, place.file, occ.sym.name) or {}, function(o)
-        return o.def and o.imp ~= nil
-      end)
+  if occ.deep then -- `root.net.Timer`
+    for _, before in ipairs(collect({}, file, nil, index.at(idx, file, occ.recv) or {}, function(o)
+      return o.row == occ.row and o.end_col == occ.col - 1
+    end)) do
+      for _, from in ipairs(passed_on(idx, file, before.occ, before.name)) do
+        add(from.file, from.occ.imp)
+      end
     end
+  else
+    for _, i in ipairs(occ.via or {}) do
+      local import = idx.files[file].imports[i]
+      if occ.imp == i and import.item == name then -- `const T = @import("root.zig").Timer;`
+        vim.list_extend(files, vim.tbl_keys((index.resolve(idx, file, import.path))))
+      else
+        add(file, i)
+      end
+    end
+  end
+  for _, path in ipairs(vim.fn.uniq(vim.fn.sort(files))) do
+    collect(out, path, nil, index.at(idx, path, name) or {}, function(o)
+      return o.def and o.imp ~= nil
+    end)
   end
   return out
 end
@@ -1900,7 +1914,7 @@ function M.definition(bufnr, pos, cb, class, all, known)
     if not occ then
       return imported_file(bufnr, analysis, pos, cb)
     end
-    local passed, there = idx and passed_on(idx, file, analysis, occ) or {}, {}
+    local passed, there = idx and passed_on(idx, file, occ, occ.sym.name) or {}, {}
     for _, loc in ipairs(passed) do
       vim.list_extend(there, follow(idx, loc.file, loc.occ.imp))
     end
@@ -1974,7 +1988,7 @@ function M.declaration(bufnr, pos, cb)
     locs = fitting(idx, bufnr, occ, locs)
     local defs, decls = split_defs(locs, occ)
     local file = index.path(bufnr)
-    local imports = idx and passed_on(idx, file, analysis, occ) or {}
+    local imports = idx and passed_on(idx, file, occ, occ.sym.name) or {}
     for _, i in ipairs(#decls == 0 and occ.sym.imports or {}) do
       local at = analysis.imports[i].pos
       if at then
@@ -2467,9 +2481,23 @@ function M.rename(bufnr, pos, new_name, cb)
     local made_up = sym.imports ~= nil and (sym.vis == 'extern' or not vim.iter(sym.defs):any(real)) and vim.iter(sym.imports):all(function(i)
       return analysis.imports[i].alias == true
     end)
-    local outside = {}
+    local outside, home_file, home_sym = {}, file, sym
+    local passed = analysis.lang == 'zig' and links and next(links.targets) == nil and passed_on(idx, file, occ, sym.name) or {}
+    if #passed == 1 then -- one given to an import in another file
+      made_up, home_file, home_sym = true, passed[1].file, passed[1].sym
+    end
     if made_up then -- a name given to an import in this file
-      locs, links = sorted(collect({}, file, bufnr, { sym }), file), nil
+      locs, links = sorted(collect({}, home_file, home_file == file and bufnr or nil, { home_sym }), file), nil
+    end
+    if made_up and analysis.lang == 'zig' then -- what others see is `root.name` only
+      for path, syms in index.each(idx or { names = {} }, sym.name) do
+        collect(locs, path, path == file and bufnr or nil, syms, function(o)
+          return not o.def and vim.iter(passed_on(idx, path, o, sym.name)):any(function(loc)
+            return loc.file == home_file and loc.row == home_sym.defs[1].row and loc.col == home_sym.defs[1].col
+          end)
+        end)
+      end
+    elseif made_up then
       for path, syms in index.each(idx or { names = {} }, sym.name) do -- files that import it from here
         collect(outside, path, nil, path ~= file and syms or {}, function(o)
           return vim.iter(o.imp and { o.imp } or o.at == 'imp' and o.via or {}):any(function(i) -- (`root.name`)

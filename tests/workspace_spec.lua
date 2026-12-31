@@ -2564,8 +2564,8 @@ describe('imports', function()
       assert.equals(expected, fmt(await(symbols[op], open('main.zig'), { row, col })), vim.inspect(case))
     end
     local _, locs, skipped = await(symbols.rename, open('root.zig'), { 0, 10 }, 'Clock')
-    assert.equals('root.zig:0:10', fmt(locs))
-    assert.equals(1, skipped) -- `root.Timer`
+    assert.equals('main.zig:1:15 root.zig:0:10', fmt(locs))
+    assert.equals(0, skipped)
   end)
 
   it('takes a Zig constant for the name of an imported file that it stands for', function()
@@ -2593,6 +2593,28 @@ describe('imports', function()
     assert.equals('r.zig:0:10 r.zig:2:6', fmt(symbols.document(open('r.zig'))))
     local items = await(require('nvim-treesitter-locals.completion').complete, open('u.zig'), { 1, 12 })
     assert.equals('Node', items[1] and items[1].label)
+  end)
+
+  it('renames what a Zig file calls a declaration of an imported file, from there and from its uses', function()
+    project({
+      ['l.zig'] = 'pub const Node = u8;\n',
+      ['r.zig'] = 'const l = @import("l.zig");\npub const Al = l.Node;\npub const Node = l.Node;\n',
+      ['m.zig'] = 'pub const r = @import("r.zig");\nconst Al = r.Al;\nconst n: Al = r.Node;\nconst D = @import("r.zig").Al;\n',
+      ['far.zig'] = 'const m = @import("m.zig");\nconst n = m.r.Al;\n',
+      ['o.zig'] = 'const o = @import("l.zig");\nconst n = o.Al;\n',
+    })
+    local all = 'far.zig:1:14 m.zig:1:13 m.zig:3:27 r.zig:1:10'
+    for _, case in ipairs({
+      { 'r.zig', 1, 10, all },
+      { 'm.zig', 1, 13, all },
+      { 'm.zig', 3, 27, all },
+      { 'far.zig', 1, 14, all },
+      { 'r.zig', 2, 10, 'm.zig:2:16 r.zig:2:10' },
+    }) do
+      local file, row, col, expected = unpack(case)
+      local err, locs, skipped = await(symbols.rename, open(file), { row, col }, 'zz')
+      assert.same({ expected, 0 }, { err or fmt(locs), skipped }, vim.inspect(case))
+    end
   end)
 
   it('gives no name of Go that other packages use one they cannot see', function()
