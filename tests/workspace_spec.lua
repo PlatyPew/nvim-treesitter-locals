@@ -129,6 +129,14 @@ local IMPORTS = {
     "a.py:1:29 a.py:2:19",
   },
   {
+    "python: an option of the command line leads to where it is set, not to the attribute of a class",
+    {
+      ["a.py"] = "class C:\n    out = 1\nargs = p.parse_args()\nargs.out = 2\nprint(args.out)\n",
+    },
+    "a.py", 4, 11, "definition",
+    "a.py:3:5",
+  },
+  {
     "python: an option of the command line is used wherever the same variable has it",
     {
       ["a.py"] = "class C:\n    out = 1\n",

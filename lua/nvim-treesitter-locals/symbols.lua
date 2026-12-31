@@ -2476,7 +2476,7 @@ function M.definition(bufnr, pos, cb, class, all, known)
     locs = fitting(idx, bufnr, occ, locs, pos.file)
     local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
     local file = pos.file or index.path(bufnr)
-    if occ and idx and analysis.lang == 'python' and #defs > 0 and not occ.sym.name:find('^__') and vim.iter(defs):all(function(loc)
+    if occ and idx and analysis.lang == 'python' and #defs > 0 and (occ.def or not occ.loose) and not occ.sym.name:find('^__') and vim.iter(defs):all(function(loc)
       return loc.occ.loose
     end) then -- `c.debug = True` on something of unknown type: what the one class that has it defines
       local real, of = {}, {}
