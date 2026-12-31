@@ -1936,7 +1936,7 @@ describe('workspace', function()
       require('nvim-treesitter-locals.index').update(root, cb, true)
     end)
     return table.concat(vim.tbl_map(function(item)
-      return item.kind ~= 'keyword' and item.label or nil
+      return (item.kind ~= 'keyword' or item.label == 'default') and item.label or nil
     end, (await(require('nvim-treesitter-locals.completion').complete, buf, { row, #before:match('[^\n]*$') }))), ' ')
   end
 
@@ -2043,12 +2043,18 @@ describe('workspace', function()
     vim.fn.writefile({ 'export const side = 1' }, root .. '/side.ts')
     local ts = "import './side';\nexport * from './deep';\nexport { orig, was as now } from './lib';\n"
       .. 'export default class Main { run() {} }\nexport class Base { load() {} }\nfunction hidden() {}\n'
-    assert.equals('Base Deeper deep now orig', offered('tbase.ts', ts, 'tc.ts', "import { | } from './tbase';\nconst fake = 1;\n"))
-    assert.equals('Base Deeper deep now orig', offered('tc.ts', "import {|} from './tbase';\nconst fake = 1;\n"))
-    assert.equals('deep', offered('tc.tsx', "import {\n  de|\n} from './tbase';\nconst fake = <a/>;\n"))
-    assert.equals('deep', offered('tc.ts', "import Main, {\n  Base,\n  type de|,\n} from './tbase';\nconst fake = 1;\n"))
+    assert.equals('Base Deeper deep now orig default', offered('tbase.ts', ts, 'tc.ts', "import { | } from './tbase';\nconst fake = 1;\n"))
+    assert.equals('Base Deeper deep now orig default', offered('tc.ts', "import {|} from './tbase';\nconst fake = 1;\n"))
+    assert.equals('deep default', offered('tc.tsx', "import {\n  de|\n} from './tbase';\nconst fake = <a/>;\n"))
+    assert.equals('deep default', offered('tc.ts', "import Main, {\n  Base,\n  type de|,\n} from './tbase';\nconst fake = 1;\n"))
     vim.fn.writefile({ 'function one() {}', 'module.exports = { one, two() {} };' }, root .. '/cj.js')
     assert.equals('one two', offered('tc.js', "import { | } from './cj';\nconst fake = 1;\n"))
+    -- the default export
+    vim.fn.writefile({ 'function one() {}', 'export {', '  two, one as default,', '};' }, root .. '/named.js')
+    vim.fn.writefile({ "export * from './named';", "export { default as deal } from './named';" }, root .. '/all.js')
+    assert.equals('default', offered('tc.js', "import { de| as fake } from './named';\n"))
+    assert.equals('default', offered('tc.js', "export { de| as fake } from 'ext';\n"))
+    assert.equals('deal', offered('tc.js', "import { de| as fake } from './all';\n"))
   end)
 
   it('extracts and inlines a variable', function()

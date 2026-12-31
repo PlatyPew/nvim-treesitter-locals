@@ -495,7 +495,7 @@ function M.complete(bufnr, pos, cb, dropped)
         return sym.vis == 'export' and 3
       end)
     end
-    for word in (not module and pack.keywords or ''):gmatch('%S+') do
+    for word in (not module and pack.keywords or group == 'ecma' and 'default' or ''):gmatch('%S+') do
       add(word, 'keyword', 4)
     end
   end
@@ -673,6 +673,15 @@ function M.complete(bufnr, pos, cb, dropped)
     end
   end
 
+  --- Whether a script has a default export: `export default a`, `export { a as default }`.
+  -- ponytail: read from the text, a comment or string may look the same
+  local function has_default(at)
+    local text = '\n' .. table.concat(symbols.read_lines(at, nil, 0, 1e7), '\n')
+    return text:find('\n%s*export%s+default%f[^%w_$]') ~= nil or vim.iter(text:gmatch('\n%s*export%s*(%b{})')):any(function(list)
+      return list:find('%f[%w_$]default%s*[,}]') ~= nil
+    end)
+  end
+
   --- Offer what can be imported by name from the module `path`, as written in `from`. False when the project does
   --- not have that module.
   -- ponytail: `export { a as b }` offers `a` as well, and `import { a } from 'm'; export { a }` nothing: the index
@@ -706,6 +715,9 @@ function M.complete(bufnr, pos, cb, dropped)
           end) then
             add(sym.name, sym.kind, 1, detail)
           end
+        end
+        if group == 'ecma' and from == file and vim.startswith('default', prefix) and has_default(at) then
+          add('default', 'keyword', 4, detail)
         end
         for _, import in ipairs(entry.imports) do
           if not import.name and (group ~= 'ecma' or exported(import.path_pos[1]) == '*') then
