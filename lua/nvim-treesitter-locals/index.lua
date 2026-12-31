@@ -40,6 +40,7 @@ local M = {}
 ---@field stored? boolean what is on disk is all of it that can be stored
 ---@field used? integer when it was last asked for
 ---@field freed? boolean its files are to be loaded again (see M.release)
+---@field under? tsl.Index the one that this one stands in for, see M.with
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 M.STD = langs.set('std core alloc') -- the crates that come with Rust
@@ -339,7 +340,7 @@ function M.with(index, path, analysis)
     files[other] = old
   end
   files[path] = entry
-  local function by_path(all, own, get)
+  local function by_path(all, own)
     return setmetatable({}, {
       __index = function(names, name)
         local old, new = all[name], own[name]
@@ -347,8 +348,8 @@ function M.with(index, path, analysis)
           return old
         end
         local out = {}
-        for other in pairs(old or {}) do
-          out[other] = other ~= path and get(other, name) or nil
+        for other, at in pairs(old or {}) do
+          out[other] = other ~= path and at or nil
         end
         out[path] = new
         names[name] = out
@@ -358,12 +359,9 @@ function M.with(index, path, analysis)
   end
   return setmetatable({
     files = files,
-    names = by_path(index.names, syms, function(other, name)
-      return M.at(index, other, name)
-    end),
-    owners = by_path(index.owners, owns, function()
-      return true
-    end),
+    names = by_path(index.names, syms),
+    owners = by_path(index.owners, owns),
+    under = index,
     resolved = {},
     links = {},
   }, { __index = index })
@@ -546,7 +544,10 @@ end
 function M.at(index, path, name)
   local by_path = index.names[name]
   local syms = by_path and by_path[path]
-  if type(syms) == 'number' then
+  if type(syms) == 'number' and index.under then
+    syms = M.at(index.under, path, name)
+    by_path[path] = syms
+  elseif type(syms) == 'number' then
     syms = unpack_at(index.files[path], syms)
     for _, s in ipairs(syms) do
       s.name = name

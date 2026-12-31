@@ -98,6 +98,7 @@ local M = {}
 ---@field occs tsl.Occ[] sorted by position
 ---@field single? tsl.Index see index.single
 ---@field top? tsl.Top nil for a part of a file
+---@field part? true only a part of the file was analyzed again, see partial.lua
 ---@field typed? true not quite that of the buffer, see partial.lua: the index does not have it
 local Analysis = {}
 Analysis.__index = Analysis

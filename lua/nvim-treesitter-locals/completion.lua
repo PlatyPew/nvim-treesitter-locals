@@ -31,6 +31,14 @@ local MODULES = { lua = true, go = true, zig = true }
 local ITEMS = { java = true, ecma = true }
 -- Languages where the members of the class around the cursor, inherited ones too, have their bare names.
 local BARE = { java = true, cpp = true }
+-- Languages where a variable is of one type, and those of them where a value does not have everything that its type has.
+local TYPED = langs.set('c cpp go java rust typescript tsx zig')
+local VALUES = {
+  cpp = langs.set('field method function var'),
+  rust = langs.set('field method function'),
+  zig = langs.set('field method function'),
+}
+local CLOSED = langs.set('c cpp go java rust') -- see `closing`
 
 --- What is being typed at `pos`.
 ---@param bufnr integer
@@ -174,6 +182,26 @@ local function repeated(text, word, at)
   return false
 end
 
+--- What the member access at the end of `head` lacks to be a statement: without it `user.na` is a type to the parser of
+--- Java, and in Go after an `if`; in Rust the next line gets in its way, and in C++ a body of nothing else is a list of values.
+---@param head string the line up to the cursor
+---@param lang string
+---@return string
+local function closing(head, lang)
+  local open, block = {}, false
+  for bracket in head:gsub('"[^"]*"', ''):gmatch('[()%[%]]') do
+    if bracket == '(' or bracket == '[' then
+      table.insert(open, 1, bracket == '(' and ')' or ']')
+    else
+      table.remove(open, 1)
+    end
+  end
+  for _, word in ipairs(lang ~= 'java' and { 'if', 'for', 'while', 'switch', 'match' } or {}) do
+    block = block or head:find('%f[%w_]' .. word .. '%s[^{]*$') ~= nil
+  end
+  return table.concat(open) .. (block and ' {}' or lang ~= 'go' and ';' or '')
+end
+
 --- Syntax tree and symbol table for completing at `pos`. With no name typed yet (`a.`) the parser
 --- takes the next name in the file for the member, so one is put in for it.
 --- While a word is typed they stay those of its first letters, together with the text and cursor of
@@ -202,15 +230,20 @@ local function analyze(bufnr, pos, parser, prefix, sep)
     return last
   end
   local nameless = sep and prefix == ''
-  if nameless then
+  local line = CLOSED[typing.lang] and sep and sep ~= '::' and api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or nil
+  local close = line and not line:find('%S', pos[2] + 1) and closing(line:sub(1, pos[2]), typing.lang) or ''
+  if nameless or close ~= '' then
     local here = { pos[1], pos[2], at }
-    typing.text, typing.root = partial.replace(tree, text, here, here, 'x', typing.lang)
+    typing.text, typing.root = partial.replace(tree, text, here, here, (nameless and 'x' or '') .. close, typing.lang)
   end
   typing.root = locals.tree(typing.root, typing.text, typing.lang)
   typing.analysis = partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
   if not typing.analysis then
-    typing.analysis = nameless and locals.analyze(typing.root, typing.text, typing.lang) or not nameless and locals.get(bufnr) or nil
-    partial.keep(bufnr, typing.root, typing.text, typing.analysis)
+    local own = typing.text == text
+    typing.analysis = not own and locals.analyze(typing.root, typing.text, typing.lang) or own and locals.get(bufnr) or nil
+    if own or typing.lang ~= 'java' then -- (it does not help there, and asks for another analysis of the buffer)
+      partial.keep(bufnr, typing.root, typing.text, typing.analysis)
+    end
   end
   last = alone and typing or last
   return typing
@@ -437,6 +470,50 @@ function M.complete(bufnr, pos, cb, dropped)
     return known
   end
 
+  --- Offer the members at `places`; `written`: only fields, and none of these. Returns whether there are any, whatever
+  --- is typed.
+  ---@param places tsl.Place[]
+  local function members_at(idx, places, written)
+    local any, values = false, not written and VALUES[analysis.lang] or nil
+    local around = not written and places[1] and enclosing()[1]
+    --- Whether `def`, a member of `place` of this kind, can be named here.
+    local function fits(def, kind, place, here)
+      if written then
+        return kind == 'field'
+      elseif values and not values[kind] or place.enum and (kind == 'field' or kind == 'constant') then
+        return false
+      elseif here and typed(def) or def.private and not here and around ~= place.name then
+        return false
+      end
+      return not place.range or place.range[1] <= def.row and def.row <= place.range[2]
+    end
+    for _, place in ipairs(places) do
+      local here = place.file == file
+      local hidden = group == 'go' and vim.fs.dirname(place.file) ~= vim.fs.dirname(file)
+      any = any or place.enum or not here and (idx.owners[place.name] or {})[place.file] ~= nil
+      -- (an embedded type is a field too: only the index holds all uses of a name)
+      local indexed = idx and idx.files[place.file] and not (here and place.range)
+      for _, syms in ipairs({ here and analysis.symbols or {}, indexed and starting(idx, place.file) or {} }) do
+        for _, sym in ipairs(syms) do
+          local function meant(def)
+            return def.recv == place.name and fits(def, def.kind or sym.kind, place, here)
+          end
+          any = any or here and sym.vis == 'member' and vim.iter(sym.defs):any(meant)
+          local open = vim.startswith(sym.name, prefix) and not (written or {})[sym.name] and not (hidden and not sym.name:find('^%u'))
+          local def = open and sym.vis == 'member' and vim.iter(sym.defs):find(meant)
+          local occ = def or open and (written or group == 'go') and vim.iter(sym.refs):find(function(ref)
+            return ref.embed == place.name
+          end)
+          if occ then
+            local kind = not written and def and (def.kind or sym.kind) or 'field'
+            add(sym.name, kind, written and 0 or place.loose and 2 or 1, not here and place.file:sub(#idx.root + 2) or nil, (not here or syms == analysis.symbols) and occ or nil)
+          end
+        end
+      end
+    end
+    return any
+  end
+
   --- Offer the fields of `struct` that are not written yet. Returns whether nothing else can stand here.
   local function fields(idx)
     local written, keyed = {}, group == 'rust'
@@ -451,24 +528,7 @@ function M.complete(bufnr, pos, cb, dropped)
         keyed = keyed or key ~= nil
       end
     end
-    for _, place in ipairs((places_of(idx, struct))) do
-      local here = place.file == file
-      local hidden = group == 'go' and vim.fs.dirname(place.file) ~= vim.fs.dirname(file)
-      -- (an embedded type is a field too: only the index holds all uses of a name)
-      for _, syms in ipairs({ here and analysis.symbols or {}, idx and idx.files[place.file] and starting(idx, place.file) or {} }) do
-        for _, sym in ipairs(syms) do
-          local open = vim.startswith(sym.name, prefix) and not written[sym.name] and not (hidden and not sym.name:find('^%u'))
-          local occ = open and (sym.vis == 'member' and vim.iter(sym.defs):find(function(def)
-            return def.recv == place.name and (def.kind or sym.kind) == 'field'
-          end) or vim.iter(sym.refs):find(function(ref)
-            return ref.embed == place.name
-          end))
-          if occ then
-            add(sym.name, 'field', 0, not here and place.file:sub(#idx.root + 2) or nil, (not here or syms == analysis.symbols) and occ or nil)
-          end
-        end
-      end
-    end
+    members_at(idx, places_of(idx, struct), written)
     return keyed and #items > 0
   end
 
@@ -610,6 +670,15 @@ function M.complete(bufnr, pos, cb, dropped)
 
   local function members(idx)
     local owner = SELF[recv] and enclosing()[1]
+    if TYPED[analysis.lang] and sep ~= '::' and not owner then
+      local known = false
+      symbols.type_definition(bufnr, { row, start }, function(places, open)
+        known = members_at(idx, places) and not open
+      end, typing, idx)
+      if known then
+        return
+      end
+    end
     if owner then
       members_of(idx, owner)
       lineage(idx, owner, 1)

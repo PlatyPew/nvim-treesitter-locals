@@ -251,6 +251,7 @@ end, { force = true })
 return {
   declaration = declaration,
   names = names,
+  owner = owner_name,
   storage = storage, -- these six are shared with the C++ pack
   around = around,
   declared = declared,

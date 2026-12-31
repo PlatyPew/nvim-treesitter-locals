@@ -416,6 +416,18 @@ function M.analyze(bufnr, root, text, lang, row, col)
     end
   end
   analysis.exports, analysis.symbols = rest.exports, merge(rest, analysis.symbols, copies)
+  analysis.part = true
+  local full, at = whole.analysis, analysis.at
+  --- (elsewhere in the file, what the full analysis found there)
+  function analysis:at(line, column)
+    local found = at(self, line, column)
+    if found or first <= line and line <= last then
+      return found
+    end
+    local old = full:at(line > last and line - last + was or line, column)
+    local sym = old and rest.from[old.sym]
+    return sym and setmetatable({ sym = copies[sym] or sym, row = line }, { __index = old }) or nil
+  end
   for name, own in pairs(analysis.bases) do
     local old = whole.analysis.bases[name]
     if old and (own.impls or old.impls) then -- Rust: the traits of the other `impl`s

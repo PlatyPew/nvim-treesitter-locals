@@ -166,6 +166,8 @@ local module_name = index.module_name
 ---@field owner? string the class or table `name` is a member of
 ---@field mod? string last name of the import path that led to the file
 ---@field loose? true `file` has no such top-level name, only members of something called that
+---@field range? integer[] {start_row, end_row}: only the members in there
+---@field enum? boolean only what a value of this enum has, which are not the other values
 ---@field star? true without `name`: the module itself, not what it exports by default
 
 ---@param idx tsl.Index
@@ -1641,7 +1643,8 @@ end
 
 --- Every occurrence in the index of the symbol that occurs at `from`, nil when that is not in there.
 ---@param idx tsl.Index
----@param from { file: string, bufnr?: integer, row: integer, col: integer, sym: tsl.Symbol, occ: tsl.Occ }
+---@param from { file: string, bufnr?: integer, row: integer, col: integer, sym: tsl.Symbol, occ: tsl.Occ, new?: boolean }
+---  `new`: the index may not have it
 ---@param from_lang string
 ---@param defs_only? boolean|'fast' leave out the references in other files; `fast`: without a look at files that
 ---  define no such name, so constructors there may be missing
@@ -1674,6 +1677,10 @@ local function link(idx, from, from_lang, defs_only, overrides)
     if loc.file == file and loc.row == from.row and loc.col == from.col and loc.vis == sym.vis then
       return narrow(all, loc, idx, pack, overrides)
     end
+  end
+  if from.new then
+    collect(all, file, from.bufnr, { setmetatable({ defs = {}, refs = { occ } }, { __index = sym }) })
+    return narrow(all, all[#all], idx, pack, overrides)
   end
 end
 
@@ -3973,23 +3980,37 @@ end
 
 local NO_TYPE = langs.set('var parameter function method field constant constructor macro label namespace import file')
 
+-- Declarations of another name for a type, by the field of that.
+local ALIAS = {
+  type_definition = 'type', alias_declaration = 'type', type_item = 'type', type_alias = 'type', type_spec = 'type',
+  type_alias_declaration = 'value',
+}
+
+-- Languages where a value of an enum does not have the others as members.
+local ENUMS = langs.set('cpp rust typescript tsx zig')
+
+local parsed = {} ---@type table<string, table> files that types were looked up in, for as long as the index says the same about them
+
 --- Where the type of the symbol under `pos` is defined, as far as the code names it: with a variable or
 --- field, as the result of a function, or in `x = User()`. A type leads to itself.
 ---@param bufnr integer
 ---@param pos integer[]
----@param cb fun(locs: tsl.Location[])
-function M.type_definition(bufnr, pos, cb)
+---@param cb fun(locs: tsl.Location[]|tsl.Place[], open?: boolean)
+---@param known? tsl.Typing what the buffer is while the member at `pos` is typed: `cb` gets where the members of the object in
+---  front of it are, if that is certain, and whether there may be more
+---@param all? tsl.Index with `known`
+function M.type_definition(bufnr, pos, cb, known, all)
   local typed = require('nvim-treesitter-locals.typed') -- (here: nothing else needs it)
-  if index.undecided(bufnr) then
+  if not known and index.undecided(bufnr) then
     return index.update(index.root(bufnr) --[[@as string]], function()
       M.type_definition(bufnr, pos, cb)
     end)
   end
-  local occ, analysis = origin(bufnr, pos)
+  local occ, analysis = origin(bufnr, pos, known and known.analysis)
   if not analysis then
     return cb({})
   end
-  with_index(bufnr, analysis, function(idx)
+  local function run(idx)
     if not api.nvim_buf_is_valid(bufnr) then
       return cb({})
     end
@@ -3998,9 +4019,32 @@ function M.type_definition(bufnr, pos, cb)
     local ltree = parser:language_for_range(range)
     ltree = ltree:lang() == parser:lang() and parser or ltree
     sources[file] = { file = file, bufnr = bufnr, text = bufnr, analysis = analysis, root = locals.tree((ltree:tree_for_range(range) or ltree:trees()[1]):root(), bufnr, ltree:lang()) }
+    if known then
+      sources[file].text, sources[file].root = known.text, known.root
+    end
 
     local function source(path)
-      if not sources[path] then
+      if known and not sources[path] then -- for each letter that is typed: what the index says has to do
+        local entry = idx.files[path]
+        if not parsed[path] or parsed[path].entry ~= entry then
+          parsed = vim.tbl_count(parsed) < 8 and parsed or {}
+          local text = table.concat(M.read_lines(path, nil, 0, 1e7), '\n') .. '\n'
+          parsed[path] = { file = path, text = text, root = locals.parse(text, entry.lang), entry = entry, analysis = {
+            lang = entry.lang,
+            imports = entry.imports,
+            at = function(self, row, col)
+              local node = self.root:named_descendant_for_range(row, col, row, col)
+              for _, loc in ipairs(collect({}, path, nil, index.at(all, path, node and vim.treesitter.get_node_text(node, text)) or {}, function(o)
+                return o.row == row and o.col == col
+              end)) do
+                return setmetatable({ sym = loc.sym }, { __index = loc.occ })
+              end
+            end,
+          } }
+          parsed[path].analysis.root = parsed[path].root
+        end
+        sources[path] = parsed[path]
+      elseif not sources[path] then
         local text = table.concat(M.read_lines(path, nil, 0, 1e7), '\n') .. '\n'
         local lang = idx.files[path].lang
         local root = locals.parse(text, lang)
@@ -4009,7 +4053,10 @@ function M.type_definition(bufnr, pos, cb)
       return sources[path]
     end
     local function node_of(loc)
-      return source(loc.file).root:named_descendant_for_range(loc.row, loc.col, loc.row, loc.end_col)
+      local src = source(loc.file)
+      local node = src.root:named_descendant_for_range(loc.row, loc.col, loc.row, loc.end_col)
+      -- (the index may be about another text)
+      return known and loc.kind ~= 'file' and (not node or vim.treesitter.get_node_text(node, src.text) ~= loc.name) and src.root or node
     end
 
     --- Whether `loc` defines a type, and no type parameter.
@@ -4030,8 +4077,68 @@ function M.type_definition(bufnr, pos, cb)
         or vim.treesitter.get_node_text(value, text) == '@This()')
     end
 
-    local of, meant
+    local types, places_of
     local busy = {} ---@type table<tsl.Occ, true> what is being looked at: `x = x.y`
+
+    --- Where the members of `type` are: with it and all it is based on. `open`: there may be more.
+    function places_of(type)
+      local pack = pack_of(idx, type.file)
+      -- (the parser may not see all of a class with macros in it)
+      local broken = known and pack.merge_exports and type.occ and node_of(type):parent():has_error() or false
+      if known and (idx.files[type.file].lang == 'c' or idx.files[type.file].lang == 'zig') then -- (based on nothing)
+        return { type }, broken
+      end
+      local places, open = M.lineage(idx, type.file, type.name, idx.files[type.file].bases)
+      places[1] = known and pack.merge_exports and type or places[1]
+      if not known or pack.merge_exports then
+        return places, open or broken
+      end
+      local lang, name = idx.files[type.file].lang, type.name
+      for path, entry in pairs(idx.files) do -- an `impl` or method in another file
+        if path ~= type.file and entry.lang == lang and (entry.bases[name] or (idx.owners[name] or {})[path])
+          and vim.iter(type_places(idx, path, name, entry.bases)):any(function(at)
+            return at.file == type.file and at.name == name
+          end) then
+          vim.list_extend(places, { { file = path, name = name } })
+          vim.list_extend(places, (M.lineage(idx, path, name, entry.bases)))
+        end
+        for param, names in pairs(lang == 'rust' and entry.lang == lang and entry.bases or {}) do
+          if names.impls and not names.at then -- `impl<T> Trait for T`
+            for _, place in ipairs((M.lineage(idx, path, param, entry.bases))) do
+              places[#places + 1] = { file = place.file, name = place.name, loose = true }
+            end
+          end
+        end
+      end
+      if lang == 'go' and type.occ and not busy[type.occ] then
+        busy[type.occ] = true
+        local decl = node_of(type):parent()
+        local body = decl and decl:field('type')[1]
+        body = body and body:type() == 'struct_type' and body:named_child(0) or body
+        for _, child in ipairs(body and body:named_children() or {}) do
+          local embeds = child:type() == 'field_declaration' and not child:field('name')[1] and child:field('type')[1]
+            or child:type() == 'type_elem' and child:named_child(0)
+          local found = embeds and types(source(type.file), embeds) or {}
+          open = open or embeds and #found == 0
+          for _, other in ipairs(found) do
+            local more, unclear = places_of(other)
+            vim.list_extend(places, more)
+            open = open or unclear
+          end
+        end
+        busy[type.occ] = nil
+      end
+      if lang == 'rust' then -- (nearly all there have traits of the library)
+        open = vim.iter(places):any(function(place)
+          return vim.iter((idx.files[place.file].bases[place.name] or {}).impls or {}):any(function(impl)
+            return impl.trait:match('%w+$') == 'Deref' -- it has the members of another type too
+          end)
+        end)
+      end
+      return places, open
+    end
+
+    local of, meant
 
     --- What `node` of `src` means there (or the occurrence `at`): definitions that are certain. And whether it
     --- also names a function: C++ `stat()`, next to `struct stat`.
@@ -4054,9 +4161,9 @@ function M.type_definition(bufnr, pos, cb)
       if not at then
         return {}
       end
-      local sym, object, element = at.sym, nil, nil
+      local sym, object, element, how = at.sym, nil, nil, nil
       if sym.vis == 'member' and not at.def then
-        object, element = typed.object(node)
+        object, element, how = typed.object(node)
       end
 
       --- In Rust `x.pet` is the field and `x.pet()` the method, where a type has both.
@@ -4077,13 +4184,15 @@ function M.type_definition(bufnr, pos, cb)
         return #fit > 0 and fit or defs
       end
 
-      local members, holds = {}, object and of(src, object) or {}
+      local members, holds = {}, object and of(src, object, element, how or known and 'type') or {}
       for _, type in ipairs(not (element and #holds > 1) and holds or {}) do -- (`m[k].x`: of the key or the value)
         local found = {}
-        for _, place in ipairs((M.lineage(idx, type.file, type.name, idx.files[type.file].bases))) do
-          found = #found > 0 and found or defs_at(idx, { { file = place.file, name = sym.name, owner = place.name } })
+        for _, place in ipairs((places_of(type))) do
+          found = #found > 0 and found or vim.tbl_filter(function(def)
+            return not (known and place.range) or place.range[1] <= def.row and def.row <= place.range[2]
+          end, defs_at(idx, { { file = place.file, name = sym.name, owner = place.name } }))
         end
-        found = #found > 0 and found or vim.tbl_filter(function(def) -- `typedef struct { int size; } Box;`, whatever the tag
+        found = (#found > 0 or known) and found or vim.tbl_filter(function(def) -- `typedef struct { int size; } Box;`, whatever the tag
           return type.range and def.file == type.file and type.range[1] <= def.row and def.row <= type.range[2]
         end, defs_at(idx, { { file = type.file, name = sym.name } }))
         vim.list_extend(members, fitting(found))
@@ -4099,10 +4208,15 @@ function M.type_definition(bufnr, pos, cb)
       local value = object and at.at ~= 'own' and vim.iter(meant(src, object)):any(function(def) -- of unknown type
         return def.kind == 'var' or def.kind == 'parameter' or def.kind == 'field'
       end)
-      local from = { file = src.file, bufnr = src.bufnr, row = at.row, col = at.col, sym = sym, occ = at }
-      local locs = index.shared(sym, src.file, lang) and link(idx, from, lang, true) or collect({}, src.file, src.bufnr, { sym })
+      local from = { file = src.file, bufnr = src.bufnr, row = at.row, col = at.col, sym = sym, occ = at, new = known ~= nil }
+      local locs = index.shared(sym, src.file, lang) and link(idx, from, lang, known and 'fast' or true) or collect({}, src.file, src.bufnr, { sym })
+      local own, self = {}, at.recv or at.self -- the types that have the member: another may have the only one that is found
+      for _, place in ipairs(known and self and M.lineage(idx, src.file, self, idx.files[src.file].bases) or {}) do
+        own[place.name] = true
+      end
       locs = vim.tbl_filter(function(loc)
-        return not loc.weak and (not value or loc.recv == at.recv)
+        local other = known and not at.def and loc.recv and NO_TYPE[loc.kind] and not own[loc.recv]
+        return not loc.weak and (not value or loc.recv == at.recv) and (not other or not at.recv and loc.file == src.file)
       end, locs)
       local defs, decls = split_defs(locs)
       defs = fitting(#defs > 0 and defs or decls)
@@ -4125,7 +4239,7 @@ function M.type_definition(bufnr, pos, cb)
           local own = named and there.analysis:at(outer:named_child(0):start())
           loc = own and collect({}, loc.file, loc.bufnr, { own.sym }, is_def)[1] or loc
         end
-        local bodies = loc.occ and body_of(idx, loc, src.file) or {}
+        local bodies = loc.occ and not known and body_of(idx, loc, src.file) or {} -- (see `original`)
         vim.list_extend(out, #bodies > 0 and bodies or { loc })
       end
       return out, vim.iter(locs):any(function(loc)
@@ -4133,13 +4247,50 @@ function M.type_definition(bufnr, pos, cb)
       end)
     end
 
-    --- The types that the names in `node` stand for.
-    local function types(src, node)
-      local out = {}
-      for _, name in ipairs(typed.names(node, src.text)) do
-        for _, loc in ipairs(meant(src, name)) do
-          out[#out + 1] = (loc.kind == 'file' and src.analysis.lang == 'zig' or is_type(loc)) and loc or nil
+    --- The struct, class or the like that the type at `loc` is, which may be another name for one: `typedef struct A B;`
+    local function original(loc)
+      local decl = loc.kind ~= 'file' and loc.sym.ns ~= 'tag' and node_of(loc)
+      while decl and (decl:type():find('identifier$') or decl:type():find('_declarator$')) do
+        decl = decl:parent()
+      end
+      local field = decl and ALIAS[decl:type()]
+      local to = field and decl:field(field)[1]
+      if not to or to:type() == 'struct_type' or to:type() == 'interface_type' or to:type() == 'object_type' then
+        return { loc }
+      elseif busy[loc.occ] then
+        return {}
+      end
+      busy[loc.occ] = true
+      local out = types(source(loc.file), to)
+      busy[loc.occ] = nil
+      if decl:type() == 'type_spec' then -- (Go: a type of its own, with the fields of the other)
+        return #out == 0 and to:type() ~= 'qualified_type' and { loc } or {}
+      end
+      return out
+    end
+
+    --- The types that the names in `node` stand for. With `known` only one that a value has itself, or with `element`
+    --- what it holds.
+    function types(src, node, element)
+      local out, names = {}, typed.names(node, src.text)
+      if known and node then
+        local owner = langs.get(src.analysis.lang).owner
+        if owner and node:field('body')[1] and not node:field('name')[1] then -- `struct { int a; } x;`
+          local first, _, last = node:range()
+          return { { file = src.file, name = owner(node, src.text) or '', kind = 'type', range = { first, last }, row = first, col = 0 } }
+        elseif #names > 1 or not typed.plain(node, element and not owner) then
+          return out
         end
+      end
+      for _, name in ipairs(names) do
+        for _, loc in ipairs(meant(src, name)) do
+          local is = loc.kind == 'file' and src.analysis.lang == 'zig' or is_type(loc)
+          vim.list_extend(out, is and (known and original(loc) or { loc }) or {})
+        end
+      end
+      local behind = #out == 0 and node and node:parent():field('type')[1] and node:next_sibling()
+      if behind and behind:type() == 'ERROR' and behind:named_child_count() == 1 and langs.get(src.analysis.lang).owner then
+        return types(src, behind:named_child(0), element) -- `EXTERN win_T *curwin;`: the parser takes the macro for the type
       end
       return out
     end
@@ -4149,8 +4300,8 @@ function M.type_definition(bufnr, pos, cb)
     end
 
     --- The types of what `loc` defines. `step`: it is the `a` of `b = a`, and no other may follow.
-    local function types_of_def(loc, step)
-      if loc.kind == 'file' then
+    local function types_of_def(loc, step, element)
+      if loc.kind == 'file' or known and step and is_function(loc.kind) then
         return {}
       end
       local src = source(loc.file)
@@ -4167,17 +4318,25 @@ function M.type_definition(bufnr, pos, cb)
       end
       local out = {}
       for _, written in ipairs(all) do
-        vim.list_extend(out, types(src, written.type))
+        local holder = known and element and lang == 'cpp' and node_of(loc):parent()
+        if not holder or holder:type():find('^array') or holder:type():find('^pointer') then -- (else it has an operator)
+          vim.list_extend(out, types(src, written.type, element))
+        end
       end
       if vim.iter(all):any(function(written)
         return written.type
       end) then
         return out
       end
+      local value = known and all[1].value
+      if value then
+        local object, inner, how = typed.base(value)
+        return object and not (element and inner) and of(src, object, element or inner, how) or {}
+      end
       for _, written in ipairs(all) do
         local made, found = typed.made(written.value, src.text), {}
         if made.type then
-          found = types(src, made.type)
+          found = types(src, made.type, element)
         elseif made.class and not (made.called and langs.group(lang) == 'ecma') then -- (no class is called without `new`)
           local defs, call = meant(src, made.class)
           for _, def in ipairs(defs) do
@@ -4191,7 +4350,7 @@ function M.type_definition(bufnr, pos, cb)
           end
         elseif made.name and not made.empty and not step then
           for _, def in ipairs(meant(src, made.name)) do
-            vim.list_extend(found, is_type(def) and { def } or types_of_def(def, true))
+            vim.list_extend(found, is_type(def) and (known and {} or { def }) or types_of_def(def, true, element))
           end
         end
         if #found == 0 and not made.empty and not written.unset then
@@ -4202,7 +4361,8 @@ function M.type_definition(bufnr, pos, cb)
       return out
     end
 
-    function of(src, node)
+    --- `how`: see typed.object, or 'type' when it may be the name of a type as well.
+    function of(src, node, element, how)
       local at = src.analysis:at((node:start()), (select(2, node:start())))
       local out = {}
       if not at or busy[at] then
@@ -4210,7 +4370,12 @@ function M.type_definition(bufnr, pos, cb)
       end
       busy[at] = true
       for _, loc in ipairs(meant(src, node)) do
-        vim.list_extend(out, is_type(loc) and { loc } or types_of_def(loc))
+        local is = is_type(loc)
+        if known and (is and not how or not is and is_function(loc.kind) ~= (how == 'called')) then
+          out = {}
+          break
+        end
+        vim.list_extend(out, is and (known and original(loc) or { loc }) or types_of_def(loc, nil, element))
       end
       busy[at] = nil
       return out
@@ -4218,6 +4383,32 @@ function M.type_definition(bufnr, pos, cb)
 
     local at = occ and { occ.row, occ.col, occ.row, occ.end_col } or range
     local src = sources[file]
+    if known then
+      local name = src.root:named_descendant_for_range(pos[1], pos[2], pos[1], pos[2] + 1)
+      local object, element, how = nil, nil, nil
+      if name then
+        object, element, how = typed.object(name)
+      end
+      local places, open = {}, false
+      for _, type in ipairs(object and of(src, object, element, how) or {}) do
+        local more, unclear = places_of(type)
+        local arrow = name:prev_sibling():type() == '->' and vim.iter(more):any(function(place)
+          return vim.iter(index.at(idx, place.file, 'operator->') or {}):any(function(sym)
+            return vim.iter(sym.defs):any(function(def)
+              return def.recv == place.name
+            end)
+          end)
+        end)
+        if arrow then -- (C++: what that returns)
+          return cb({})
+        end
+        local decl = ENUMS[idx.files[type.file].lang] and type.kind ~= 'file' and node_of(type):parent()
+        more[1].enum = decl and decl:named_child(decl:named_child_count() - 1):type():find('^enum') ~= nil
+        vim.list_extend(places, more)
+        open = open or unclear
+      end
+      return cb(places, open)
+    end
     local node = src.root:named_descendant_for_range(unpack(at))
     local keyword = node and not occ and node:type():find('identifier$') -- `Self`
     local out = sorted(node and (occ and of(src, node) or keyword and types(src, node)) or {}, file)
@@ -4228,7 +4419,17 @@ function M.type_definition(bufnr, pos, cb)
       end
     end
     cb(out)
-  end)
+  end
+  if known then
+    local file = index.path(bufnr)
+    local idx = all and all.files[file] and index.with(all, file, analysis) or index.single(analysis, file)
+    if all and analysis.part then -- (it defines what the file did before: what was found out about names holds)
+      all.links, all.resolved = all.links or {}, all.resolved or {}
+      idx.links, idx.resolved = all.links, all.resolved
+    end
+    return run(idx)
+  end
+  with_index(bufnr, analysis, run)
 end
 
 ---@class tsl.Call

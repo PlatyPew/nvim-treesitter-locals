@@ -158,6 +158,34 @@ function M.names(node, source, out)
   return out
 end
 
+-- What may stand around the name of a type while its values are still of that type, and what makes lists of it.
+local AROUND_TYPE = set(
+  'pointer_type reference_type nullable_type type_annotation parenthesized_type union_type literal_type optional_type readonly_type'
+    .. ' trailing_return_type type_descriptor annotated_type dynamic_type abstract_type lifetime dimensions error_union_type'
+)
+local LISTS = set('array_type slice_type implicit_length_array_type')
+local REST = set('spread_parameter variadic_parameter_declaration') -- `Pet... rest`
+
+--- Whether a value declared with the type at `node` is of the one that is named there, and not of `Map<K, V>`; with
+--- `element` whether what it holds is.
+---@param node TSNode
+---@param element? boolean
+---@return boolean
+function M.plain(node, element)
+  local lists = REST[node:parent():type()] and 1 or 0
+  local function plain(part)
+    local ptype = part:type()
+    local last = QUALIFIED[ptype]
+    if last then
+      part = last == '' and part:named_child(part:named_child_count() - 1) or part:field(last)[1]
+      return part ~= nil and plain(part)
+    end
+    lists = lists + (LISTS[ptype] and 1 or 0)
+    return (part:named_child_count() == 0 or (LISTS[ptype] or AROUND_TYPE[ptype]) ~= nil) and vim.iter(part:named_children()):all(plain)
+  end
+  return plain(node) and lists == (element and 1 or 0)
+end
+
 -- Expressions that make an object, by the field of its type.
 local MAKES = {
   composite_literal = 'type', compound_literal_expression = 'type', object_creation_expression = 'type',
@@ -206,31 +234,49 @@ local AROUND = {
   cast_expression = 'type', type_assertion_expression = 'type', type_descriptor = 'type', as_expression = -1, scoped_type_identifier = -1,
 }
 for wrap in pairs(set('try_expression await_expression non_null_expression parenthesized_expression pointer_expression'
-  .. ' unary_expression index_expression subscript_expression subscript array_access await')) do
+  .. ' unary_expression index_expression subscript_expression subscript array_access await struct_initializer')) do
   AROUND[wrap] = 0
 end
+local CALLS = set('call_expression call method_invocation')
+local MADE = set('struct_initializer new_expression cast_expression type_assertion_expression as_expression')
 
---- The name of the object in front of the member name `node`: `a` or `b` for the `c` of `a.c` or `a.b.c`, or
---- of the function or list that gives it: `f` for the `c` of `f().c` or `f[1].c`.
+--- The name of what gives the value of the expression `node`: `b` for `a.b`, `f` for `f()` and `f[1]`.
+---@param node TSNode?
+---@return TSNode?
+---@return boolean? element it is one of what that name holds: `f[1]`
+---@return 'called'|'made'|nil how the name is called to get it, or that of its type: `new F()`, `(F *)p`
+function M.base(node)
+  local element, how = false, nil
+  while node do
+    if node:named_child_count() == 0 then
+      return node, element, how
+    end
+    local ntype = node:type()
+    if ntype == 'unary_expression' and node:child(0):type() ~= '&' and node:child(0):type() ~= '*' then
+      return nil -- `!a`, `typeof a`
+    end
+    how = (MADE[ntype] or MAKES[ntype]) and 'made' or CALLS[ntype] and 'called' or how
+    element = element or ntype:find('^index') ~= nil or ntype:find('^subscript') ~= nil or ntype == 'array_access'
+    local inside = AROUND[ntype] or QUALIFIED[ntype] or MAKES[ntype]
+    if type(inside) == 'number' then
+      node = node:named_child(inside % node:named_child_count())
+    else
+      node = inside and (node:field(inside)[1] or MADE[ntype] and node:field('type')[1]) or node:field('field')[1]
+    end
+  end
+end
+
+--- `M.base` of the object in front of the member name `node`: `a` or `b` for the `c` of `a.c` or `a.b.c`.
 ---@param node TSNode
 ---@return TSNode?
----@return boolean? element it is one of what that name holds: `f[1].c`
+---@return boolean? element
+---@return 'called'|'made'|nil how
 function M.object(node)
-  local parent, element = node:parent(), false
+  local parent = node:parent()
   for _, field in ipairs(parent and { 'object', 'value', 'argument', 'operand' } or {}) do
     local object = parent:field(field)[1]
-    while object and not object:equal(node) do
-      if object:named_child_count() == 0 then
-        return object, element
-      end
-      local otype = object:type()
-      local inside = AROUND[otype] or QUALIFIED[otype] or MAKES[otype]
-      element = element or otype:find('^index') ~= nil or otype:find('^subscript') ~= nil or otype == 'array_access'
-      if type(inside) == 'number' then
-        object = object:named_child(inside % object:named_child_count())
-      else
-        object = inside and object:field(inside)[1] or object:field('field')[1]
-      end
+    if object and not object:equal(node) then
+      return M.base(object)
     end
   end
 end

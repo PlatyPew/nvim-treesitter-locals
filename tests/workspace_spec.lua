@@ -2506,6 +2506,56 @@ describe('workspace', function()
     end
   end)
 
+  it('completes only the members of the type that the code names', function()
+    vim.fn.mkdir(root .. '/ct', 'p')
+    vim.fn.writefile(vim.split([[
+struct pet { int legs; struct { int day, year; } born; };
+typedef struct { char *title; union { int num; float real; }; struct pet pets[4]; } Card;
+typedef struct person {
+  int age;
+  Card *card;
+  struct person *next;
+  int (*run)(void);
+} *Person;
+typedef Card Alias;
+struct pet *find(int age);
+struct other { int nope; };
+EXTERN Card *top;]], '\n'), root .. '/ct/t.h')
+    local c = '#include "t.h"\nstruct own { Alias *link; };\nvoid f(struct pet *q, Person p, Card list[], struct own o, FILE *x) {\n  Alias a;\n  @\n  a = 1;\n}\n'
+    for use, expected in pairs({
+      ['q->|'] = 'born legs', ['if (q->|'] = 'born legs', ['find(q->le|'] = 'legs', ['q->born.|'] = 'day year', ['p->|'] = 'age card next run',
+      ['p->card->|'] = 'num pets real title', ['p->next->next->a|'] = 'age', ['top->t|'] = 'title', ['a.|'] = 'num pets real title', ['list[0].pets[a.num].|'] = 'born legs',
+      ['o.link->|'] = 'num pets real title', ['((struct pet *)x)->|'] = 'born legs', ['find(1)->|'] = 'born legs', ['(*q).|'] = 'born legs', ['q->zz|'] = '',
+      ['x->no|'] = 'nope', ['p->run->no|'] = 'nope', -- of unknown type
+    }) do
+      local at = '`' .. use .. '`: '
+      assert.equals(at .. expected, at .. offered('ct/a.c', (c:gsub('@', use))))
+    end
+    -- on lines that are new since the file was looked at, with the type further down in a language that allows that
+    local others = {
+      ['ct/a.go'] = { 'package ct\nfunc f(u *User, l []User) {\n\t@\n}\ntype Base struct{ Deep int }\ntype User struct {\n\tBase\n\tPet Pet\n}\ntype Pet struct{ Legs int }\nfunc (u User) Go() {}\n',
+        { ['u.|'] = 'Base Deep Go Pet', ['u.Pet.|'] = 'Legs', ['l[0].|'] = 'Base Deep Go Pet', ['l.De|'] = 'Deep' } },
+      ['ct/A.java'] = { 'class A {\n  void f(User u) {\n    @\n  }\n}\nclass Base { int deep; }\nclass User extends Base { Pet pet; Pet get() {} }\nclass Pet { int legs; }\nclass Other { Base only() {} }\n',
+        { ['this.only().le|'] = 'legs', ['u.|'] = 'deep get pet', ['u.get().|'] = 'legs', ['new User().|'] = 'deep get pet' } },
+      ['ct/a.rs'] = { 'impl User {\nfn go(u: &User, v: Vec<User>) {\n  @\n}\n}\nstruct User { pet: Pet }\nimpl Walk for User {}\ntrait Walk { fn walk(&self) -> Pet {} }\nstruct Pet { legs: i32 }\n'
+        .. 'trait Ext { fn ext(&self) {} }\nimpl<T: Send> Ext for T {}\nstruct Guard { inner: User }\nimpl Deref for Guard { fn deref(&self) -> &User {} }\nimpl Clone for Guard { fn clone(&self) -> Guard {} }\n',
+        { ['u.|'] = 'go pet walk ext', ['if u.|'] = 'go pet walk ext', ['u.walk().|'] = 'legs ext', ['u.pet.clone().le|'] = 'legs', ['v.le|'] = 'legs', ['Guard { inner: u }.p|'] = 'pet' } },
+      ['ct/a.ts'] = { 'function f(u: User, n?: Pet, l: User[]) {\n  @\n}\nclass Base { deep = 1 }\nclass User extends Base { pet: Pet; go() {} }\ninterface Pet { legs: number }\n',
+        { ['u.|'] = 'deep go pet', ['u.pet.|'] = 'legs', ['n.|'] = 'legs', ['l.le|'] = 'legs' } },
+      ['ct/a.zig'] = { 'const File = @import("b.zig");\nfn f(u: *User, z: *File) !Pet {\n  @\n}\nconst User = struct { pet: Pet, fn go(u: User) void {} };\nconst Pet = struct { legs: u8 };\n',
+        { ['u.|'] = 'go pet', ['u.pet.|'] = 'legs', ['const p = Pet{ .legs = 1 }; p.|'] = 'legs', ['const p = try f(); p.|'] = 'legs', ['z.le|'] = 'legs' } },
+      ['ct/a.cpp'] = { 'struct Base { int deep; };\nstruct Pet { int legs; };\nclass User : public Base { Pet pet; void go(); };\nstruct Ptr { User *operator->(); int raw; };\nclass API LOCK Mac { int own; void f() GUARD(x) { } };\nvoid f(User &u, std::vector<User> v, Ptr p, Mac m) {\n  @\n}\n',
+        { ['u.|'] = 'deep go pet', ['u.pet.|'] = 'legs', ['v.le|'] = 'legs', ['p.|'] = 'raw', ['p->le|'] = 'legs', ['m.le|'] = 'legs' } },
+    }
+    vim.fn.writefile({ 'at: u8,' }, root .. '/ct/b.zig')
+    for file, case in pairs(others) do
+      for use, expected in pairs(case[2]) do
+        local at = file .. ' `' .. use .. '`: '
+        assert.equals(at .. expected, at .. offered(file, (case[1]:gsub('@%f[\n]', use))))
+      end
+    end
+  end)
+
   it('completes the fields of a struct in a literal of it', function()
     local go = 'package %s\ntype Conf struct {\n\tHost string\n\tPort int\n\tBase\n\tport int\n}\ntype Base struct{ Deep int }\nfunc (c Conf) Post() {}\n'
     local use = 'package main\nimport "ex.org/m/lit"\nfunc main() {\n\tPole := 1\n\tc := %s\n}\n'

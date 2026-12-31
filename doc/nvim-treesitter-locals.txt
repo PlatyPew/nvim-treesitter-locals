@@ -529,6 +529,12 @@ leaves them alone and tells you how many.
 - Completion offers names visible at the cursor, exports of other files and
   keywords. After `a.` it offers the members of the module or class `a` names
   when that can be told, otherwise every member with the typed prefix.
+  In C, C++, Go, Java, Rust, TypeScript and Zig `a` can also be a variable,
+  parameter, field or call whose type the code names (`a->b[0].c`), but not one
+  with type arguments (`Box<User>`), or one that Go to type does not find.
+  When a class is based on one outside of the project, implements `Deref`
+  (Rust) or has macros in it that the parser cannot read (C, C++), its own
+  members come first and the others follow.
   In `from a import` and `import { } from './a'` (Python, JavaScript,
   TypeScript) it offers what that module exports, or for a package outside of
   the project the names your file already uses. Behind `as` in it are the names

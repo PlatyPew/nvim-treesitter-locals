@@ -110,6 +110,7 @@
 ---  false: not a definition (still a reference when the query captured it as one too)
 ---@field literal? fun(body: TSNode, source: integer|string): string? owner of the fields that can be named in
 ---  `body`, the braces of a struct literal; nil when `body` is none or its type is not known
+---@field owner? fun(node: TSNode, source: integer|string): string? what the fields of the struct at `node` belong to
 ---@field ref? fun(node: TSNode, name: string, source: integer|string): tsl.RefRule|false|nil
 ---  false: not a reference
 
