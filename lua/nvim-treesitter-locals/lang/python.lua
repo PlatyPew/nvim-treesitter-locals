@@ -358,7 +358,7 @@ end
 
 --- The function of this file whose parameter `name` the keyword argument `node` (`f(name=1)`) sets.
 -- ponytail: a method of an object of unknown type and a function of another file are not found; both
--- need the index. A rename counts them, see `keyword_arguments` in symbols.lua.
+-- need the index. A rename counts them, see `keyword_arguments` in rename_symbol.lua.
 ---@return TSNode?
 local function called(node, name, source)
   local call = node:parent():parent():parent()

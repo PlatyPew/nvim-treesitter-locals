@@ -8,6 +8,7 @@ local index = require('nvim-treesitter-locals.index')
 local move = require('nvim-treesitter-locals.move')
 local locations = require('nvim-treesitter-locals.locations')
 local lookup = require('nvim-treesitter-locals.lookup')
+local rename_symbol = require('nvim-treesitter-locals.rename_symbol')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -211,7 +212,7 @@ end
 handlers['textDocument/prepareRename'] = function(bufnr, params, reply)
   local pos = { params.position.line, params.position.character }
   symbols.module_at(bufnr, pos, function(module, err)
-    local loc = module or not err and symbols.prepare_rename(bufnr, pos)
+    local loc = module or not err and rename_symbol.prepare_rename(bufnr, pos)
     reply(loc and { range = range_of(loc), placeholder = loc.name } or nil, err)
   end)
 end
@@ -225,7 +226,7 @@ handlers['textDocument/rename'] = function(bufnr, params, reply)
         reply(not err and {} or nil, err)
       end)
     end
-    symbols.rename(bufnr, pos, params.newName, function(err, locs, ...)
+    rename_symbol.rename(bufnr, pos, params.newName, function(err, locs, ...)
       local edit = locs and M.workspace_edit(locs, params.newName) or nil
       if edit then
         ui.renamed(locs, edit, params.newName, ...)

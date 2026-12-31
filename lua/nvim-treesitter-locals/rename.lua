@@ -1,5 +1,6 @@
 local api = vim.api
 local locations = require('nvim-treesitter-locals.locations')
+local rename_symbol = require('nvim-treesitter-locals.rename_symbol')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -15,7 +16,7 @@ function M.smart_rename_ts(bufnr)
   local tick = api.nvim_buf_get_changedtick(bufnr)
 
   local function rename(new_name)
-    symbols.rename(bufnr, pos, new_name, function(err, locs, ...)
+    rename_symbol.rename(bufnr, pos, new_name, function(err, locs, ...)
       if err or not locs then
         return ui.warn(err or 'rename failed')
       end
@@ -36,7 +37,7 @@ function M.smart_rename_ts(bufnr)
   end
 
   symbols.module_at(bufnr, pos, function(module, err)
-    local target = module or not err and symbols.prepare_rename(bufnr, pos)
+    local target = module or not err and rename_symbol.prepare_rename(bufnr, pos)
     if not target then
       return ui.warn(err or 'nothing to rename here')
     end

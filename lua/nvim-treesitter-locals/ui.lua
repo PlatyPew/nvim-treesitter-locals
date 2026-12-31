@@ -100,7 +100,7 @@ end
 ---@param locs tsl.Location[]
 ---@param edit lsp.WorkspaceEdit
 ---@param new_name string
----@param skipped integer? this and what follows: see symbols.rename
+---@param skipped integer? this and what follows: see rename_symbol.rename
 ---@param unread integer?
 ---@param overrides integer? how many of the skipped are methods that may override it, or be overridden
 ---@param file string? the file that has to be called like the renamed class
