@@ -2747,6 +2747,45 @@ local function keyword_arguments(idx, analysis, sym)
   return count
 end
 
+--- Whether pytest gives what a function returns to every parameter called like it (`@pytest.fixture`).
+---@param loc tsl.Location its definition
+---@return boolean
+local function is_fixture(loc)
+  local name, text = name_node(loc, 'python')
+  local decorated = name and name:parent() and name:parent():parent()
+  return decorated ~= nil and decorated:type() == 'decorated_definition' and vim.iter(decorated:iter_children()):any(function(child)
+    return child:type() == 'decorator' and vim.treesitter.get_node_text(child, text):find('^@[%w_.]*fixture%f[^%w_]') ~= nil
+  end)
+end
+
+--- How many uses pytest links to `sym` though nothing in the code does: the parameters that get a fixture, or the
+--- fixture that a parameter gets.
+---@param idx tsl.Index
+---@param file string the file `sym` is in
+---@param bufnr integer
+---@param analysis tsl.Analysis of that file
+---@param sym tsl.Symbol
+---@return integer
+local function fixture_uses(idx, file, bufnr, analysis, sym)
+  local count = 0
+  if sym.kind == 'parameter' then
+    for path, syms in index.each(idx, sym.name, true) do
+      local seen = path == file or vim.fs.basename(path) == 'conftest.py' and vim.startswith(file, vim.fs.dirname(path) .. '/')
+      count = count + #vim.tbl_filter(is_fixture, seen and collect({}, path, path == file and bufnr or nil, syms, is_def) or {})
+    end
+  elseif (sym.kind == 'function' or sym.kind == 'method') and vim.iter(collect({}, file, bufnr, { sym }, is_def)):any(is_fixture) then
+    local folder = vim.fs.basename(file) == 'conftest.py' and vim.fs.dirname(file) .. '/'
+    for path, entry in pairs(idx.files) do
+      local near = path == file or folder and entry.lang == 'python' and vim.startswith(path, folder)
+      local other = near and (path == file and analysis or analysis_of(idx, path, sym.name))
+      for _, s in ipairs(other and other.symbols or {}) do
+        count = count + (s.name == sym.name and s.kind == 'parameter' and #s.defs + #s.refs or 0)
+      end
+    end
+  end
+  return count
+end
+
 --- How often the global `name` is reached through the table of all globals (`_G.name` in Lua).
 ---@param idx tsl.Index
 ---@param name string
@@ -2934,9 +2973,10 @@ function M.rename(bufnr, pos, new_name, cb)
 
     if analysis.lang == 'python' and sym.vis == 'local' and sym.kind == 'parameter' then
       return with_index(bufnr, analysis, function(all)
-        cb(nil, edits, skipped + keyword_arguments(all, analysis, sym), 0)
+        cb(nil, edits, skipped + keyword_arguments(all, analysis, sym) + fixture_uses(all, file, bufnr, analysis, sym), 0)
       end, true)
     end
+    skipped = skipped + (idx and analysis.lang == 'python' and fixture_uses(idx, file, bufnr, analysis, sym) or 0)
     local named = analysis.lang == 'java' and vim.iter(edits):find(function(loc)
       local public = loc.def and loc.vis == 'export' and vim.fs.basename(loc.file) == loc.name .. '.java'
       local name = public and name_node(loc, 'java')

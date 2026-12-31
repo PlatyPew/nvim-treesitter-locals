@@ -3593,6 +3593,17 @@ describe('imports', function()
         ['a.py'] = 'class C:\n  def __init__(self, size): self.size = size\n',
         ['b.py'] = 'import a\na.C(size=3)\n',
       } },
+      { 'conftest.py', 4, 'conftest.py:1:4', 3, { -- pytest gives it to every parameter of its name
+        ['conftest.py'] = '@pytest.fixture\ndef conn(): pass\ndef other(): conn = 1\n',
+        ['t/test_a.py'] = 'def test_a(conn):\n    conn.go()\ndef test_b(conn): pass\n',
+      } },
+      { 'test_a.py', 9, 'test_a.py:1:9', 1, {
+        ['conftest.py'] = '@pytest.fixture(scope="module")\ndef db(): pass\n',
+        ['test_a.py'] = '\ndef test(db): pass\n',
+      } },
+      { 'a.py', 4, 'a.py:1:4', 0, {
+        ['a.py'] = '@cache\ndef db(): pass\ndef f(db): pass\n',
+      } },
       { 'a.ts', 14, 'a.ts:1:14 a.ts:2:4 a.ts:3:5', 1, {
         ['a.ts'] = '\nconst cfg = { host: 1 };\ncfg.host;\ncfg["host"];\nf()["host"];\n',
       } },

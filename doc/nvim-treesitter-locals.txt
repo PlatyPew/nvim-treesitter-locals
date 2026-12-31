@@ -442,6 +442,11 @@ leaves them alone and tells you how many.
   `functools.partial`) go unnoticed. Renaming an attribute edits the keyword
   arguments of its class only when that has no `__init__` or `__new__` (a
   dataclass); else those in other files are left alone and counted.
+- What pytest links by name alone is left alone and counted when you rename one
+  end of it: a fixture, and the parameters called like it in the same file or,
+  for a fixture of `conftest.py`, in that folder.
+- A Python stub (`a.pyi`) and the module next to it (`a.py`) are taken for one:
+  definition and references list both, a rename edits both.
 - In Lua, `d.name = v` is counted, with every other `d.name` unless `v` or what
   you rename is a function, when the file gives `d` a value of unknown type:
   `C.new()`, `x or C.new()`, `list[1]`, `setmetatable({}, C)`. In Python the
