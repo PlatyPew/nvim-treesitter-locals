@@ -1821,15 +1821,20 @@ local function resolve(index, from, import_path)
     end
     local rooted = first == 'crate' or first == 'self' or first == 'super'
     -- ponytail: a library where Cargo expects it; `[lib] path` is not read
-    for _, lib in ipairs(not rooted and m.base['lib.rs'] or {}) do
-      local crate, dir = manifest(index, vim.fs.dirname(lib), 'Cargo.toml', '%[package%].-name%s*=%s*"([^"]+)"')
-      local section = (manifest(index, vim.fs.dirname(lib), 'Cargo.toml', '%[lib%](.*)') or ''):gsub('\n%[.*', '')
-      crate = section:match('\n%s*name%s*=%s*"([^"]+)"') or crate
-      if crate and crate:gsub('-', '_') == wanted[1] and (lib == dir .. '/src/lib.rs' or lib == dir .. '/lib.rs') then
-        table.remove(wanted, 1)
-        starts, rooted = { vim.fs.dirname(lib) }, true
-        break
+    if not m.crates then
+      m.crates = {}
+      for _, lib in ipairs(m.base['lib.rs'] or {}) do
+        local text, dir = manifest(index, vim.fs.dirname(lib), 'Cargo.toml', '.*')
+        local section = text and (text:match('%[lib%](.*)') or ''):gsub('\n%[.*', '')
+        local crate = text and (section:match('\n%s*name%s*=%s*"([^"]+)"') or text:match('%[package%].-name%s*=%s*"([^"]+)"'))
+        if crate and (lib == dir .. '/src/lib.rs' or lib == dir .. '/lib.rs') then
+          crate = crate:gsub('-', '_')
+          m.crates[crate] = m.crates[crate] or vim.fs.dirname(lib)
+        end
       end
+    end
+    if not rooted and m.crates[wanted[1]] then
+      starts, rooted = { m.crates[table.remove(wanted, 1)] }, true
     end
     --- The file a crate starts with. A package can hold two crates, and a module does not say
     --- whose it is: both.

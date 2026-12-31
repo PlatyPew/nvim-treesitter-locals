@@ -410,12 +410,18 @@ find = cached('find', function(idx, file, name)
     end
   end
   if #places == 0 and idx.files[file].lang == 'rust' then -- `#[macro_export]` puts a macro in the root of its crate
-    for path, syms in index.each(idx, name) do
-      if vim.iter(syms):any(function(sym)
-        return sym.ns == 'macro' and sym.vis == 'export'
-      end) and in_crate(idx, path)[file] then
-        places[#places + 1] = { file = path, name = name }
+    local macros = idx.links.macros or {}
+    idx.links.macros = macros
+    if not macros[name] then -- (many files ask)
+      macros[name] = {}
+      for path, syms in index.each(idx, name) do
+        macros[name][path] = vim.iter(syms):any(function(sym)
+          return sym.ns == 'macro' and sym.vis == 'export'
+        end) and in_crate(idx, path) or nil
       end
+    end
+    for path, roots in pairs(macros[name]) do
+      places[#places + 1] = roots[file] and { file = path, name = name } or nil
     end
   end
   -- a table no other file sees (`local M` in Lua), or out-of-line members only
@@ -1328,6 +1334,11 @@ function Links:fitting(loc, how, start)
   if idx.files[loc.file].lang ~= 'rust' or loc.vis ~= 'member' or not next(fits) then
     return fits, count, unlikely
   elseif not occ.dot and recv and recv:find('^%u') and recv:find('%l') then
+    local key = table.concat({ 'fits', loc.file, recv, tostring(start), how or '' }, '\0')
+    if self.memo[key] then
+      return unpack(self.memo[key], 1, 3)
+    end
+    self.memo[key] = { fits, count, unlikely }
     -- (`type Al = Type;`)
     local places, known = entity(idx, loc.file, recv), false
     for _, place in ipairs(places) do
@@ -1347,10 +1358,11 @@ function Links:fitting(loc, how, start)
       end
     end
     if left < count and not known and not start then
-      return fits, count, true -- a type that a macro makes: it may have the method from the same macro
+      unlikely, out, left = true, fits, count -- a type that a macro makes: it may have the method from the same macro
     end
     fits, count, unlikely = out, left, unlikely or start and not known -- (or another type of that name)
-  elseif how == 'weak' then
+    self.memo[key] = { fits, count, unlikely }
+  elseif how == 'weak' and count == 1 then
     unlikely = unlikely or vim.iter(pairs(fits)):any(function(group)
       return vim.iter(group.defs):any(function(def)
         return delegates(loc, def)
@@ -1370,7 +1382,7 @@ function Links:builtin(loc)
     return false
   elseif pack.group == 'ecma' and self.name ~= 'length' and not self:behind_dot(loc) then
     return false -- (nobody writes `const { size } = map`)
-  elseif kind == 'field' then
+  elseif kind == 'field' or self.idx.files[loc.file].lang == 'rust' then -- (a field has an `ns` in Rust)
     return true
   elseif pack.colon_methods then
     self:read_file(loc)
