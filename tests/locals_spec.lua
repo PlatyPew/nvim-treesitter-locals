@@ -704,6 +704,14 @@ local CASES = {
     10,
     'member 1:10 | 3:15 7:15',
   },
+  {
+    'javascript',
+    'module.exports above unfinished code',
+    'const a = 1;\nmodule.exports = { b: a };\nclass A {\n  m() {\n',
+    0,
+    6,
+    'export 0:6 | 1:22',
+  },
 }
 
 describe('language pack', function()

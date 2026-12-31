@@ -526,7 +526,9 @@ end
 --- Whether a function around `node` has a parameter or variable of its own called `name`.
 local function is_shadowed(node, name, source)
   local word = '%f[%w_$]' .. name .. '%f[^%w_$]'
-  while node:type() ~= 'program' do -- (its names: see `offers`; `field` goes through all of its children)
+  -- (the names of the program: see `offers`; `field` goes through all of its children. Around unfinished code
+  -- there may be an ERROR in its place.)
+  while node and node:type() ~= 'program' do
     local params = node:field('parameters')[1] or node:field('parameter')[1]
     if params and text(params, source):find(word) then
       return true
