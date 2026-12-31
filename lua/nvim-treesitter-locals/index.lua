@@ -1284,16 +1284,11 @@ function M.update(root, cb, fresh, typing, unasked)
         break
       end
     end
+    local glob = vim.iter(globs):fold(vim.lpeg.P(false), function(a, b)
+      return a + b
+    end)
     local function wanted(rel)
-      if #globs == 0 then
-        return true
-      end
-      for _, glob in ipairs(globs) do
-        if glob:match(rel) or glob:match(vim.fs.basename(rel)) then
-          return true
-        end
-      end
-      return false
+      return #globs == 0 or (glob:match(rel) or glob:match(vim.fs.basename(rel))) ~= nil
     end
 
     for path, seen in pairs(index.modules and index.modules.read or {}) do
