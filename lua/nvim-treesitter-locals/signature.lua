@@ -6,6 +6,7 @@ local api = vim.api
 local ts = vim.treesitter
 local locals = require('nvim-treesitter-locals.locals')
 local partial = require('nvim-treesitter-locals.partial')
+local locations = require('nvim-treesitter-locals.locations')
 local symbols = require('nvim-treesitter-locals.symbols')
 local langs = require('nvim-treesitter-locals.lang')
 
@@ -118,7 +119,7 @@ end
 ---@return tsl.Count?
 function M.count_of(loc)
   local last = math.min(loc.range and loc.range[2] or loc.row, loc.row + MAX_LINES)
-  local lines = symbols.read_lines(loc.file, loc.bufnr, loc.row, last)
+  local lines = locations.read_lines(loc.file, loc.bufnr, loc.row, last)
   local text = 'void ' .. table.concat(lines, '\n'):sub(loc.col + 1)
   return count(
     ts.get_string_parser(text, 'cpp'):parse()[1]:root():named_descendant_for_range(0, 5, 0, 6),
@@ -317,7 +318,7 @@ local function describe(loc, call, bufnr, constructor)
     return nil
   end
   local last = math.min(math.max(loc.range[2], loc.row), loc.row + MAX_LINES)
-  local lines = symbols.read_lines(loc.file, loc.bufnr, loc.row, last)
+  local lines = locations.read_lines(loc.file, loc.bufnr, loc.row, last)
   local ft = vim.bo[bufnr].filetype
   -- Rust has `'a` lifetimes and no default values, so a quote never opens a string there
   local quotes = ft == 'rust' and '"' or '"\'`'
@@ -384,7 +385,7 @@ local function constructors(loc, lang)
   if not loc.range or loc.vis == 'extern' then
     return found
   end
-  local lines = symbols.read_lines(loc.file, loc.bufnr, 0, loc.range[2])
+  local lines = locations.read_lines(loc.file, loc.bufnr, 0, loc.range[2])
   if (lines[loc.range[1] + 1] or ''):find('^%S') then -- it stands for itself: leave out what is above it
     for i = 1, loc.range[1] do
       lines[i] = ''

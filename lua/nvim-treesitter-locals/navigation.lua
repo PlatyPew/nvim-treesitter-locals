@@ -1,4 +1,5 @@
 local api = vim.api
+local locations = require('nvim-treesitter-locals.locations')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -31,7 +32,7 @@ for target, title in pairs(TARGETS) do
   ---@param bufnr? integer
   M[name_ts] = function(bufnr)
     bufnr = resolve(bufnr)
-    symbols[target](bufnr, symbols.cursor(bufnr), function(locs)
+    symbols[target](bufnr, locations.cursor(bufnr), function(locs)
       ui.show(locs, title)
     end)
   end
@@ -59,7 +60,7 @@ end
 ---@param bufnr? integer
 function M.list_usages(bufnr)
   bufnr = resolve(bufnr)
-  symbols.usages(bufnr, symbols.cursor(bufnr), function(locs)
+  symbols.usages(bufnr, locations.cursor(bufnr), function(locs)
     ui.show(locs, 'Usages')
   end)
 end
@@ -80,7 +81,7 @@ end
 --- Jump `step` occurrences forward (or backward) in the buffer, times the count, wrapping around.
 local function goto_usage(bufnr, step)
   bufnr = resolve(bufnr)
-  local pos = symbols.cursor(bufnr)
+  local pos = locations.cursor(bufnr)
   local locs = symbols.highlights(bufnr, pos)
   for i, loc in ipairs(locs) do
     if loc.row == pos[1] and loc.col <= pos[2] and pos[2] <= loc.end_col then

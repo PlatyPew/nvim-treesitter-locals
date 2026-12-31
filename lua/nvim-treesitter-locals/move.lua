@@ -5,7 +5,7 @@
 local uv = vim.uv
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
-local symbols = require('nvim-treesitter-locals.symbols')
+local locations = require('nvim-treesitter-locals.locations')
 
 local M = {}
 
@@ -221,7 +221,7 @@ local function out_of_sight(idx, done, known)
       and language(old)
     if lang and DIR_FILE[langs.group(lang)] then
       local ok, analysis =
-        pcall(index.analyze_text, table.concat(symbols.read_lines(new, nil, 0, 1e7), '\n'), lang)
+        pcall(index.analyze_text, table.concat(locations.read_lines(new, nil, 0, 1e7), '\n'), lang)
       out[old] = known[old] and ok and analysis and index.entry(analysis, old)
         or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
     end
@@ -1005,7 +1005,7 @@ function M.importers(idx, file)
       end
       -- the index does not tell `package a.b;` and `a.b.C` in the code from imports
       if found and group == 'java' then
-        local line = symbols.read_lines(from, nil, pos[1], pos[1])[1] or ''
+        local line = locations.read_lines(from, nil, pos[1], pos[1])[1] or ''
         found = line:sub(1, pos[2]):find('%f[%w]import%s+%l*%s*$') ~= nil
       end
       if found then
@@ -1414,8 +1414,8 @@ function M.edits(idx, moves, known)
       skip(from, s.pos)
     end
     if #changed > 0 then
-      local lines = symbols.read_lines(from, nil, 0, 1e7)
-      lines = #lines > 0 and lines or symbols.read_lines(to, nil, 0, 1e7)
+      local lines = locations.read_lines(from, nil, 0, 1e7)
+      lines = #lines > 0 and lines or locations.read_lines(to, nil, 0, 1e7)
       local source = table.concat(lines, '\n')
       local ok, analysis = pcall(index.analyze_text, source, 'python')
       if ok and analysis and vim.deep_equal(analysis.imports, entry.imports) then

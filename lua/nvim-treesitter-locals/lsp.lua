@@ -6,6 +6,7 @@ local api = vim.api
 local uv = vim.uv
 local index = require('nvim-treesitter-locals.index')
 local move = require('nvim-treesitter-locals.move')
+local locations = require('nvim-treesitter-locals.locations')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -637,7 +638,7 @@ local function follow(root, moves, answer)
     vim.tbl_extend('force', answer and answer.known or {}, moved(index.files(root), moves))
   local lost = restore(moves)
   local function text(path)
-    return table.concat(symbols.read_lines(path, nil, 0, 1e7), '\n')
+    return table.concat(locations.read_lines(path, nil, 0, 1e7), '\n')
   end
   local function edit(todo)
     local map = move.mapper(moves)

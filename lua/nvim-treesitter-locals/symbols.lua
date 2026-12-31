@@ -8,111 +8,34 @@ local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
 local spaces = require('nvim-treesitter-locals.spaces')
 local short = require('nvim-treesitter-locals.ui').short
+local locations = require('nvim-treesitter-locals.locations')
+
+local module_name = index.module_name
+
+local analysis_of = locations.analysis_of
+local as_occ = locations.as_occ
+local collect = locations.collect
+local in_scope = locations.in_scope
+local is_class = locations.is_class
+local is_def = locations.is_def
+local is_exported = locations.is_exported
+local is_function = locations.is_function
+local is_value = locations.is_value
+local name_node = locations.name_node
+local origin = locations.origin
+local real = locations.real
+local real_def = locations.real_def
+local same_ns = locations.same_ns
+local sorted = locations.sorted
+local standing = locations.standing
+local text_of = locations.text_of
 
 local M = {}
 
+M.cursor = locations.cursor
+M.read_lines = locations.read_lines
+
 local MAX_FAST = 20 -- `highlights` looks at other files when no more than these define the name
-
----@class tsl.Location
----@field file string absolute path ('' for an unnamed buffer)
----@field bufnr? integer set when the location is known to be in this buffer
----@field row integer 0-based
----@field col integer 0-based byte column
----@field end_col integer
----@field name string
----@field kind string
----@field vis string visibility of the symbol it belongs to
----@field def? true
----@field decl? true
----@field range? integer[] {start_row, end_row} of the declaration (definitions only)
----@field recv? string see tsl.Occ
----@field weak? true|'set' linked by name only: it may as well mean another definition ('set': see tsl.Group.set)
----@field builtin? true `weak` only as something that comes with the language has a method of that name, see Links:builtin
----@field text? string rename: what to put there, when it is not just the new name
----@field sym tsl.Symbol
----@field occ tsl.Occ
----@field group? tsl.Group definitions of a linked symbol
-
---- Every occurrence of the given symbols of one file, as locations.
----@param out tsl.Location[]
----@param file string
----@param bufnr integer?
----@param syms tsl.Symbol[]
----@param want? fun(occ: tsl.Occ): boolean
-local function collect(out, file, bufnr, syms, want)
-  for _, sym in ipairs(syms) do
-    for _, list in ipairs({ sym.defs, sym.refs }) do
-      for _, occ in ipairs(list) do
-        if not want or want(occ) then
-          out[#out + 1] = {
-            file = file,
-            bufnr = bufnr,
-            row = occ.row,
-            col = occ.col,
-            end_col = occ.end_col,
-            name = sym.name,
-            kind = occ.kind or sym.kind,
-            vis = sym.vis,
-            def = occ.def,
-            decl = occ.decl,
-            range = occ.range,
-            recv = occ.recv,
-            sym = sym,
-            occ = occ,
-          }
-        end
-      end
-    end
-  end
-  return out
-end
-
---- The occurrence of one of the given symbols of a file that stands at a place.
----@param file string
----@param bufnr integer?
----@param syms tsl.Symbol[]
----@param row integer
----@param col integer?
----@return tsl.Location?
-local function standing(file, bufnr, syms, row, col)
-  return collect({}, file, bufnr, syms, function(occ)
-    return occ.row == row and occ.col == col
-  end)[1]
-end
-
---- A location the way `analysis:at` has it: the occurrence, and its symbol as `sym`.
----@param loc tsl.Location?
----@return tsl.Occ?
-local function as_occ(loc)
-  return loc and setmetatable({ sym = loc.sym }, { __index = loc.occ })
-end
-
---- Order by file (`first` leading) and position, dropping duplicates.
----@param locs tsl.Location[]
----@param first string
----@return tsl.Location[]
-local function sorted(locs, first)
-  table.sort(locs, function(a, b)
-    if a.file ~= b.file then
-      return a.file == first or (b.file ~= first and a.file < b.file)
-    elseif a.row ~= b.row then
-      return a.row < b.row
-    end
-    return a.col < b.col
-  end)
-  local out = {}
-  for _, loc in ipairs(locs) do
-    local prev = out[#out]
-    if not (prev and prev.file == loc.file and prev.row == loc.row and prev.col == loc.col) then
-      out[#out + 1] = loc
-    end
-  end
-  return out
-end
-
-local function is_function(kind)
-  return kind == 'function' or kind == 'method'
-end
 
 --- Whether the class used at `loc` is one an object is made of there: `new C(1)`, `C(1)` in Python and C++.
 -- ponytail: read from the line, so a `new` on the one before is missed, as is `C{1}` anywhere but behind `=`,
@@ -145,49 +68,6 @@ end
 
 -- Languages `creates` knows, by group or name.
 local CREATES = { cpp = true, ecma = true, java = true, python = true }
-
-local function is_class(kind)
-  return kind == 'class' or kind == 'type'
-end
-
-local function is_def(occ)
-  return occ.def == true
-end
-
---- The occurrence under a position. A position just past a name counts as on it.
----@param bufnr integer
----@param pos integer[] {row, col}, 0-based
----@param analysis? tsl.Analysis that of the buffer, when it is known
----@return tsl.Occ?, tsl.Analysis?
-local function origin(bufnr, pos, analysis)
-  analysis = analysis or locals.get(bufnr, pos)
-  if not analysis then
-    return nil
-  end
-  local occ = analysis:at(pos[1], pos[2]) or (pos[2] > 0 and analysis:at(pos[1], pos[2] - 1)) or nil
-  return occ, analysis
-end
-
----@param bufnr integer
----@return integer[]
-function M.cursor(bufnr)
-  local win = vim.fn.bufwinid(bufnr)
-  local cur = api.nvim_win_get_cursor(win ~= -1 and win or 0)
-  return { cur[1] - 1, cur[2] }
-end
-
-local module_name = index.module_name
-
--- Linking ----------------------------------------------------------------------------------------
---
--- Same-named definitions form groups: the top-level definitions of a file (of a directory for Go, of
--- the workspace for C), and the members of one owner in a file (`M` in `function M.get`). Groups
--- that define one thing in several files (a method declared in a header) are joined. A reference is
---   bound   the code says which group it means: it is used where that is visible, or it, or the
---           name it is reached through, was imported from there
---   weak    reached through a value of unknown type: any group of members may be meant
---   doubt   the same, but with a hint that it is none of them
---   none    something else: an external library, a module, a name nothing in the project defines
 
 ---@class tsl.Place where a name leads: a thing called `name` in `file`, or without `name` the file
 ---@field file string
@@ -435,6 +315,7 @@ end
 --- Where the module `file` has the name `name` from: itself, or what it imports and exports again.
 ---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[]
 local find
+
 find = cached('find', function(idx, file, name)
   if defined(idx, file, name) then
     return { { file = file, name = name } }
@@ -644,6 +525,7 @@ end
 --- What a class, table or module called `name` is in `file`, as seen from its top level.
 ---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[], boolean? external
 local entity
+
 entity = cached('entity', function(idx, file, name)
   local first, rest = name:match('^([^.]+)%.(.+)$')
   if first and not owns(idx, file, name) then -- `mod.Base`
@@ -691,6 +573,17 @@ entity = cached('entity', function(idx, file, name)
   end
   return {}, external
 end)
+
+-- Linking ----------------------------------------------------------------------------------------
+--
+-- Same-named definitions form groups: the top-level definitions of a file (of a directory for Go, of
+-- the workspace for C), and the members of one owner in a file (`M` in `function M.get`). Groups
+-- that define one thing in several files (a method declared in a header) are joined. A reference is
+--   bound   the code says which group it means: it is used where that is visible, or it, or the
+--           name it is reached through, was imported from there
+--   weak    reached through a value of unknown type: any group of members may be meant
+--   doubt   the same, but with a hint that it is none of them
+--   none    something else: an external library, a module, a name nothing in the project defines
 
 ---@class tsl.Group
 ---@field key string
@@ -759,17 +652,6 @@ local function group_key(idx, loc, pack, apart)
   return (pack.merge_exports and loc.vis ~= 'file' and not apart and '' or home(idx, loc.file))
     .. '\1'
 end
-
---- Whether a definition is more than an import that binds the name.
-local function real(def)
-  return not def.imp
-end
-
-local function real_def(loc)
-  return loc.def and loc.vis ~= 'extern' and not loc.occ.imp -- an import defines nothing
-end
-
-local text_of
 
 -- What a source file of C or C++ has for itself: nothing links it to one of the same name in another
 local OWN = { macro = true, type = true, constant = true }
@@ -1696,11 +1578,6 @@ function Links:resolve(loc)
   return 'doubt'
 end
 
---- Whether a name is nothing that can stand before `::` in Rust or be called by a constructor in C++.
-local function is_value(kind, ns)
-  return kind == 'function' or kind == 'var' or kind == 'namespace' and ns ~= 'mod'
-end
-
 --- Whether `group` is a function or value where `loc` stands before `::` (Rust), or the other way round:
 --- one `use` brings in a module and a function of the same name.
 function Links:other_ns(loc, group)
@@ -2374,13 +2251,6 @@ local function with_index(bufnr, analysis, cb, fresh)
   end, fresh)
 end
 
---- Namespaces of two symbols: `module` and `import` hold the plain names of a file as others see them,
---- and C has struct tags where C++ has none.
-local function same_ns(a, b, same_lang)
-  a, b = a ~= 'module' and a ~= 'import' and a or nil, b ~= 'module' and b ~= 'import' and b or nil
-  return a == b or not same_lang and (a == nil or b == nil)
-end
-
 --- For `link` in Java, where the name of a field and that of a method mean different things, but for a component of a
 --- record: whether what `s` holds of the file `path` may be the same as `sym` of `file`, by the namespace alone.
 ---@param idx tsl.Index
@@ -2812,46 +2682,6 @@ local function source_of(idx, loc)
   return loc, way, all
 end
 
---- The text of a file as it is in the editor, when the word `needle` occurs in it at all.
----@param file string
----@param needle string
----@param bufnr? integer
----@return string?
-function text_of(file, needle, bufnr)
-  local text
-  local f = not bufnr and vim.fn.bufloaded(file) == 0 and io.open(file, 'rb')
-  if f then
-    local raw = f:read('*a')
-    f:close()
-    -- (every encoding of files leaves ASCII as it is, but for those with NULs)
-    if
-      not raw:find(needle, 1, true)
-      and not needle:find('[\128-\255]')
-      and not raw:find('\0', 1, true)
-    then
-      return nil
-    end
-    local ok, decoded = pcall(index.decode, file, raw)
-    text = ok and decoded or raw
-  else
-    text = table.concat(M.read_lines(file, bufnr, 0, 1e7), '\n')
-  end
-  return text:find(needle, 1, true) and text or nil
-end
-
---- The analysis of a file as it is in the editor, when the word `needle` occurs in it at all.
----@param idx tsl.Index
----@param file string
----@param needle string
-local function analysis_of(idx, file, needle)
-  local text = text_of(file, needle)
-  if not text then
-    return nil
-  end
-  local ok, analysis = pcall(index.analyze_text, text, idx.files[file].lang)
-  return ok and analysis or nil
-end
-
 --- The function of the same file that a field of Lua is set to by its name: `{ get = get }`, `M.get = get`.
 ---@param idx tsl.Index
 ---@param loc tsl.Location the field
@@ -3087,18 +2917,6 @@ local function body_of(idx, loc, file)
   end, (split_defs(from and link(idx, from, idx.files[loc.file].lang, true))))
   defs = from and nearest(idx, loc.file, from.sym, defs, defs) or {}
   return nearest(idx, file, from and from.sym, defs, defs)
-end
-
---- The name node of a location, in a syntax tree of the text up to there or to the end of the declaration.
----@param loc tsl.Location
----@param lang string
----@return TSNode? name
----@return string text
-local function name_node(loc, lang)
-  local lines = M.read_lines(loc.file, loc.bufnr, 0, loc.range and loc.range[2] or loc.row)
-  local text = table.concat(lines, '\n') .. '\n'
-  local root = locals.parse(text, lang)
-  return root:named_descendant_for_range(loc.row, loc.col, loc.row, loc.end_col), text
 end
 
 --- The call of a constructor whose name, `this` or `super` is under `pos`: where a name of the class is,
@@ -3754,13 +3572,6 @@ function M.prepare_rename(bufnr, pos)
     or nil
 end
 
---- Whether position `row`, `col` lies in the scope of `sym`; names of the whole file are everywhere.
-local function in_scope(sym, row, col)
-  local s = sym.scope
-  return not s
-    or (row > s[1] or row == s[1] and col >= s[2]) and (row < s[3] or row == s[3] and col <= s[4])
-end
-
 --- Whether giving the occurrences at `locs` (of `sym`) the name `new_name` makes one of them, or a use
 --- of that name, mean something else.
 ---@param analysis tsl.Analysis of the file `locs` are in
@@ -4049,12 +3860,6 @@ local function renamed_export(idx, locs)
         return import.as == loc.name and import.item ~= loc.name
       end)
   end)
-end
-
---- Whether other packages see a name (Go).
-local function is_exported(name)
-  local first = vim.fn.strcharpart(name, 0, 1)
-  return vim.fn.tolower(first) ~= first
 end
 
 --- How many files of related languages have no usable parser.
@@ -6428,28 +6233,6 @@ function M.outgoing_calls(bufnr, pos, cb)
       end, true, true)
     end
   end)
-end
-
---- Lines `first..last` (0-based, inclusive) of a file, from its buffer when loaded.
----@param file string
----@param bufnr integer?
----@param first integer
----@param last integer
----@return string[]
-function M.read_lines(file, bufnr, first, last)
-  if not bufnr and vim.fn.bufloaded(file) == 1 then -- (under whatever name: Neovim compares inodes)
-    bufnr = vim.fn.bufadd(file)
-  end
-  if bufnr then
-    return api.nvim_buf_get_lines(bufnr, first, last + 1, false)
-  end
-  local ok, lines = pcall(vim.fn.readfile, file, '', last + 1)
-  if ok then
-    local raw = table.concat(lines, '\n')
-    local decoded, text = pcall(index.decode, file, raw)
-    lines = decoded and text ~= raw and vim.split(text, '\n', { plain = true }) or lines
-  end
-  return ok and vim.list_slice(lines, first + 1, math.min(last + 1, #lines)) or {}
 end
 
 -- How a line starts that is a comment, where that is not `//` or `/*`.

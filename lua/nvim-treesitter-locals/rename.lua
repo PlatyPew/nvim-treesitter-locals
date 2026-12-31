@@ -1,4 +1,5 @@
 local api = vim.api
+local locations = require('nvim-treesitter-locals.locations')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -10,7 +11,7 @@ local M = {}
 ---@param bufnr? integer
 function M.smart_rename_ts(bufnr)
   bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
-  local pos = symbols.cursor(bufnr)
+  local pos = locations.cursor(bufnr)
   local tick = api.nvim_buf_get_changedtick(bufnr)
 
   local function rename(new_name)

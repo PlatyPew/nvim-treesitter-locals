@@ -7,6 +7,7 @@ local locals = require('nvim-treesitter-locals.locals')
 local partial = require('nvim-treesitter-locals.partial')
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
+local locations = require('nvim-treesitter-locals.locations')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -919,7 +920,7 @@ function M.complete(bufnr, pos, cb, dropped)
   --- Whether a script has a default export: `export default a`, `export { a as default }`.
   -- ponytail: read from the text, a comment or string may look the same
   local function has_default(at)
-    local text = '\n' .. table.concat(symbols.read_lines(at, nil, 0, 1e7), '\n')
+    local text = '\n' .. table.concat(locations.read_lines(at, nil, 0, 1e7), '\n')
     return text:find('\n%s*export%s+default%f[^%w_$]') ~= nil
       or vim.iter(text:gmatch('\n%s*export%s*(%b{})')):any(function(list)
         return list:find('%f[%w_$]default%s*[,}]') ~= nil
@@ -938,7 +939,7 @@ function M.complete(bufnr, pos, cb, dropped)
         seen[at] = true
         local detail = at:sub(#idx.root + 2)
         local function exported(row) -- what stands behind the `export` at the start of a line
-          return (symbols.read_lines(at, nil, row, row)[1] or ''):match('^%s*export%s*([%w*]+)')
+          return (locations.read_lines(at, nil, row, row)[1] or ''):match('^%s*export%s*([%w*]+)')
         end
         local syms = starting(idx, at)
         offer(syms, function(sym)
