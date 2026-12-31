@@ -70,8 +70,9 @@ end
 ---@param prefix string
 ---@param lang string
 ---@return string?
+---@return boolean? export whether it is a list of `export`: such a name can be `default`
 local function importing(bufnr, pos, prefix, lang)
-  local row, module, names = pos[1], nil, nil
+  local row, module, names, export = pos[1], nil, nil, nil
   local line = api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
   local head, tail = line:sub(1, pos[2] - #prefix), line:sub(pos[2] + 1)
   -- ponytail: a list of more lines than this is not known for one
@@ -89,14 +90,16 @@ local function importing(bufnr, pos, prefix, lang)
     module = text:match('^[%w_$,%s\128-\255]*}%s*from%s*["\']([^"\']+)["\']')
     if module then
       text, names = ('\n' .. lines(row - 100, row, '//') .. '\n' .. head):match('^(.*){([%w_$,%s\128-\255]*)$')
-      if not text or not text:find('%f[%w_$][ie][mx]port%f[^%w_$][%w_$%s,]*$') then
+      local keyword = text and text:match('%f[%w_$]([ie][mx]port)%f[^%w_$][%w_$%s,]*$')
+      if not keyword then
         return nil
       end
+      export = keyword == 'export'
       names = names:gsub('%f[%w_$]type%s+$', '')
     end
   end
   local before = names and names:match('[^,]*$') or ''
-  return before:find('%sas%s+$') and '' or not before:find('%S') and module or nil
+  return before:find('%sas%s+$') and '' or not before:find('%S') and module or nil, export
 end
 
 --- The package whose modules can be typed at `pos`: `a.b` in `from a.b.|` and `import a.b.|`, `..` in `from ..|`.
@@ -255,7 +258,10 @@ function M.complete(bufnr, pos, cb, dropped)
     return cb({}, false)
   end
   local pkg = package(bufnr, pos, prefix, parser:lang())
-  local module = not sep and importing(bufnr, pos, prefix, parser:lang())
+  local module, export
+  if not sep then
+    module, export = importing(bufnr, pos, prefix, parser:lang())
+  end
   local typing = analyze(bufnr, pos, parser, prefix, sep)
   local tree, analysis, source = typing.root, typing.analysis, typing.text
   if not analysis then
@@ -757,6 +763,9 @@ function M.complete(bufnr, pos, cb, dropped)
         end) then
           add(sym.name, sym.kind, 1)
         end
+      end
+      if export then
+        add('default', 'keyword', 4)
       end
     elseif module then
       if not (idx and exports(idx, file, module, {})) then -- a package from outside: what the file uses of it

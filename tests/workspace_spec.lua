@@ -2106,6 +2106,8 @@ describe('workspace', function()
     assert.equals('default', offered('tc.js', "import { de| as fake } from './named';\n"))
     assert.equals('default', offered('tc.js', "export { de| as fake } from 'ext';\n"))
     assert.equals('deal', offered('tc.js', "import { de| as fake } from './all';\n"))
+    assert.equals('default', offered('tc.js', "const den = 1;\nexport { one as de| } from './named';\n"))
+    assert.equals('', offered('tc.js', "const den = 1;\nimport { one as de| } from './named';\n"))
   end)
 
   it('extracts and inlines a variable', function()
