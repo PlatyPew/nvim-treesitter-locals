@@ -290,12 +290,13 @@ end
 --- Whether `node` has a child of one of the given types, such as a keyword: the `class` of
 --- `enum class`, a `pub`.
 ---@param node TSNode
----@param ... string node types
+---@param one string node type
+---@param other? string
 ---@return boolean
-function M.has(node, ...)
-  local types = { ... }
-  for child in node:iter_children() do
-    if vim.list_contains(types, child:type()) then
+function M.has(node, one, other)
+  for i = 0, node:child_count() - 1 do -- (faster than `iter_children` for so few)
+    local ctype = node:child(i):type()
+    if ctype == one or ctype == other then
       return true
     end
   end

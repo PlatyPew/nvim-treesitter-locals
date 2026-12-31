@@ -31,10 +31,10 @@ local function context(node, source)
   return rule
 end
 
--- The variables and fields of the tree under analysis: scope id -> name -> { from, type }[], in
--- source order. The core judges every scope first, then every definition, then the references.
-local declared, tree = {}, nil ---@type table<string, table<string, table[]>>, TSTree?
-local params = {} ---@type table<string, true> names of type parameters
+-- The variables and fields of the tree under analysis: scope id -> name -> the first one, { from, type, first, last }.
+-- The core judges every scope first, then every definition, then the references.
+local declared, tree = {}, nil ---@type table<string, table<string, table>>, TSTree?
+local params, vars = {}, {} ---@type table<string, true>, table<string, table[]> names of type parameters; what is in `declared`, by name
 
 --- Remember what a variable or field was declared as: the type is written right before its name,
 --- or before the first declarator. No type is known for `x -> ...`, and that of `var x = new A()` is A.
@@ -61,11 +61,15 @@ local function declare(node, kind, name, outer, source)
   end
   local names = scope and declared[scope:id()]
   if names then
-    names[name] = names[name] or {}
-    table.insert(names[name], {
+    local _, _, first, _, _, last = scope:range(true)
+    local var = {
       from = kind == 'field' and 0 or select(3, node:start()), -- a local is declared before its use
       type = text,
-    })
+      first = first,
+      last = last,
+    }
+    names[name], vars[name] = names[name] or var, vars[name] or {}
+    table.insert(vars[name], var)
   end
 end
 
@@ -75,16 +79,15 @@ end
 ---@param name string
 ---@return string?
 local function declared_type(node, name)
-  local pos, scope = select(3, node:start()), node ---@type integer, TSNode?
-  while scope do
-    local list = (declared[scope:id()] or {})[name] or {}
-    for i = #list, 1, -1 do
-      if list[i].from <= pos then
-        return list[i].type
-      end
+  -- ponytail: looks through all of that name in the file, instead of up the tree: asking nodes for parents is slow
+  local pos, best = select(3, node:start()), nil
+  for _, var in ipairs(vars[name] or {}) do
+    if var.from <= pos and var.first <= pos and pos < var.last
+      and (not best or var.first > best.first or var.first == best.first and var.last <= best.last) then
+      best = var -- in the innermost scope, the last one
     end
-    scope = scope:parent()
   end
+  return best and best.type
 end
 
 --- The class of the value of `node`, when the code names it: the type of a variable, of `this.field`, of a cast
@@ -106,7 +109,7 @@ local function class_of(node, source)
       body = body:parent()
     end
     local fields = body and (declared[body:id()] or {})[vim.treesitter.get_node_text(node:field('field')[1], source)]
-    class = fields and fields[1].type
+    class = fields and fields.type
   elseif ntype == 'cast_expression' or ntype == 'object_creation_expression' then
     class = vim.treesitter.get_node_text(node:field('type')[1], source)
   elseif ntype == 'class_literal' then
@@ -248,6 +251,15 @@ local function super_type(node, source)
   return outer
 end
 
+--- What the member name `node` behind `object` belongs to.
+---@param node TSNode
+---@param object TSNode?
+---@param source integer|string
+---@return string?
+local function owner_of(node, object, source)
+  return super_type(node, source) or type_path(object, source) or class_of(object, source)
+end
+
 local CLASSES = langs.set('class_declaration enum_declaration record_declaration') -- what has constructors
 
 ---@type tsl.Pack
@@ -374,7 +386,7 @@ return {
 
   scope = function(node)
     if node:tree() ~= tree then
-      declared, params, open, tree = {}, {}, {}, node:tree()
+      declared, params, vars, open, tree = {}, {}, {}, {}, node:tree()
     end
     declared[node:id()] = {}
   end,
@@ -383,7 +395,7 @@ return {
     local parent = node:parent()
     local ptype = parent:type()
     local rule = context(node, source)
-    rule.private = is_private(node, name, source)
+    rule.private = kind ~= 'var' and kind ~= 'parameter' and is_private(node, name, source)
     if kind == 'namespace' then
       return false -- `package foo;` defines nothing in this file
     elseif kind == 'import' then
@@ -433,17 +445,17 @@ return {
       return false -- `var x = 1;` names no type
     elseif ptype == 'field_access' then
       if is_field(node, 'field') then
-        return { member = true, recv = super_type(node, source) or type_path(parent, source) or type_path(parent:field('object')[1], source) or class_of(parent:field('object')[1], source) }
+        return { member = true, recv = type_path(parent, source) or owner_of(node, parent:field('object')[1], source) }
       end
     elseif ptype == 'constructor_declaration' or ptype == 'compact_constructor_declaration' then
       return { range = parent }
     elseif ptype == 'method_invocation' then
       -- methods have their own namespace: `int size = size();`
       if is_field(node, 'name') then
-        return { member = true, ns = METHOD, recv = super_type(node, source) or type_path(parent:field('object')[1], source) or class_of(parent:field('object')[1], source) }
+        return { member = true, ns = METHOD, recv = owner_of(node, parent:field('object')[1], source) }
       end
     elseif ptype == 'method_reference' then
-      return node:prev_sibling() and { member = true, ns = METHOD, recv = super_type(node, source) or type_path(parent:child(0), source) or class_of(parent:child(0), source) } or nil -- `this::name`
+      return node:prev_sibling() and { member = true, ns = METHOD, recv = owner_of(node, parent:child(0), source) } or nil -- `this::name`
     elseif ptype == 'element_value_pair' then
       return is_field(node, 'key') and { member = true, ns = METHOD } or nil -- `@A(key = 1)`
     elseif ptype == 'switch_label' then
