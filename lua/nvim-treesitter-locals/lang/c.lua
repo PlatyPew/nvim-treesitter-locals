@@ -233,6 +233,118 @@ local function rule(node, kind, source)
   return { kind = kind }
 end
 
+local PRIMITIVE = langs.set(
+  'void char short int long float double signed unsigned bool size_t ssize_t int8_t uint8_t int16_t uint16_t int32_t uint32_t int64_t uint64_t'
+)
+-- words in front of a name that give it no type
+local PREFIX = langs.set('static extern const volatile inline constexpr mutable thread_local register struct union enum class typename override final noexcept')
+-- words that begin no declaration
+local STATEMENT = langs.set('return else case goto typedef using throw new delete do co_return co_yield template friend operator')
+
+-- words that begin a declaration behind a macro on a line of its own
+local BEGINS = langs.set('namespace class struct union enum template using typedef extern static inline constexpr const')
+
+--- Whether `head`, the text behind the last statement, is a declaration that ends in the name it declares.
+local function declares(head)
+  head = head:gsub('/%*.-%*/', ' '):gsub('//[^\n]*', ' '):gsub('%f[^\n]%s*#[^\n]*', ' '):gsub('%f[%w_][%w_]+:%f[^:]', ' '):gsub('%b[]', '')
+  local before, name = head:match('^(.*[^%w_])([%a_][%w_]*)%s*$')
+  if not name or not name:find('%l') or PRIMITIVE[name] or PREFIX[name] or before:find('[="\']') then
+    return false
+  end
+  local typed = before:find('[*&>]%s*$') ~= nil
+  for word in before:gmatch('[%a_][%w_]*') do
+    if STATEMENT[word] then
+      return false
+    end
+    typed = typed or word:find('%l') ~= nil and not PREFIX[word]
+  end
+  return typed
+end
+
+local last = {} -- the last answer of `readable`: files are asked for several times
+
+--- The tree of the text with macros the grammar cannot read put in a form that it can, every name in its place:
+--- `int n GUARDED_BY(mu) = 0;` as `int n=GUARDED_BY(mu) + 0;`, `EXTERN int n INIT( = 0);` as `EXTERN int n=INIT(   0);`
+--- `API void (*f)(int);` as `API long (*f)(int);`, and `NAMESPACE_BEGIN` on a line of its own with a `;` behind it.
+-- ponytail: a macro is told by its spelling, and all of the text is parsed once more
+---@param root TSNode
+---@param text string
+---@param lang string
+---@return TSNode
+local function readable(root, text, lang)
+  if not root:has_error() then
+    return root
+  elseif last.text == text and last.own:id() == root:id() then
+    return last.root
+  end
+  local put = {} ---@type table<integer, string> by byte
+  for at, args, stop, sign in text:gmatch('%s()%u[%u%d_]+()%b()%s*()([;=])') do
+    local s, gap = text:sub(math.max(at - 100, 1), at - 1):match('()[%w_%]](%s+)$')
+    s = s and at - #gap - 1
+    local blank = s and gap:find('[ \t][^ \t]*$')
+    local value = text:match('^%(%s*()=%s*[^{%s]', args)
+    local list = sign == '=' and text:find('^%s*[={]', stop + 1) or not value and text:find('^%(%s*=', args)
+    if blank and not list and declares((text:sub(math.max(s - 300, 1), s):gsub('^.*[;{}]', ''))) then
+      put[at - #gap + blank - 1] = '='
+      put[value or stop] = value and ' ' or sign == '=' and '+' or sign
+      local call = text:sub(math.max(s - 100, 1), s):match('%)([ \t]+[%w_]+)$')
+      if call then -- `Map(int, int) name INIT( = 0);`
+        put[s - #call + 1] = ';'
+      end
+    end
+  end
+  for e in text:gmatch('()%(%*%s*[%w_]+%s*%)%s*%(') do
+    local s, words = text:sub(math.max(e - 60, 1), e - 1):match('%f[%w_]%u[%u%d_]+%s+()(%l[%w_ ]*)$')
+    if s and #words > 3 and vim.iter(words:gmatch('%S+')):all(function(word)
+      return PRIMITIVE[word]
+    end) then
+      for i = 1, #words do
+        put[e - #words + i - 1] = i < 5 and ('long'):sub(i, i) or ' '
+      end
+    end
+  end
+  for from, stop in text:gmatch('%f[^\n%z][ \t]*()%u[%u%d_]+()[ \t]*%f[\r\n]') do
+    local at, before = stop, text:sub(math.max(from - 300, 1), from - 1):gsub('//[^\n]*', '')
+    repeat -- over comments
+      local start = at
+      at = text:match('^%s*//[^\n]*()', at) or text:match('^%s*/%*.-%*/()', at) or at
+    until at == start
+    if BEGINS[text:match('^%s*(%l+)', at)] and (before:find('[;{}]%s*$') or before:find('%f[^\n%z]%s*#[^\n]*%s*$')) then
+      put[stop] = ';' .. text:sub(stop, stop)
+    end
+  end
+  local places = vim.tbl_keys(put)
+  last = { own = root, text = text, root = root }
+  if #places == 0 then
+    return root
+  end
+  table.sort(places)
+  local tree, parts, from, added, row, start = root:tree(), {}, 1, {}, 0, 1
+  local few = #places < 50 -- each edit costs, all of the file at some point less
+  for _, at in ipairs(places) do
+    vim.list_extend(parts, { text:sub(from, at - 1), put[at] })
+    from = at + 1
+    local line = text:find('\n', start, true)
+    while line and line < at do
+      row, start = row + 1, line + 1
+      line = text:find('\n', start, true)
+    end
+    local old, col = #put[at] == 1 and 1 or 0, at - start
+    local byte = at - 1 + #added
+    tree = few and tree:edit(byte, byte + old, byte + 1, row, col, row, col + old, row, col + 1) or nil
+    added[#added + 1] = old == 0 and { byte, row, col } or nil
+  end
+  local parser = vim._create_ts_parser(lang)
+  parser:set_included_ranges((tree or root:tree()):included_ranges(true))
+  tree = parser:parse(tree, table.concat(parts) .. text:sub(from), true)
+  for i = #added, 1, -1 do -- what stands behind one moves back to its place
+    local at, line, col = unpack(added[i])
+    tree = tree:edit(at, at + 1, at, line, col, line, col + 1, line, col)
+  end
+  last.root = tree:root()
+  return last.root
+end
+
 ---@type tsl.Pack
 -- Whether `#include` stands before a string. In a list of values the parser takes it for an error and
 -- puts the string in a different place depending on what follows.
@@ -268,6 +380,7 @@ return {
   rule = rule,
   ends = ends,
   defines = defines,
+  tree = readable,
   query = [[
     (union_specifier name: (type_identifier) @local.definition.type body: (_))
     (enum_specifier name: (type_identifier) @local.definition.type)

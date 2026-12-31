@@ -72,7 +72,7 @@
 ---  (`import * as m`).
 ---  `@import.module` instead of the path: a name in this file that an import binds to a module, for a
 ---  top-level name that is only another one for `@import.item` in there (`const T = m.T;` in Zig).
----@field tree? fun(root: TSNode, text: string): TSNode the tree to analyze for the one the parser made of a text, with every
+---@field tree? fun(root: TSNode, text: string, lang: string): TSNode the tree to analyze for the one the parser made of a text, with every
 ---  name at its place, when that one leaves out something
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil, TSNode? judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes; then the name of it, where

@@ -402,7 +402,7 @@ function M.tree(root, source, lang)
   if tree and type(source) == 'number' then
     source = table.concat(vim.api.nvim_buf_get_lines(source, 0, -1, false), '\n') .. '\n'
   end
-  return tree and tree(root, source --[[@as string]]) or root
+  return tree and tree(root, source --[[@as string]], lang) or root
 end
 
 ---@param text string

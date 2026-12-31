@@ -1286,6 +1286,24 @@ local IMPORTS = {
     "a.cpp:0:32",
   },
   {
+    "cpp: a member in front of a macro with arguments is called what stands first",
+    { ["a.cpp"] = "class A {\n  void f() { ++n_; ++s_; }\n  int m;\n  int n_ GUARDED_BY(m) = 0;\n  T* s_ GUARDED_BY(m);\n};\n" },
+    "a.cpp", 1, 21, "definition",
+    "a.cpp:4:5",
+  },
+  {
+    "cpp: a pointer to a function behind a macro is a variable",
+    { ["a.hpp"] = "API int (*Reply)(Ctx *ctx) ATTR;\nAPI void (*Free)(void *ptr);\nint r = Reply(0);\n" },
+    "a.hpp", 2, 8, "definition",
+    "a.hpp:0:10",
+  },
+  {
+    "cpp: a class behind a macro on a line of its own has its members, all in their place",
+    { ["a.cpp"] = "namespace a {\nBEGIN\n\n// a class\nclass Foo {\n public:\n  void go() { return; }\n int k;\n int n_ GUARDED_BY(k);\n void to() { n_++; }\n};\nEND\n}\n" },
+    "a.cpp", 9, 13, "definition",
+    "a.cpp:8:5",
+  },
+  {
     "c: the body of a function stays, although the file includes a macro of the name next to its prototype",
     {
       ["a.h"] = "#ifdef DEBUG\n#define check(x) report(x)\n#else\nint check(int x);\n#endif\n",
