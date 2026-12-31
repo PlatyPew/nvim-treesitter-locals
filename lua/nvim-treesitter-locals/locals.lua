@@ -922,7 +922,7 @@ function M.analyze(root, source, lang, part)
       -- a method defined outside of its class (C++) sees the members before the names of the file
       for owner in (implicit_owners(start) or ''):gmatch('%S+') do
         local defs = owned_defs(members[key])
-        if defs[owner] then
+        if defs[owner] and (not rule.types or TYPES[defs[owner].kind or members[key].kind]) then
           return add(members[key], { recv = owner, own = defs[owner].own, at = 'own', lex = true })
         end
       end

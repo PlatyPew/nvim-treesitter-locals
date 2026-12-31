@@ -130,6 +130,12 @@ local IMPORTS = {
     "a.js:0:10 a.js:1:32 a.js:1:59 a.js:1:72",
   },
   {
+    "c++: `struct pet *pet;` names the struct, not the field it declares",
+    { ["a.hpp"] = "struct user { struct pet *pet; };\nstruct pet { int age; };\n" },
+    "a.hpp", 0, 21, "definition",
+    "a.hpp:1:7",
+  },
+  {
     "tsx: super.m() reaches an imported base class, also through a namespace and from an assignment",
     {
       ["a.ts"] = "class Root { m() {} }\nexport class A<T> extends Root {}\n",
