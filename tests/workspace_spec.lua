@@ -236,6 +236,15 @@ local IMPORTS = {
     "g.cpp:3:12 g.hpp:4:5 m.cpp:1:39",
   },
   {
+    "c: a namespace for C++ only is no function around what stands in it",
+    {
+      ["g.h"] = "#include <a.h>\n#ifdef __cplusplus\nextern \"C\" {\nnamespace geo {\nnamespace impl {\n#endif\nint area(int w);\nstatic inline int twice(int w) { return area(w); }\n#ifdef __cplusplus\n}\n}\n}\n#endif\n",
+      ["g.c"] = "#include \"g.h\"\n#ifdef __cplusplus\nextern \"C\" {\nnamespace geo {\nnamespace impl {\n#endif\nint area(int w) { return w; }\n#ifdef __cplusplus\n}\n}\n}\n#endif\nint side(void) { return area(1); }\n",
+    },
+    "g.c", 6, 4, "references",
+    "g.c:12:24 g.c:6:4 g.h:6:4 g.h:7:40",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",

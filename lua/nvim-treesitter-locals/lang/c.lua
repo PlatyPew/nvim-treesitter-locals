@@ -277,10 +277,23 @@ return {
       (#lua-match? @_d "^#%s*include$") (#lua-match? @import.path "^[\"<]"))
     ((string_literal) @import.path (#not-has-parent? @import.path preproc_include) (#tsl-after-include? @import.path))
   ]],
-  scope = function(node)
-    if node:type() == 'struct_specifier' then
+  scope = function(node, source)
+    local ntype = node:type()
+    if ntype == 'function_definition' or ntype == 'compound_statement' then
+      -- the `namespace n {` of a header for C and C++ is a function to the parser
+      local at = select(3, node:start())
+      if ntype == 'compound_statement' and type(source) == 'string' and source:sub(at - 1, at):find(')', 1, true) then
+        return nil -- (nearly all blocks: `if (x) {`)
+      end
+      local fn = ntype == 'compound_statement' and node:parent() or node
+      local head = fn:type() == 'function_definition' and fn:field('declarator')[1]
+      local ftype = head and head:type() == 'identifier' and fn:field('type')[1]
+      if ftype and vim.treesitter.get_node_text(ftype, source) == 'namespace' then
+        return false
+      end
+    elseif ntype == 'struct_specifier' then
       return false -- tags and enumerators declared in a struct are visible outside it
-    elseif node:type() == 'parameter_list' then
+    elseif ntype == 'parameter_list' then
       -- parameters of prototypes, function pointers and function typedefs end with their
       -- declarator; those of the function being defined (the innermost declarator of
       -- `int (*f(int a))(int b) {}`) belong to its body
