@@ -43,7 +43,7 @@ local M = {}
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 M.STD = langs.set('std core alloc') -- the crates that come with Rust
-local VERSION = 29 -- bump when the stored shape or the analysis changes
+local VERSION = 30 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 -- What runs unasked leaves larger buffers alone: to analyze this much takes 0.3 to 1.4 s, after every change.
 local MAX_UNASKED = 512 * 1024

@@ -10,26 +10,31 @@ local CONTAINERS = {
 
 local text = vim.treesitter.get_node_text
 
-local last = {} ---@type { root: TSNode?, alias: string? } the tree `file_alias` read last, and what it found
+--- Whether `value` is `@This()`.
+local function is_this(value, source)
+  return value ~= nil and value:type() == 'builtin_function' and text(value, source) == '@This()'
+end
 
---- Name bound to the file itself, `L` in `const L = @This();` at the top level.
+local last = {} ---@type { root: TSNode?, alias: string?, all: table<string, true>? } the tree `file_alias` read last, and what it found
+
+--- Name bound to the file itself, `L` in `const L = @This();` at the top level, the first one, and all of them.
 -- Asked for every top-level function and field, so the scan is remembered. The root is kept, not its
 -- id: a freed tree can leave its id to the next one.
 local function file_alias(root, source)
   if last.root and last.root:equal(root) then
-    return last.alias
+    return last.alias, last.all
   end
-  last = { root = root }
+  last = { root = root, all = {} }
   for child in root:iter_children() do
     if child:type() == 'variable_declaration' then
       local value = child:named_child(child:named_child_count() - 1)
-      if value and text(value, source) == '@This()' then
-        last.alias = text(child:named_child(0), source)
-        break
+      if is_this(value, source) then
+        local name = text(child:named_child(0), source)
+        last.alias, last.all[name] = last.alias or name, true
       end
     end
   end
-  return last.alias
+  return last.alias, last.all
 end
 
 --- Name members declared by `decl` are reached through: `S` for `const S = struct {...};` and for
@@ -66,7 +71,7 @@ local function is_file_method(decl, source)
         ptype = ptype:named_child(ptype:named_child_count() - 1) -- `L` of `*align(4) const L`
       end
       local name = ptype and text(ptype, source)
-      return name ~= nil and (name == '@This()' or name == file_alias(decl:parent(), source))
+      return name ~= nil and (name == '@This()' or select(2, file_alias(decl:parent(), source))[name] == true)
     end
   end
   return false
@@ -115,6 +120,7 @@ return {
     end
   end,
   qualified = true,
+  this = '@This()',
   packages = true, -- `@import("std")`
   keywords = 'addrspace align allowzero and anyframe anytype asm break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable var volatile while',
 
@@ -128,11 +134,11 @@ return {
       if not kw or (kw:type() ~= 'const' and kw:type() ~= 'var') then
         return false -- `x = 1;` and the value of `const a = b;` are plain uses
       end
-      local rule = { private = not langs.has(parent, 'pub'), decl = langs.has(parent, 'extern'), range = parent }
+      local this = is_this(parent:named_child(parent:named_child_count() - 1), source)
+      local rule = { private = not langs.has(parent, 'pub'), decl = langs.has(parent, 'extern'), range = parent, this = this }
       if CONTAINERS[parent:parent():type()] then
         rule.recv = owner(parent, source)
-        local value = parent:named_child(parent:named_child_count() - 1)
-        if rule.private and (kind == 'import' or text(value, source) == '@This()') then
+        if rule.private and (kind == 'import' or this) then
           -- an alias used by bare name in its container, not a member that links with every other
           -- container's `Self`
           rule.member, rule.ordered = false, false

@@ -980,24 +980,28 @@ end
 
 --- Groups by unknown receiver: those a reference from `file` may mean.
 ---@param loc tsl.Location
+---@param how? string see `resolve`
 ---@return table<tsl.Group, true>, integer count methods that override each other are several, though one group
 ---@return boolean? unlikely one is a function of a namespace, here used on a value
-function Links:candidates(loc)
+function Links:candidates(loc, how)
   local member = loc.vis == 'member'
   local value = member and (loc.occ.at == 'val' or loc.occ.dot)
-  local key = (value and 'v' or member and 'm' or loc.occ.self and 'b' or 'f') .. '\0' .. (self.private and loc.file or '')
+  -- Zig: a file is a type like any other, but only its methods are members
+  -- ponytail: not looked at for any other name of unknown type (`T.name`): most of those are types of the standard library
+  local file = member and how == 'weak' and self.pack.this and (loc.occ.at == 'imp' or loc.recv == 'Self')
+  local key = (file and 't' or '') .. (value and 'v' or member and 'm' or loc.occ.self and 'b' or 'f') .. '\0' .. (self.private and loc.file or '')
   local hit = self.memo[key]
   if hit then
     return hit[1], hit[2], hit[3]
   end
   local out, count, unlikely = {}, 0, false
   for _, group in pairs(self.groups) do
-    local fits = group.member == member or (loc.occ.self or self.pack.merge_exports) and group.member or member and self.embedded[group]
+    local fits = group.member == member or (loc.occ.self or self.pack.merge_exports) and group.member or member and self.embedded[group] or file and not group.private
     local space = value and group.member and is_namespace(self.idx, group.file, group.owner or '')
     -- `text.compare(x)`: never one of a namespace, but in TypeScript a value can be one (`const d = ns`)
     fits = fits and not (space and langs.group(self.idx.files[loc.file].lang) ~= 'ecma')
     if fits and not (group.private and group.file ~= loc.file) then
-      unlikely = unlikely or space
+      unlikely = unlikely or space or file and not group.member
       group = root_of(group)
       count = count + (out[group] and 0 or #(group.family or { group }))
       out[group] = true
@@ -1458,7 +1462,7 @@ local function narrow(all, start, idx, pack, overrides)
     elseif start.occ.loose then
       links.targets, id = {}, '' -- `x['name']` of an unknown `x`: any string at all
     else
-      local fits, count, unlikely = links:candidates(start)
+      local fits, count, unlikely = links:candidates(start, how)
       links.targets, links.possible, links.unsure = fits, count, unlikely and 'doubt' or how
     end
     links.unsure = links:sets_parameter(start) and 'doubt' or links.unsure
@@ -1486,7 +1490,7 @@ local function narrow(all, start, idx, pack, overrides)
           keep, loc.weak = true, 'set'
         end
       else
-        local fits, count, unlikely = links:candidates(loc)
+        local fits, count, unlikely = links:candidates(loc, how)
         if count == 0 and how == 'doubt' and pack.dir_package then
           -- Go `M{Name: 1}` where nothing has a field `Name`: the constant, if M is a map
           local top = links.groups[home(idx, loc.file) .. '\1']

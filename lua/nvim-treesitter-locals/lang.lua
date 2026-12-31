@@ -28,6 +28,7 @@
 ---@field recv? string members: name of the owner (class, table), when the default is wrong
 ---@field loose? boolean members: set on an object of unknown type, so it may be the member of any class
 ---@field sets? boolean members: a key of a literal with a type, whose own member is the definition when it is known
+---@field this? boolean a name for what tsl.Pack.this is there
 ---@field virtual? boolean members: false for a method that overrides nothing (`static`, but not in Python), true
 ---  for a record component, which is a method too, and in C++ for what says `virtual` or `override`
 
@@ -92,6 +93,7 @@
 ---@field empty_bases? table<string, true> base classes outside of the project that define no methods
 ---@field object_members? table<string, true> methods every class has from the language itself
 ---@field qualified? boolean top-level symbols are also reached with member syntax (`mod.name`)
+---@field this? string the expression for the class-like thing around it, or the file (`@This()` in Zig)
 ---@field group? string languages sharing a group see each other's symbols (default: the language)
 ---@field keywords? string space separated reserved words, rejected as new names by rename
 ---@field ident? string Lua pattern a new name must match (default: letters, digits, `_`)

@@ -3577,6 +3577,16 @@ describe('imports', function()
         { ['src/lib.rs'] = 'use std::fmt;\nstruct A;\nimpl fmt::Display for A { fn fmt(&self) {} }\nimpl A { fn own(&self) {} }\n' },
         'src/lib.rs', 2, 29, 'lib.rs:2:29', 1, 1,
       },
+      { -- Zig: `Self` is what it was made for, in the containers in there too; any type can be passed as `Self`
+        {
+          ['a.zig'] = 'const Self = @This();\npub const max = 1;\nfn f() u8 { return Self.max + @This().max; }\nconst In = struct {\n'
+            .. '    const max = 2;\n    fn g() u8 { return Self.max + @This().max; }\n};\nfn Mix(comptime Self: type) u8 { return Self.max; }\n',
+        }, 'a.zig', 1, 10, 'a.zig:1:10 a.zig:2:24 a.zig:2:38 a.zig:5:28', 1,
+      },
+      {
+        { ['a.zig'] = 'pub const A = struct {\n    const Self = @This();\n    const max = 1;\n    const a = Self.max + @This().max;\n};\nconst B = struct {\n    const max = 2;\n    const b = @This().max;\n};\n' },
+        'a.zig', 2, 10, 'a.zig:2:10 a.zig:3:19 a.zig:3:33', 0,
+      },
       { -- two classes of one name: which one is based on `A`?
         { ['a.py'] = 'class A:\n  def m(self): pass\ndef f():\n  class L(A):\n    pass\ndef g():\n  class L:\n    def m(self): pass\n' },
         'a.py', 1, 6, 'a.py:1:6', 0,

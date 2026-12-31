@@ -85,6 +85,7 @@ local M = {}
 ---@field externs table<string, tsl.Symbol>
 ---@field owned? table<string, tsl.Occ> members of the file itself that are seen by their bare name
 ---@field recv? string owner of those
+---@field this? table<string, true> names for the file itself, see tsl.DefRule.this
 ---@field facts? table what the language pack found out about the whole file
 ---@field by_name? table<string, integer[]> the imports of names no occurrence stands for
 
@@ -603,8 +604,10 @@ function M.analyze(root, source, lang, part)
   local symbols, occs, members, externs, shorts = {}, {}, {}, {}, {}
   if part then -- what the rest of the file defines, once it is asked for
     root_scope.syms, root_scope.recv, root_scope.owned = part.syms(symbols), part.top.recv, setmetatable({}, { __index = part.top.owned })
+    root_scope.this = part.top.this
     members, externs = part.members(symbols), part.externs(symbols)
   end
+  local this_names = vim.tbl_extend('force', {}, root_scope.this or {}) ---@type table<string, true> see tsl.DefRule.this
   local bound = {} ---@type table<integer, tsl.Symbol> what the names seen so far mean, by position
 
   local owner_id ---@type fun(name: string, scope: table, pos: integer): string?
@@ -740,8 +743,25 @@ function M.analyze(root, source, lang, part)
     return scope.implicit
   end
 
+  --- The class-like thing or file that `left.name` is certainly a name of: for `@This()`, and for `Self` after
+  --- `const Self = @This();` (Zig).
+  local function this_scope(item, left, name)
+    local scope
+    if name then
+      local at = this_names[name] and select(2, lookup(item.scope, name, item.s))
+      scope = at and at.this and at.this[name] and at
+    elseif left:byte_length() == #pack.this and ts.get_node_text(left, source) == pack.this then
+      scope = item.scope
+    end
+    while scope and scope ~= root_scope and scope.member ~= 'both' do
+      scope = scope.parent
+    end
+    return scope or nil
+  end
+
   --- How a member name is reached: `recv` and what goes with it, as fields for its occurrence.
-  --- `head` (the symbol of the first name) and `left` (byte range) are dropped once imports are known.
+  --- `head` (the symbol of the first name) and `left` (byte range) are dropped once imports are known, `this`
+  --- (see `this_scope`) before.
   ---@param item table
   ---@param given string? the owner the pack knows
   local function reached(item, given)
@@ -749,6 +769,12 @@ function M.analyze(root, source, lang, part)
     local whole_path = lang == 'rust' and left and sep == '::' and written_path(left, source) or nil
     first = whole_path and whole_path:match('^[%w_]+') or first
     local r = { recv = given or last, dot = colons and left and sep ~= '::' or nil }
+    local own_name = SELF[first]
+    if pack.this then
+      local alias = left and left:child_count() == 0 and first or not left and given or nil
+      r.this = (alias or left and not first) and this_scope(item, left, alias) or nil
+      own_name = own_name and first ~= 'Self' -- any type can be called that
+    end
     if given == '' or given == '@' then
       r.at = 'val' -- the pack knows it to be a value
     elseif left and sep == '::' and MODULE[first] and (not given or given == last) then
@@ -777,7 +803,7 @@ function M.analyze(root, source, lang, part)
         head = nil
       end
       r.head = head or name and externs[name] or nil
-      if SELF[first] and (given and given ~= last or first == last) then
+      if own_name and (given and given ~= last or first == last) then
         local whole = given and given ~= last -- the pack knows better
         r.recv = whole and given or first == last and (left:child_count() == 0) and enclosing_owner(item.scope) or r.recv
         r.at = r.recv ~= first and 'own' or 'val'
@@ -790,7 +816,7 @@ function M.analyze(root, source, lang, part)
       else
         local deep = whole_path ~= nil or left ~= nil and left:child_count() > 0
         -- (`super.a.b`; `super.b` of a base class the pack does not know)
-        local is_local = SELF[first] or first == 'super' or head and head.vis == 'local'
+        local is_local = own_name or first == 'super' or head and head.vis == 'local'
         r.deep = deep or nil
         if deep then
           r.own = '.' .. r.recv
@@ -856,6 +882,10 @@ function M.analyze(root, source, lang, part)
     local name, kind = item.name, rule.kind or item.d.kind
     local key = key_of(item, rule)
     local bind, lifted = binding(item, rule)
+    if rule.this then
+      bind.this = bind.this or {}
+      bind.this[name], this_names[name] = true, true
+    end
 
     -- a lifted name (`function f`) is declared by the whole scope node it names
     local def = { decl = rule.decl, kind = kind }
@@ -961,6 +991,20 @@ function M.analyze(root, source, lang, part)
       -- with `fallback`: only when a member of the namespace is known, like a bare name
       local ns = rule.ns and (not rule.fallback or members[rule.ns .. ':' .. name]) and rule.ns or nil
       local reach = reached(item, rule.recv)
+      local this = reach.this
+      reach.this = nil
+      local declared = this and this.syms[name]
+      if declared and declared[1].vis ~= 'member' then
+        return add_occ(declared[1], item)
+      elseif this and (declared or (this.recv or '') ~= '') then
+        local owned = declared and this.owned[name]
+        reach.recv, reach.at, reach.deep, reach.self = owned and owned.recv or this.recv, 'own', nil, nil
+        reach.own = owned and owned.own
+        if not owned then -- a field
+          reach.own = owner_id(reach.recv, this, this.s)
+        end
+        return add(member_symbol(name, nil, ns), reach)
+      end
       -- `Self.init()` where the file is the struct `Self` (Zig) is a top-level name of the file
       local own = reach.recv and reach.recv == root_scope.recv and not reach.deep and not reach.own and root_scope.syms[name]
       if own and own[1].vis ~= 'member' then
@@ -1162,6 +1206,7 @@ function M.analyze(root, source, lang, part)
     members = members,
     externs = externs,
     owned = root_scope.owned,
+    this = root_scope.this,
     recv = root_scope.recv or nil,
     facts = pack.facts and pack.facts(root),
   } or nil
