@@ -440,6 +440,9 @@ leaves them alone and tells you how many.
   namespace, or when the file does not include what defines the name. Classes
   of the same name in two namespaces do share their members; a rename of one
   that several such classes in a file have is refused.
+- In Python, `x.strip()` on something of unknown type is most likely a string:
+  a use of a method called like one of strings, bytes, lists, dicts, sets or
+  files is left alone and counted, however few classes define one.
 - In Go, an exported name that another package uses is not renamed to an
   unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of

@@ -3846,6 +3846,9 @@ describe('imports', function()
         ['a.py'] = 'class C:\n  def __init__(self, size): self.size = size\n',
         ['b.py'] = 'import a\na.C(size=3)\n',
       } },
+      { 'a.py', 6, 'a.py:1:6 a.py:2:23', 1, { -- `startswith` of something unknown is that of a string
+        ['a.py'] = 'class C:\n  def startswith(self, s): pass\n  def f(self, x): self.startswith(x); x.startswith(1)\n',
+      } },
       { 'Lazy.java', 23, 'Lazy.java:1:23 Lazy.java:2:27', 3, { -- `Number` of Java declares it, too
         ['Lazy.java'] = 'class Lazy extends Number {\n  @Override public int intValue() { return 1; }\n  public long l() { return intValue(); }\n}\n',
         ['Use.java'] = 'class Use {\n  int f(Number n) { return n.intValue() + n.intValue(); }\n}\n',
@@ -3946,6 +3949,11 @@ describe('imports', function()
     assert.equals(5, skipped) -- three arguments, `S(..).size` and that of the other class
     assert.equals('a.py:4:2 b.py:6:2', fmt(select(2, await(symbols.rename, open('a.py'), { 4, 2 }, 'zz'))))
     assert.matches('^It is not certain what "size" is here', (await(symbols.rename, open('b.py'), { 2, 2 }, 'zz')))
+  end)
+
+  it('refuses to rename a method that something of unknown type most likely has from the language (Python)', function()
+    project({ ['a.py'] = 'class C:\n  def strip(self): pass\ndef f(x):\n  x.strip()\n' })
+    assert.matches('^It is not certain what "strip" is here', (await(symbols.rename, open('a.py'), { 3, 4 }, 'zz')))
   end)
 
   it('refuses to give a variable in a format string the name of an argument there (Rust)', function()

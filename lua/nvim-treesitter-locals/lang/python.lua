@@ -464,6 +464,14 @@ return {
 
   member_scopes = { class_definition = 'member' },
   globals = false, -- a name nothing in the file binds is a builtin
+  -- methods of strings, bytes, lists, dicts, sets and files
+  builtin_methods = langs.set('add append capitalize casefold center clear close copy count decode difference difference_update discard'
+    .. ' encode endswith expandtabs extend find fileno flush format format_map fromhex fromkeys get hex index insert intersection'
+    .. ' intersection_update isalnum isalpha isascii isdecimal isdigit isdisjoint isidentifier islower isnumeric isprintable isspace'
+    .. ' issubset issuperset istitle isupper items join keys ljust lower lstrip maketrans partition pop popitem read readable readline'
+    .. ' readlines remove removeprefix removesuffix replace reverse rfind rindex rjust rpartition rsplit rstrip seek seekable'
+    .. ' setdefault sort split splitlines startswith strip swapcase symmetric_difference symmetric_difference_update tell title'
+    .. ' translate truncate union update upper values writable write writelines zfill'),
   empty_bases = langs.set('object ABC Generic Protocol'),
   qualified = true, -- `mod.name` reaches the top-level `name` of mod.py
   keywords = 'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield',

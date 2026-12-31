@@ -1125,6 +1125,13 @@ function Links:candidates(loc, how)
   return out, count, unlikely
 end
 
+--- Whether `loc`, a member of something of unknown type, is most likely a method that comes with the language.
+---@param loc tsl.Location
+---@return boolean
+function Links:builtin(loc)
+  return loc.vis == 'member' and (self.pack.builtin_methods or {})[self.name] == true
+end
+
 --- What a reference is bound to: 'bound' and the groups, 'weak', 'doubt', or 'none' and an id that
 --- uses of the same foreign thing have in common.
 ---@param loc tsl.Location
@@ -1686,6 +1693,7 @@ local function narrow(all, start, idx, pack, overrides)
       links.targets, id = {}, '' -- `x['name']` of an unknown `x`: any string at all
     else
       local fits, count, unlikely = links:candidates(start, how)
+      unlikely = unlikely or how == 'weak' and links:builtin(start)
       links.targets, links.possible, links.unsure = fits, count, unlikely and 'doubt' or how
     end
     links.unsure = links:sets_parameter(start) and 'doubt' or links.unsure
@@ -1720,7 +1728,7 @@ local function narrow(all, start, idx, pack, overrides)
           fits = top and { [top] = true } or fits
         end
         keep = nothing or meet(fits, links.targets)
-        loc.weak = (how == 'doubt' or res or count > 1 or unlikely or loc.occ.loose) and true or nil
+        loc.weak = (how == 'doubt' or res or count > 1 or unlikely or loc.occ.loose or links:builtin(loc)) and true or nil
       end
       loc.weak = loc.weak or keep and links:sets_parameter(loc) or nil
     end

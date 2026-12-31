@@ -92,6 +92,8 @@
 ---@field globals? boolean false: a top-level name reaches other files through imports only, so a name
 ---  nothing in a file binds is a builtin and never the one another file defines
 ---@field merge_exports? boolean same-named top-level symbols in different files are one symbol (C)
+---@field builtin_methods? table<string, true> methods of the types that come with the language: `x.name` on something
+---  of unknown type is most likely one
 ---@field empty_bases? table<string, true> base classes outside of the project that define no methods
 ---@field object_members? table<string, true> methods every class has from the language itself
 ---@field qualified? boolean top-level symbols are also reached with member syntax (`mod.name`)
