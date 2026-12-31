@@ -410,7 +410,7 @@ return vim.tbl_extend('force', c, {
     if TEMPLATE[parent:type()] then
       parent = parent:parent()
     end
-    if parent:type() == 'field_initializer' then
+    if parent:type() == 'field_initializer' and parent:parent():parent() then -- (else the parser lost the constructor)
       local class = initializes_class(parent, name, source)
       if class then
         return { member = false } -- so does the call of one

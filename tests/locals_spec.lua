@@ -68,6 +68,7 @@ describe('locals.analyze', function()
       { 'rust', 'struct A {\n    e: f,\n<T> {\n}' },
       { 'cpp', '#ifdef J\nJ\nt{J,a=[](i{i j{e' },
       { 'cpp', '/#ifdef J#J\ntypedef enum{J,a=[](i{i j{e' },
+      { 'cpp', 'namespace m {\n{\nstruct P {\n  P(T    a) : x(a), y(std::move(b)), z(std::move(' },
     }) do
       local lang, src = unpack(case)
       assert.is_table(locals.analyze(vim.treesitter.get_string_parser(src, lang):parse()[1]:root(), src, lang))
