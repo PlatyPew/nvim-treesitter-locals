@@ -20,6 +20,7 @@ local TARGETS = {
   declaration = 'Declaration',
   implementation = 'Implementations',
   type_definition = 'Type definitions',
+  references = 'References', -- public in xref.lua
 }
 
 for target, title in pairs(TARGETS) do

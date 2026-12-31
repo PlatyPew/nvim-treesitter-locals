@@ -2754,7 +2754,7 @@ describe('workspace', function()
       ['textDocument/declaration'] = { 'navigation', 'goto_declaration' },
       ['textDocument/implementation'] = { 'navigation', 'goto_implementation' },
       ['textDocument/typeDefinition'] = { 'navigation', 'goto_type_definition' },
-      ['textDocument/references'] = { 'xref', 'find_references' },
+      ['textDocument/references'] = { 'navigation', 'goto_references' },
     }
     local buf, asked, fell_back = open('b.lua'), {}, {}
     local capabilities = {
