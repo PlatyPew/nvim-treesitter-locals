@@ -4338,6 +4338,21 @@ describe('imports', function()
     assert.is_nil(locs[2] and locs[2].text)
   end)
 
+  it('renames a class in the types of JSDoc comments, and counts a property there', function()
+    project({
+      ['a.js'] = '/** @type {Map<string, Tree|"Tree">} Tree */\nclass Tree { size = 1 }\n/**\n * @param {(Tree: {\n *   Tree?: ns.Tree } & Tree) => 1} x\n * @property {number} size\n * @type {Tree["size"] | { size?: 1 }}\n */\nmodule.exports = Tree;\nconst s = "/** @type {Tree} */";\n',
+      ['b.js'] = "const Tree = require('./a');\n/** @type {typeof Tree} */\nlet t = new Tree();\n",
+      ['c.js'] = "const { Tree } = { };\n/** @type {Tree} */\nlet t = 1;\n",
+      ['d.js'] = "const Tree = require('./a');\n/** @template Tree\n * @type {Tree} */\nlet t = new Tree();\n",
+    })
+    local _, locs, skipped = await(symbols.rename, open('a.js'), { 1, 6 }, 'zz')
+    assert.equals('a.js:0:23 a.js:1:6 a.js:4:24 a.js:6:10 a.js:8:17 b.js:0:6 b.js:1:18 b.js:2:12 d.js:0:6 d.js:3:12', fmt(locs))
+    assert.equals(1, skipped)
+    _, locs, skipped = await(symbols.rename, open('a.js'), { 1, 13 }, 'zz')
+    assert.equals('a.js:1:13', fmt(locs))
+    assert.equals(3, skipped)
+  end)
+
   it('does not rename `self` of Rust, nor a `constructor` of JavaScript', function()
     project({ ['a.rs'] = 'struct A;\nimpl A { fn me(&self) -> &A { self } }\n' })
     assert.equals('No symbol under the cursor', (await(symbols.rename, open('a.rs'), { 1, 16 }, 'zz')))

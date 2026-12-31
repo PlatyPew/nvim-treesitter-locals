@@ -491,8 +491,11 @@ leaves them alone and tells you how many.
   the same place, like the entries of a list, share their keys.
 - Renaming a parameter of a Lua function edits its `---@param` in the comment
   right above; other annotations (`---@field`, `---@class`) are not read.
-  Nor are other JSDoc tags than `@param` in JavaScript and TypeScript, where a
-  rename of a parameter edits that of the function.
+- In JavaScript and TypeScript a rename of a parameter edits its `@param` in
+  the JSDoc comment of the function, one of a class or another name of a file
+  the types (`@type {Tree}`) in the comments of the files that know it. Of a
+  property, the comments of the files with an edit are looked at, and what may
+  be it there is counted. `import('./a').Tree` in a comment is not seen.
 - Declaration is a prototype or forward declaration where the language has
   them, otherwise the import that brings the name into the file.
 - Imports are followed to the file they name (`require('a.b')`,

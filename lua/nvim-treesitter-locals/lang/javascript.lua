@@ -615,6 +615,49 @@ local function documented(node, source)
   return out
 end
 
+--- Where the types in the JSDoc comments of a file name its top-level `name`, and how often they may: also when that is
+--- the name of a property, of whatever type.
+---@param source string
+---@param lang string
+---@param name string
+---@param member boolean
+---@return integer[][] row, column
+---@return integer
+local function in_docs(source, lang, name, member)
+  local out, count = {}, 0
+  local word, plain = '%f[%w_$]' .. vim.pesc(name) .. '%f[^%w_$]', vim.pesc(name)
+  local root ---@type TSNode?
+  local function blank(str)
+    return (' '):rep(#str)
+  end
+  -- ponytail: a `/**` in a string hides the comment behind it
+  for start, doc in source:gmatch('()(/%*%*.-%*/)') do
+    for tag, first, last, after in (doc:find(name, 1, true) and doc or ''):gmatch('@(%a+)[%s*]*()%b{}()([^\n]*)') do
+      local types = doc:sub(first, last - 1)
+      if member then
+        count = count + select(2, types:gsub('[^.]' .. word .. '%s*%??:', '')) + select(2, types:gsub('%[%s*["\']' .. plain .. '["\']%s*%]', ''))
+          + (tag:find('^prop') and after:find('^%s*%[?' .. plain .. '%f[^%w_$]') and 1 or 0)
+      end
+      types = types:gsub('"[^"\n]*"', blank):gsub("'[^'\n]*'", blank)
+      for at in (member and '' or types):gmatch('()' .. word) do
+        if types:sub(at - 1, at - 1) ~= '.' and not types:find('^%s*%??:', at + #name) then
+          local before = source:sub(1, start + first + at - 3)
+          local row, col = select(2, before:gsub('\n', '')), (before:reverse():find('\n', 1, true) or #before + 1) - 1
+          root = root or vim.treesitter.get_string_parser(source, lang):parse()[1]:root()
+          local node = root:descendant_for_range(row, col, row, col + 1)
+          if node and node:type() == 'comment' then
+            out[#out + 1] = { row, col }
+          end
+        end
+      end
+    end
+  end
+  if source:find('@template[^\n]*' .. word) then
+    return {}, count + #out -- (of which one it is)
+  end
+  return out, count
+end
+
 ---@type tsl.Pack
 return {
   ecma = ecma,
@@ -622,6 +665,7 @@ return {
   query = ecma .. jsx,
   imports = imports,
   documented = documented,
+  in_docs = in_docs,
   packages = true, -- './m' is a file, 'react' is not
   group = 'ecma', -- .js, .ts and .tsx files import each other
   qualified = true, -- `import * as ns` / `require()`: `ns.name` is a top-level name of the module
