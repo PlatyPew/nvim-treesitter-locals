@@ -556,6 +556,19 @@ function M.around(idx, file, name, occ, kind)
   return (M.resolve(idx, file, occ.row, space, names, top)), hidden
 end
 
+--- The path of the class or `enum class` that a member is defined in the body of, with what is inline.
+---@param idx tsl.Index
+---@param loc tsl.Location
+---@return string?
+function M.class_of(idx, loc)
+  local own = idx.files[loc.file].lang == 'cpp' and M.of(idx).files[loc.file]
+  local at = own and innermost(own.list, loc.row, loc.col)
+  if at and at.class and at.name == loc.recv then
+    return at.raw
+  end
+  return own and loc.recv and loc.kind == 'constant' and join(at and at.raw or '', loc.recv) or nil
+end
+
 ---@class tsl.Way how a name is used
 ---@field key string the same for uses that mean the same
 ---@field how? 'other'|'doubt' none that has to do with a namespace, or one that cannot be told

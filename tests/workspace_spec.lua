@@ -3288,6 +3288,12 @@ describe('imports', function()
     end
     project({ ['a.hpp'] = two .. 'namespace b { int x = d::f(); }\n' })
     assert.equals('a.hpp:4:4 a.hpp:6:25', fmt(await(symbols.references, open('a.hpp'), { 6, 25 })))
+    -- members of two classes of one name in a file are not told apart: better none than those of both
+    project({ ['b.hpp'] = 'namespace a { struct O { int m; struct I { I(); }; }; }\nnamespace b { struct O { int m; }; }\n'
+      .. 'namespace a { enum class E { X }; }\nnamespace b { enum class E { X }; }\n' })
+    assert.equals('"m" is in more than one class called "O"; not renaming', (await(symbols.rename, open('b.hpp'), { 0, 29 }, 'zz')))
+    assert.equals('"X" is in more than one class called "E"; not renaming', (await(symbols.rename, open('b.hpp'), { 2, 29 }, 'zz')))
+    assert.equals('b.hpp:0:39 b.hpp:0:43', fmt(select(2, await(symbols.rename, open('b.hpp'), { 0, 39 }, 'zz'))))
   end)
 
   it('goes between the prototype and the body of a C++ constructor or destructor, which name their class for all else', function()

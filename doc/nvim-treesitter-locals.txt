@@ -438,7 +438,8 @@ leaves them alone and tells you how many.
   `b::d::f`. A use is left alone and counted when it is unclear which one it
   means: after two `using namespace`, behind a macro that stands for a
   namespace, or when the file does not include what defines the name. Classes
-  of the same name in two namespaces do share their members.
+  of the same name in two namespaces do share their members; a rename of one
+  that several such classes in a file have is refused.
 - In Go, an exported name that another package uses is not renamed to an
   unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of

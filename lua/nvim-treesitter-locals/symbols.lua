@@ -3092,6 +3092,14 @@ function M.rename(bufnr, pos, new_name, cb)
       if group.split and links.targets[root_of(group)] then -- `try: import a / except ImportError: a = None`
         return cb(('"%s" is also the name of something imported; not renaming'):format(sym.name))
       end
+      local class
+      for _, loc in ipairs(group.member and not group.space and links.targets[root_of(group)] and group.defs or {}) do
+        local path = spaces.class_of(idx, loc)
+        if class and path and path ~= class then -- `a::O::m` and `b::O::m`, one group so far
+          return cb(('"%s" is in more than one class called "%s"; not renaming'):format(sym.name, group.owner))
+        end
+        class = class or path
+      end
     end
 
     local edits, skipped, by_file, counted, set = {}, #outside, {}, {}, 0
