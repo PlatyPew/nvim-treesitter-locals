@@ -2958,11 +2958,12 @@ function M.highlights(bufnr, pos)
   return sorted(locs, file)
 end
 
---- Whether a symbol has no name of its own: an operator of C++, `self` in Rust.
+--- Whether a symbol has no name of its own: an operator of C++, `self` in Rust, `constructor` in JavaScript.
 ---@param sym tsl.Symbol
 ---@param lang string
 local function is_fixed(sym, lang)
   return langs.is_operator(sym.name) or lang == 'rust' and sym.vis == 'local' and sym.name == 'self'
+    or langs.group(lang) == 'ecma' and sym.vis == 'member' and sym.name == 'constructor'
 end
 
 --- The name under `pos`, if it is something rename can handle.
