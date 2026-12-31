@@ -1271,7 +1271,7 @@ local IMPORTS = {
       ["packages/app/d.ts"] = "import type { Point } from '@acme/math/shapes';\n", -- (what is built is not there)
     },
     "packages/math/src/types.ts", 0, 12, "rename",
-    "a.ts:0:14 a.ts:1:7 b.ts:0:14 types.ts:0:12",
+    "a.ts:0:14 a.ts:1:7 b.ts:0:14 d.ts:0:14 types.ts:0:12",
   },
   {
     "typescript: `Type['key']` and the keys of `Pick` and `Omit` are uses of the property of that type",
@@ -1296,6 +1296,22 @@ local IMPORTS = {
     },
     "a.ts", 0, 33, "rename",
     "a.ts:0:33 a.ts:0:53 a.ts:1:43",
+  },
+  {
+    "typescript: a method that arrays and strings have is that of the project where the type of the object is written",
+    {
+      ["a.ts"] = "export interface S { size: number }\nexport class Text { split() {} }\nexport function make(): Text { return new Text(); }\n",
+      ["b.ts"] = "import { Text, make } from './a';\nfunction f(a: Text, b, c?: Text) { a.split(); b.split(); c?.split(); make().split(); const d = new Text(); d.split(); 'x'.split(); }\n",
+      ["c.ts"] = "import { make } from './a';\nfunction f(x: string) { const t = make(); t.split(); x.split(); }\n",
+    },
+    "b.ts", 1, 37, "rename",
+    "a.ts:1:20 b.ts:1:109 b.ts:1:37 b.ts:1:60 b.ts:1:76 c.ts:1:44",
+  },
+  {
+    "typescript: a prop called `size` that a component takes apart is no size of a map",
+    { ["a.tsx"] = "interface Props { size: number }\nexport const A = ({ size }: Props) => size;\nexport const n = (m) => m.size;\n" },
+    "a.tsx", 0, 18, "rename",
+    "a.tsx:0:18 a.tsx:1:20",
   },
   {
     "javascript: an import that names nothing brings no name of the module into the file",

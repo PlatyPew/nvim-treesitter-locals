@@ -26,6 +26,7 @@ local MAX_FAST = 20 -- `highlights` looks at other files when no more than these
 ---@field range? integer[] {start_row, end_row} of the declaration (definitions only)
 ---@field recv? string see tsl.Occ
 ---@field weak? true|'set' linked by name only: it may as well mean another definition ('set': see tsl.Group.set)
+---@field builtin? true `weak` only as something that comes with the language has a method of that name, see Links:builtin
 ---@field text? string rename: what to put there, when it is not just the new name
 ---@field sym tsl.Symbol
 ---@field occ tsl.Occ
@@ -1254,6 +1255,40 @@ function Links:read_file(loc)
   end
 end
 
+--- Whether the member at `loc` is written as `x.name`.
+---@param loc tsl.Location
+---@return boolean
+function Links:behind_dot(loc)
+  self:read_file(loc)
+  return (self.lines[loc.row + 1] or ''):sub(loc.col, loc.col) == '.'
+end
+
+--- Whether what the code says about the type of `x` in `x.name` makes it one of the targets.
+---@param loc tsl.Location
+---@return boolean
+function Links:typed(loc)
+  if not self:behind_dot(loc) then
+    return false
+  end
+  if not (self.known and self.known.file == loc.file) then
+    local idx, file = self.idx, loc.file
+    -- ponytail: a variable in a file that neither names the class nor imports its file (`const s = make()`) is not
+    -- looked at: that takes the analysis of the whole file, a tenth of a second for a large one
+    self.known = { file = file, sources = {}, whole = vim.iter(self.targets):any(function(target)
+      return target.file == file or (idx.names[target.owner or ''] or {})[file] ~= nil or vim.iter(idx.files[file].imports):any(function(import)
+        return index.resolve(idx, file, import.path)[target.file] ~= nil
+      end)
+    end) }
+  end
+  local group ---@type tsl.Group?
+  M.type_definition(-1, { loc.row, loc.col }, function(places)
+    for _, place in ipairs(places) do
+      group = group or place.name and self:member(place.file, place.name) or nil
+    end
+  end, self.known, self.idx)
+  return group ~= nil and self.targets[group] ~= nil
+end
+
 --- Whether `loc`, a member of something of unknown type, is most likely a method that comes with the language.
 ---@param loc tsl.Location
 ---@return boolean
@@ -1262,6 +1297,8 @@ function Links:builtin(loc)
   local kind = loc.vis == 'member' and not loc.sym.ns and (pack.builtin_methods or {})[self.name]
   if not kind or pack.merge_exports and not (occ.dot or occ.at == 'val') then -- (`A::size` in C++)
     return false
+  elseif pack.group == 'ecma' and self.name ~= 'length' and not self:behind_dot(loc) then
+    return false -- (nobody writes `const { size } = map`)
   elseif kind == 'field' then
     return true
   elseif pack.colon_methods then
@@ -1891,7 +1928,9 @@ local function narrow(all, start, idx, pack, overrides)
         end
         keep = nothing or meet(fits, links.targets)
           or start.occ.loose and loc.file == start.file and loc.occ.own ~= nil and loc.occ.own == start.occ.own
-        loc.weak = (how == 'doubt' or res or count > 1 or unlikely or loc.occ.loose or links:builtin(loc)) and true or nil
+        loc.weak = (how == 'doubt' or res or count > 1 or unlikely or loc.occ.loose) and true or nil
+        loc.builtin = not loc.weak and links:builtin(loc) or nil
+        loc.weak = loc.weak or loc.builtin
       end
       loc.weak = loc.weak or keep and links:sets_parameter(loc) or nil
     end
@@ -3467,7 +3506,9 @@ function M.rename(bufnr, pos, new_name, cb)
       return cb(('No definition of "%s" found; not renaming'):format(sym.name))
     elseif links and (links.possible or vim.tbl_count(links.targets)) > 1 then
       return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, links.possible or vim.tbl_count(links.targets)))
-    elseif links and links.unsure == 'doubt' then
+    elseif links and links.unsure == 'doubt' and not vim.iter(locs):any(function(loc)
+      return loc.file == index.path(bufnr) and loc.row == occ.row and loc.col == occ.col and loc.builtin and pack.group == 'ecma' and links:typed(loc)
+    end) then
       return cb(('It is not certain what "%s" is here; rename it from its definition'):format(sym.name))
     end
     for _, group in pairs(links and links.groups or {}) do
@@ -3490,6 +3531,9 @@ function M.rename(bufnr, pos, new_name, cb)
       counted[loc.occ] = true
       -- `x.m()` on something of unknown type: more likely what is outside of the project
       loc.weak = loc.weak or foreign and not real_def(loc) and links:bind(loc) ~= 'bound' or nil
+      if loc.builtin and links and pack.group == 'ecma' and links:typed(loc) then
+        loc.weak = nil
+      end
       if loc.weak == 'set' then
         set = set + (loc.def and 0 or 1) -- the definitions: see left_behind
       elseif loc.weak then
@@ -4533,8 +4577,9 @@ local parsed = {} ---@type table<string, table> files that types were looked up 
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[]|tsl.Place[], open?: boolean)
----@param known? tsl.Typing what the buffer is while the member at `pos` is typed: `cb` gets where the members of the object in
----  front of it are, if that is certain, and whether there may be more
+---@param known? tsl.Typing|{ file: string, sources: table, whole: boolean } what the buffer is while the member at `pos`
+---  is typed, or a file of the index and what was read for it, `whole` if the variables in its functions count as well:
+---  `cb` gets where the members of the object in front of it are, if that is certain, and whether there may be more
 ---@param all? tsl.Index with `known`
 function M.type_definition(bufnr, pos, cb, known, all)
   local typed = require('nvim-treesitter-locals.typed') -- (here: nothing else needs it)
@@ -4543,25 +4588,31 @@ function M.type_definition(bufnr, pos, cb, known, all)
       M.type_definition(bufnr, pos, cb)
     end)
   end
-  local occ, analysis = origin(bufnr, pos, known and known.analysis)
-  if not analysis then
-    return cb({})
-  end
-  local function run(idx)
-    if not api.nvim_buf_is_valid(bufnr) then
+  local occ, analysis ---@type tsl.Occ?, tsl.Analysis?
+  if not (known and known.file) then
+    occ, analysis = origin(bufnr, pos, known and known.analysis)
+    if not analysis then
       return cb({})
     end
-    local file, sources = index.path(bufnr), {}
-    local parser, range = locals.parser(bufnr), { pos[1], pos[2], pos[1], pos[2] }
-    local ltree = parser:language_for_range(range)
-    ltree = ltree:lang() == parser:lang() and parser or ltree
-    sources[file] = { file = file, bufnr = bufnr, text = bufnr, analysis = analysis, root = locals.tree((ltree:tree_for_range(range) or ltree:trees()[1]):root(), bufnr, ltree:lang()) }
-    if known then
+  end
+  local function run(idx)
+    if analysis and not api.nvim_buf_is_valid(bufnr) then
+      return cb({})
+    end
+    local file, sources = known and known.file or index.path(bufnr), known and known.sources or {}
+    local range = { pos[1], pos[2], pos[1], pos[2] }
+    if analysis then
+      local parser = locals.parser(bufnr)
+      local ltree = parser:language_for_range(range)
+      ltree = ltree:lang() == parser:lang() and parser or ltree
+      sources[file] = { file = file, bufnr = bufnr, text = bufnr, analysis = analysis, root = locals.tree((ltree:tree_for_range(range) or ltree:trees()[1]):root(), bufnr, ltree:lang()) }
+    end
+    if known and analysis then
       sources[file].text, sources[file].root = known.text, known.root
     end
 
     local function source(path)
-      if known and not sources[path] then -- for each letter that is typed: what the index says has to do
+      if known and not (known.whole and path == known.file) and not sources[path] then -- for each letter that is typed: what the index says has to do
         local entry = idx.files[path]
         if not parsed[path] or parsed[path].entry ~= entry then
           parsed = vim.tbl_count(parsed) < 8 and parsed or {}
@@ -4919,7 +4970,7 @@ function M.type_definition(bufnr, pos, cb, known, all)
     end
 
     local at = occ and { occ.row, occ.col, occ.row, occ.end_col } or range
-    local src = sources[file]
+    local src = source(file)
     if known then
       local name = src.root:named_descendant_for_range(pos[1], pos[2], pos[1], pos[2] + 1)
       local object, element, how = nil, nil, nil
@@ -4957,7 +5008,9 @@ function M.type_definition(bufnr, pos, cb, known, all)
     end
     cb(out)
   end
-  if known then
+  if known and known.file then
+    return run(all)
+  elseif known then
     local file = index.path(bufnr)
     local idx = all and all.files[file] and index.with(all, file, analysis) or index.single(analysis, file)
     if all and analysis.part then -- (it defines what the file did before: what was found out about names holds)

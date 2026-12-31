@@ -488,7 +488,8 @@ leaves them alone and tells you how many.
   and counted when strings or files have a method of that name.
 - In JavaScript and TypeScript, so is a use like `x.split()`, `x.get()` or
   `x.length` on something of unknown type when strings, arrays, maps, promises
-  or the elements of a page have it, also when the code gives the type of `x`.
+  or the elements of a page have it. It is edited where the code gives the type
+  of `x`: `(x: Splitter) => x.split()`, `x = new Splitter()`.
 - In Lua, tables without a name are told apart by where they stand: the
   `title` in `f({ title = 1 })` is not that in `g({ title = 2 })`. Those in
   the same place, like the entries of a list, share their keys.
