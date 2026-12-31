@@ -1276,6 +1276,37 @@ local function is_mixed(loc, groups)
   return mixed == 'instance' or mixed == 'static' and loc.occ.at == 'own'
 end
 
+--- Whether `loc` is a keyword argument for the constructor of a class, `x` in `C(x=1)`: a parameter there, whatever
+--- the attribute is called (Python).
+---@param loc tsl.Location
+---@return boolean
+function Links:sets_parameter(loc)
+  if loc.def or loc.kind ~= 'argument' then
+    return false
+  end
+  local idx, key = self.idx, 'argument\0' .. loc.file .. '\0' .. loc.recv
+  if self.memo[key] == nil then
+    local places = entity(idx, loc.file, loc.recv)
+    if #places == 0 then -- `mod.C(x=1)`: any class of that name
+      places = vim.tbl_map(function(path)
+        return { file = path, name = loc.recv }
+      end, vim.tbl_keys(idx.names[loc.recv] or {}))
+    end
+    self.memo[key] = vim.iter(places):any(function(place)
+      return place.name and vim.iter((M.lineage(idx, place.file, place.name, idx.files[place.file].bases))):any(function(class)
+        return vim.iter({ '__init__', '__new__' }):any(function(name)
+          return vim.iter(index.at(idx, class.file, name) or {}):any(function(sym)
+            return vim.iter(sym.defs):any(function(def)
+              return def.recv == class.name
+            end)
+          end)
+        end)
+      end)
+    end)
+  end
+  return self.memo[key]
+end
+
 --- Narrow same-named candidates down to the ones that are the origin's symbol.
 ---@param all tsl.Location[] every occurrence of the name
 ---@param start tsl.Location the origin, an element of `all`
@@ -1303,6 +1334,7 @@ local function narrow(all, start, idx, pack, overrides)
       local fits, count, unlikely = links:candidates(start)
       links.targets, links.possible, links.unsure = fits, count, unlikely and 'doubt' or how
     end
+    links.unsure = links:sets_parameter(start) and 'doubt' or links.unsure
   end
   local nothing = next(links.targets) == nil and not id -- no definition anywhere: all there is
 
@@ -1336,6 +1368,7 @@ local function narrow(all, start, idx, pack, overrides)
         keep = nothing or meet(fits, links.targets)
         loc.weak = (how == 'doubt' or res or count > 1 or unlikely or loc.occ.loose) and true or nil
       end
+      loc.weak = loc.weak or keep and links:sets_parameter(loc) or nil
     end
     if keep then
       out[#out + 1] = loc

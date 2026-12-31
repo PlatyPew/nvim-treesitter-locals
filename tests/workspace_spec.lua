@@ -2903,6 +2903,18 @@ describe('imports', function()
     assert.is_nil(symbols.prepare_rename(open('a.rs'), { 1, 16 }))
   end)
 
+  it('leaves the keyword arguments of a constructor when it renames an attribute (Python)', function()
+    project({
+      ['a.py'] = 'class S:\n  def __init__(self, size=0): self.size = size\nclass T(S): pass\nclass D:\n  size: int\n',
+      ['b.py'] = 'import a\nfrom a import S, T, D\nS(size=1).size\nT(size=1)\na.S(size=1)\nS.size\nD(size=1)\n',
+    })
+    local _, locs, skipped = await(symbols.rename, open('a.py'), { 1, 35 }, 'zz')
+    assert.equals('a.py:1:35 b.py:5:2', fmt(locs))
+    assert.equals(5, skipped) -- three arguments, `S(..).size` and that of the other class
+    assert.equals('a.py:4:2 b.py:6:2', fmt(select(2, await(symbols.rename, open('a.py'), { 4, 2 }, 'zz'))))
+    assert.matches('^It is not certain what "size" is here', (await(symbols.rename, open('b.py'), { 2, 2 }, 'zz')))
+  end)
+
   it('refuses to give a variable in a format string the name of an argument there (Rust)', function()
     for _, case in ipairs({
       { 'let x = 1; println!("{x} {y}", y = 2);' },

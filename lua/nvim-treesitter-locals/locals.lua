@@ -880,10 +880,10 @@ function M.analyze(root, source, lang, part)
   local function refer(item, rule)
     local name = item.name
     local function add(sym, reach)
-      reach.embed, reach.loose = rule.embed, rule.loose or nil
+      reach.embed, reach.loose, reach.kind = rule.embed, rule.loose or nil, rule.kind
       if rule.range then
         reach.range, reach.cols = decl_range(rule.range, true)
-        reach.kind, reach.decl = rule.kind, rule.decl or nil
+        reach.decl = rule.decl or nil
       end
       return add_occ(sym, item, nil, reach, rule)
     end

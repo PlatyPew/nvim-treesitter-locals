@@ -354,8 +354,8 @@ end
 --- `x` in `f(x=1)`: a field when the call builds a class without a constructor of its own (a
 --- dataclass, a named tuple) or copies such an object (`replace(obj, x=1)`, `obj._replace(x=1)`),
 --- else a parameter of the callee (see called), kept apart from members by `ns`.
--- ponytail: a capitalized callee from another file is taken for such a class; telling it from one
--- with an `__init__` needs the index.
+-- A capitalized callee from another file is taken for such a class; one with an `__init__` is told by the
+-- index, see `Links:sets_parameter` in symbols.lua.
 ---@return tsl.RefRule|false
 local function keyword(node, name, source)
   local call = node:parent():parent():parent()
@@ -380,7 +380,8 @@ local function keyword(node, name, source)
   if class then
     return not defining(class, '__init__', facts) and not defining(class, '__new__', facts) and { member = true, recv = owner_of(callee, name, facts, source) }
   end
-  return { member = true, recv = text, ns = not text:find('^_*%u') and 'argument' or nil }
+  local class_like = text:find('^_*%u')
+  return { member = true, recv = text, ns = not class_like and 'argument' or nil, kind = class_like and 'argument' or nil }
 end
 
 local TYPEPARAM = [[(type_parameter (type [
