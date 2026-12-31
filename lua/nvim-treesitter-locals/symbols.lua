@@ -2248,6 +2248,12 @@ local function renamed_export(idx, locs)
   end)
 end
 
+--- Whether other packages see a name (Go).
+local function is_exported(name)
+  local first = vim.fn.strcharpart(name, 0, 1)
+  return vim.fn.tolower(first) ~= first
+end
+
 --- How many files of related languages have no usable parser.
 ---@param idx tsl.Index
 ---@param lang string
@@ -2418,6 +2424,14 @@ function M.rename(bufnr, pos, new_name, cb)
             end
           end
         end
+      end
+    end
+    local hidden = idx and pack.dir_package and is_exported(sym.name) and not is_exported(new_name)
+    local def = hidden and vim.iter(edits):find(real_def)
+    for _, loc in ipairs(def and edits or {}) do
+      -- (a test may be a package of its own in the same directory)
+      if loc.occ.at == 'imp' or home(idx, loc.file) ~= home(idx, def.file) then
+        return cb(('"%s" is not visible in %s, which uses it'):format(new_name, vim.fn.fnamemodify(loc.file, ':~:.')))
       end
     end
     for _, loc in ipairs(idx and edits or {}) do -- another program may write while the index is brought up to date

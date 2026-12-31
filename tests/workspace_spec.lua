@@ -2422,6 +2422,19 @@ describe('imports', function()
     assert.equals('Node', items[1] and items[1].label)
   end)
 
+  it('gives no name of Go that other packages use one they cannot see', function()
+    project({
+      ['go.mod'] = 'module ex.com/m\n',
+      ['a/a.go'] = 'package a\nfunc Sum() int { return 1 }\nfunc Own() int { return Own() }\n',
+      ['a/a_test.go'] = 'package a_test\nimport "ex.com/m/a"\nvar _ = a.Sum()\n',
+      ['main.go'] = 'package main\nimport "ex.com/m/a"\nvar _ = a.Sum()\n',
+    })
+    local buf = open('a/a.go')
+    assert.matches('"sum" is not visible in .*%.go, which uses it', (await(symbols.rename, buf, { 1, 5 }, 'sum')))
+    assert.equals('a.go:1:5 a_test.go:2:10 main.go:2:10', fmt(select(2, await(symbols.rename, buf, { 1, 5 }, 'Add'))))
+    assert.equals('a.go:2:24 a.go:2:5', fmt(select(2, await(symbols.rename, buf, { 2, 5 }, 'own'))))
+  end)
+
   it('renames a method with its overrides and implementations, or none of them', function()
     local function rename(files, file, row, col)
       project(files)

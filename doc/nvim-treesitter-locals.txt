@@ -375,6 +375,8 @@ leaves them alone and tells you how many.
   of unknown type (`some_variable.name()`), which may well be of a type from
   outside the project, are left alone and counted as soon as there is more
   than one such method.
+- In Go, an exported name that another package uses is not renamed to an
+  unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
   calls in the same file whose function is known. Other calls of something with
   the name of that function (or, for a constructor, of its class) are left
