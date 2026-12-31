@@ -877,6 +877,7 @@ function M.analyze(root, source, lang, part)
     if path then
       r.at, r.deep = 'free', path:find('.', 1, true) and true or nil
       r.own = r.deep and path or nil
+      r.recv = path:match('[^.]*$')
     end
     return r
   end
@@ -948,7 +949,7 @@ function M.analyze(root, source, lang, part)
         if body and not reach.recv then
           reach.recv = owner_name(bind) -- a member declared in a class-like body
         end
-        if reach.recv then
+        if reach.recv and not rule.path then
           reach.own = owner_id(reach.recv, item.scope, item.s)
         end
         if body and reach.recv and not bind.recv then
@@ -1414,7 +1415,8 @@ function M.analyze(root, source, lang, part)
     if occ.path then
       import_path(occ.path)
       occ.via = by_name[occ.path]
-    elseif occ.sym.vis == 'member' and not occ.lex then
+    elseif occ.sym.vis == 'member' and not occ.lex and not (lang == 'lua' and occ.at == 'free' and occ.own and occ.own:find('^[^.]+%.')) then
+      -- (with a whole path as `own`, the last name of it is no import)
       local whole = occ.recv and by_name[occ.recv]
       occ.via = whole or occ.head and occ.head.imports or nil
       if whole or occ.via and occ.recv and occ.at ~= 'own' then

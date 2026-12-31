@@ -265,10 +265,10 @@ local IMPORTS = {
     {
       ["meta.lua"] = "function vim.fn.line(e) end\n",
       ["o.lua"] = "local M = {}\nfunction M.line() end\nother({ line = 1 })\nother({ fn = 1 })\nreturn M\n",
-      ["u.lua"] = "vim.fn.line('.')\nlocal fn, api = vim.fn, vim.api\nfn.line('.')\napi.line()\nx.fn.line()\n",
+      ["u.lua"] = "vim.fn.line('.')\nlocal fn, api = vim.fn, vim.api\nfn.line('.')\napi.line()\nx.fn.line()\nvim.fn['line'] = 1\n",
     },
     "meta.lua", 0, 16, "rename",
-    "meta.lua:0:16 u.lua:0:7 u.lua:2:3",
+    "meta.lua:0:16 u.lua:0:7 u.lua:2:3 u.lua:5:8",
   },
   {
     "lua: what is set again on a table reached from a global is the function that a module of that path defines",
@@ -291,19 +291,21 @@ local IMPORTS = {
     "util.lua:1:11",
   },
   {
+    "lua: a module reached through a global is not the one that a local of that name stands for",
+    {
+      ["lib/cmp.lua"] = "local M = {}\nfunction M.add() end\nfunction M.go() App.cmp.add() end\nlocal cmp = require('cmp')\ncmp.add()\nreturn M\n",
+      ["lib/util.lua"] = "local M = {}\nfunction M.add() end\nreturn M\n",
+      ["init.lua"] = "_G.App = {}\n",
+      ["u.lua"] = "local cmp = require('lib.util')\nApp.cmp.add()\ncmp.add()\n",
+    },
+    "lib/cmp.lua", 1, 11, "rename",
+    "cmp.lua:1:11 cmp.lua:2:24 u.lua:1:8",
+  },
+  {
     "lua: a parameter has its name in the comment above the function as well",
     { ["m.lua"] = "---@param on? string\n\n--- About on.\n---@param on? string on or off\n---@param only string\nlocal function f(on, only) return on, only end\n" },
     "m.lua", 5, 34, "rename",
     "m.lua:3:10 m.lua:5:17 m.lua:5:34",
-  },
-  {
-    "lua: a member of the tables that a global of the host or the language has is no function of the project",
-    {
-      ["util/diagnostic.lua"] = "local M = {}\nfunction M.disable() end\nfunction M.concat() M.disable() end\nreturn M\n",
-      ["u.lua"] = "vim.diagnostic.disable()\nfoo({ diagnostic = 1, table = 2 })\ntable.concat({})\n",
-    },
-    "util/diagnostic.lua", 1, 11, "rename",
-    "diagnostic.lua:1:11 diagnostic.lua:2:22",
   },
   {
     "lua: the comment above a function does not tell of the parameters of another one that starts in its line",
@@ -316,6 +318,15 @@ local IMPORTS = {
     { ["m.lua"] = "local M = { fn = {} }\nfunction M.fn.line() end\nvim.fn.line(M.fn.line())\nreturn M\n" },
     "m.lua", 1, 14, "rename",
     "m.lua:1:14 m.lua:2:17",
+  },
+  {
+    "lua: a member of the tables that a global of the host or the language has is no function of the project",
+    {
+      ["util/diagnostic.lua"] = "local M = {}\nfunction M.disable() end\nfunction M.concat() M.disable() end\nreturn M\n",
+      ["u.lua"] = "vim.diagnostic.disable()\nfoo({ diagnostic = 1, table = 2 })\ntable.concat({})\n",
+    },
+    "util/diagnostic.lua", 1, 11, "rename",
+    "diagnostic.lua:1:11 diagnostic.lua:2:22",
   },
   {
     "lua: nor is one of a table that comes with the language",

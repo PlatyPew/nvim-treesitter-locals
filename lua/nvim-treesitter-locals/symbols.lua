@@ -849,7 +849,7 @@ function Links:called(recv, file, path)
   local root = path and path:match('^[^.]*')
   local tail = path and not self:named(root, 'export') and '/' .. path:gsub('%.', '/')
   for key, group in pairs(self.groups) do
-    local module = group.file and module_name(group.file) == recv and group.file ~= file and group.file
+    local module = group.file and module_name(group.file) == recv and (group.file ~= file or path and path:find('.', 1, true)) and group.file
     if module and tail and not vim.endswith(module:gsub('%.lua$', ''):gsub('/init$', ''), tail) then
       module = nil
     end
@@ -1687,10 +1687,16 @@ function Links:reached(loc, add, found, import_id)
     for _, group in pairs(path and self.groups or {}) do
       add(group.path == path and root_of(group) or nil)
     end
-    for _, place in ipairs((entity(idx, file, recv))) do
-      if not (path and occ.deep and is_top(idx, place)) then -- a global `fn` is not `vim.fn`
-        lead(place)
+    local root = path and path:match('^[^.]*')
+    if path and occ.deep then -- a global, an import, or `M.fn` in this file is not `vim.fn`
+      local sym, before = defined(idx, file, recv), path:match('([^.]*)%.[^.]*$')
+      if sym and sym.vis == 'member' and (self:named(root, 'export') or vim.iter(sym.defs):any(function(def)
+        return def.recv == before
+      end)) then
+        lead({ file = file, name = recv })
       end
+    else
+      vim.iter((entity(idx, file, recv))):each(lead)
     end
     for _, place in ipairs(path and not occ.deep and required(idx, path, '') or {}) do
       lead(place)
@@ -1709,7 +1715,6 @@ function Links:reached(loc, add, found, import_id)
       return 'doubt'
     end
     -- defined nowhere in the project: a standard library, or in C a variable that a macro declares
-    local root = path and path:match('^[^.]*')
     if self:named(recv) and (not root or self:named(root, 'export')) or idx.files[file].lang == 'c' or occ.dot and idx.files[file].lang == 'cpp' then
       return 'weak'
     elseif root and idx.owners[root] then
