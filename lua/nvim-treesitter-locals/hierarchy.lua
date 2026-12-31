@@ -8,7 +8,7 @@ local locations = require('nvim-treesitter-locals.locations')
 local places = require('nvim-treesitter-locals.places')
 local links = require('nvim-treesitter-locals.links')
 local lookup = require('nvim-treesitter-locals.lookup')
-local definition = require('nvim-treesitter-locals.definition')
+local definition = require('nvim-treesitter-locals.definition').definition
 local rename_symbol = require('nvim-treesitter-locals.rename_symbol')
 
 local collect = locations.collect
@@ -39,8 +39,6 @@ local linked = lookup.linked
 local split_defs = lookup.split_defs
 local with_aliases = lookup.with_aliases
 local with_index = lookup.with_index
-
-local definition = definition.definition
 
 local prepare_rename = rename_symbol.prepare_rename
 

@@ -19,7 +19,7 @@ local index = require('nvim-treesitter-locals.index')
 ---@field range? integer[] {start_row, end_row} of the declaration (definitions only)
 ---@field recv? string see tsl.Occ
 ---@field weak? true|'set' linked by name only: it may as well mean another definition ('set': see tsl.Group.set)
----@field builtin? true `weak` only as something that comes with the language has a method of that name, see Links:builtin
+---@field builtin? true `weak` only as something that comes with the language has a method of that name, see Links:builtin in links.lua
 ---@field text? string rename: what to put there, when it is not just the new name
 ---@field sym tsl.Symbol
 ---@field occ tsl.Occ
