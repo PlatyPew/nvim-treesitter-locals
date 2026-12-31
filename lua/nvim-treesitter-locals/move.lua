@@ -548,7 +548,7 @@ end
 --- What the `__init__.py` of a Python package binds the name of the module at `at` to: 'module' for
 --- that module itself, 'own' for something else, 'star' when `import *` may do either.
 ---@param mv tsl.Mover
----@param at string path without extension
+---@param at string path without extension; with `init` and `leads` only its last part counts
 ---@param init? string the file to look in, when it is another one
 ---@param leads? fun(from: string, path: string): boolean? whether an import leads to that module
 ---@return 'module'|'own'|'star'|nil
