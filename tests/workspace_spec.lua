@@ -912,6 +912,19 @@ local IMPORTS = {
     "io.rs:0:0",
   },
   {
+    "rust: a module is used through each path to it, and is none of `std`",
+    {
+      ["Cargo.toml"] = '[package]\nname = "tok"\n',
+      ["src/lib.rs"] = "pub mod fs;\nmod a;\nmod b;\n",
+      ["src/fs.rs"] = "pub fn g() {}\n",
+      ["src/a.rs"] = "use crate::fs::g;\nuse std::fs::File;\nfn f() { std::fs::read(); crate::fs::g(); }\n",
+      ["src/b.rs"] = "use crate::fs;\nfn f() { fs::g(); }\nmod c { pub mod fs {} }\n",
+      ["tests/t.rs"] = "use tok::fs::g;\nfn f() { tok::fs::g(); }\n",
+    },
+    "src/a.rs", 0, 11, "references",
+    "a.rs:0:11 a.rs:2:33 b.rs:0:11 b.rs:1:9 lib.rs:0:8 t.rs:0:9 t.rs:1:14",
+  },
+  {
     "rust: a module of `std` is none of the project",
     MODULES,
     "src/io/util.rs", 3, 14, "definition",

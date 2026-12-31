@@ -1727,6 +1727,16 @@ function Links:reached(loc, add, found, import_id)
       sure = true
     end
   end
+  if (occ.ns or loc.sym.ns) == 'mod' and recv and idx.files[file].lang == 'rust' then -- the `b` of `crate::b::c`
+    local via = idx.files[file].imports[(occ.via or {})[1]]
+    local path = via and (via.path == via.name or not via.name) and via.path or recv
+    local files, rest = index.resolve_path(idx, file, path .. '::' .. self.name)
+    if #rest == 0 and next(files) and not next(files, next(files)) then
+      return 'none', next(files) -- as for the import `mod b;`
+    elseif index.STD[path:match('^[%w_]+')] and not defined(idx, file, 'std') then
+      return 'none', 'free\0' .. path
+    end
+  end
   if occ.at == 'lit' then
     return 'none', 'literal'
   elseif recv == 'std' and idx.files[file].lang == 'cpp' and not vim.iter(pairs(self.groups)):any(function(_, group)
