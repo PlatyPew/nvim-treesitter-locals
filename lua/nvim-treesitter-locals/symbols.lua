@@ -590,6 +590,7 @@ end)
 ---@field joined? tsl.Group the group this one is part of
 ---@field family? tsl.Group[] the groups `join_overrides` made one of, this one among them
 ---@field defs tsl.Location[]
+---@field shared? boolean another type has a field of the name of this method, or the other way round (Rust)
 ---@field decl boolean nothing but declarations
 ---@field path? string how any file reaches its owner through a global (Lua): `vim.fn`
 ---@field private? boolean
@@ -1363,10 +1364,18 @@ function Links:fitting(loc, how, start)
     fits, count, unlikely = out, left, unlikely or start and not known -- (or another type of that name)
     self.memo[key] = { fits, count, unlikely }
   elseif how == 'weak' and count == 1 then
-    unlikely = unlikely or vim.iter(pairs(fits)):any(function(group)
-      return vim.iter(group.defs):any(function(def)
-        return delegates(loc, def)
+    local only = next(fits)
+    if only.shared == nil then -- a method, and another type has a field of that name, or the other way round
+      only.shared = vim.iter(index.each(idx, self.name)):any(function(path, syms)
+        return idx.files[path].lang == 'rust' and vim.iter(syms):any(function(sym)
+          return sym.vis == 'member' and sym.ns ~= loc.sym.ns and vim.iter(sym.defs):any(function(def)
+            return def.recv ~= only.owner
+          end)
+        end)
       end)
+    end
+    unlikely = unlikely or only.shared or vim.iter(only.defs):any(function(def)
+      return delegates(loc, def)
     end)
   end
   return fits, count, unlikely

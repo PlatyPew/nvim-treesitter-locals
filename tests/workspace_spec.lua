@@ -4424,6 +4424,10 @@ describe('imports', function()
         'a.py', 'class A:\n  def append(self): pass\nclass B(A):\n  def append(self): self.append(); super().append()\nB.append(1)\nout = []\nout.append(1)\n',
         'a.py:1:6 a.py:3:25 a.py:3:43 a.py:3:6 a.py:4:2', { 6, 4 },
       },
+      { -- (a method that others have as a field is no rare name: `x.py()` may be that of a library)
+        'src/lib.rs', 'struct A { py: u8 } struct B { py: u8 }\nimpl A { fn py(&self) { self.py() } }\nfn f(x: X) { x.py() }\n',
+        'lib.rs:1:12 lib.rs:1:29', { 2, 15 }, 'It is not certain',
+      },
       { -- (`b.iter()` is likely one of `std`, `self.0.named()` one of what `self.0` is)
         'src/lib.rs', 'use x::E;\nstruct A; impl A { fn iter(&self) {} fn go(&self, b: B) { self.iter(); b.iter() } }\n',
         'lib.rs:1:22 lib.rs:1:63', { 1, 73 }, 'It is not certain',
