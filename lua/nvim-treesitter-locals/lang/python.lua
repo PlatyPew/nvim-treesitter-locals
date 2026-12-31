@@ -393,7 +393,7 @@ end
 --- dataclass, a named tuple) or copies such an object (`replace(obj, x=1)`, `obj._replace(x=1)`),
 --- else a parameter of the callee (see called), kept apart from members by `ns`.
 -- A capitalized callee from another file is taken for such a class; one with an `__init__` is told by the
--- index, see `Links:sets_parameter` in symbols.lua.
+-- index, see `Links:sets_parameter` in links.lua.
 ---@return tsl.RefRule|false
 local function keyword(node, name, source)
   local call = node:parent():parent():parent()
