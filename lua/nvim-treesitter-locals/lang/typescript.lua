@@ -41,6 +41,7 @@ return vim.tbl_extend('force', js, {
     (infer_type (type_identifier) @local.definition.type)
     (index_signature name: (identifier) @local.definition.parameter)
     (type_identifier) @local.reference
+    (literal_type (string . (string_fragment) @local.reference .) (#lua-match? @local.reference "^[%a_$][%w_$]*$"))
 
     (public_field_definition name: [(property_identifier) (private_property_identifier)] @local.definition.field)
     (property_signature name: (property_identifier) @local.definition.field)

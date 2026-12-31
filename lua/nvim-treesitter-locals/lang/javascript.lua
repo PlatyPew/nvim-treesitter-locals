@@ -147,6 +147,28 @@ local function type_name(node, source)
   return name ~= 'Record' and name or nil
 end
 
+--- What the string type `literal` is a key of: `T['k']`, `Pick<T, 'k' | 'l'>`, `Omit<T, 'k'>`.
+---@return boolean key
+---@return string? type
+local function key_type(literal, source)
+  local node = literal
+  repeat
+    node, literal = node:parent(), node
+  until node:type() ~= 'union_type'
+  local of = node:named_child(0)
+  if node:type() == 'type_arguments' then
+    local name = text(node:parent():field('name')[1] or node, source)
+    if name ~= 'Pick' and name ~= 'Omit' then
+      return false
+    end
+  elseif node:type() ~= 'lookup_type' then
+    return false
+  end
+  local name = of:type() == 'generic_type' and not text(of, source):find('Array<') and of:field('name')[1] or of
+  -- (`ns.T` has to be counted: `T` alone says nothing here)
+  return not of:equal(literal), name:type() == 'type_identifier' and type_name(of, source) or nil
+end
+
 --- `b` of the path `a.b`, `P` of `P.prototype`.
 local function last_name(node, source)
   return text(node, source):gsub('%.prototype$', ''):match('[%w_$]+$')
@@ -748,6 +770,9 @@ return {
     local own = ntype == 'property_identifier' and offered(node, name, source)
     if own then
       return { member = false, scope = 'global', export = own == name, ns = own ~= name and 'module' or nil }
+    elseif ptype == 'string' and parent:parent():type() == 'literal_type' then
+      local key, recv = key_type(parent:parent(), source)
+      return key and { member = true, recv = recv, loose = true }
     elseif ntype == 'property_identifier' or quoted then
       parent = quoted and parent:parent() or parent
       local class = not quoted and prototype_owner(node, source) -- `P.prototype.run.call(x)`

@@ -1272,6 +1272,15 @@ local IMPORTS = {
     "a.ts:0:14 a.ts:1:7 b.ts:0:14 types.ts:0:12",
   },
   {
+    "typescript: `Type['key']` and the keys of `Pick` and `Omit` are uses of the property of that type",
+    {
+      ["a.ts"] = "export interface Base { zoom: number }\nexport interface S extends Base { on: 1 }\nexport interface Other { zoom: 1 }\n",
+      ["b.ts"] = "import * as ns from './a';\nimport type { S, Other } from './a';\nlet a: S['zoom'], b: Other['zoom'], c: S['on' | 'zoom'], d: 'zoom', e: ns.S['zoom'];\ntype P = Omit<S, 'on' | 'zoom'> | Pick<Other, 'zoom'> | Extract<S, 'zoom'> | S[]['zoom'];\n",
+    },
+    "a.ts", 0, 24, "rename",
+    "a.ts:0:24 b.ts:2:10 b.ts:2:49 b.ts:3:25",
+  },
+  {
     "typescript: a key of a literal with a type is no other definition of the property",
     {
       ["cfg.ts"] = "export interface Config { port: number; db: { url: string } }\nconst d: Config = { port: 2, db: { url: '' } };\n",
