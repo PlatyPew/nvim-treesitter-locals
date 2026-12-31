@@ -621,6 +621,16 @@ local IMPORTS = {
     "use.ts:1:10 users.ts:0:13",
   },
   {
+    "javascript: a getter that only returns another module leads on to what that exports",
+    {
+      ["A.js"] = "class A {}\nmodule.exports = A;\n",
+      ["index.js"] = "module.exports = merge(fn, {\n  get A() {\n    return require('./A');\n  }\n});\n",
+      ["use.js"] = "const all = require('.');\nnew all.A();\n",
+    },
+    "use.js", 1, 8, "definition",
+    "A.js:0:6",
+  },
+  {
     "typescript: a variable exported again under another name is not the field of its name",
     {
       ["log.ts"] = "export interface Opts { level: string }\nexport let level = 'info';\n",

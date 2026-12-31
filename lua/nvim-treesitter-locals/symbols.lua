@@ -1724,7 +1724,7 @@ local function passed_on(idx, file, occ, name)
 end
 
 --- What a definition stands for: `export { a as b }`, with or without `from './m'`, defines `b`, for what `a` is, as
---- does `exports.b = a`.
+--- does `exports.b = a`. A getter that returns a module stands for what that exports.
 ---@param idx tsl.Index
 ---@param loc tsl.Location
 ---@return tsl.Location
@@ -1747,6 +1747,15 @@ local function source_of(idx, loc)
     for i, other in ipairs(exported and idx.files[at.file].imports or {}) do
       own = own and other.as ~= at.name
       loc = other.as == at.name and step(follow(idx, at.file, i)) or loc
+    end
+    -- `get b() { return require('./b'); }`
+    local getter = at.kind == 'method' and at.range and langs.group(idx.files[at.file].lang) == 'ecma'
+      and table.concat(M.read_lines(at.file, at.bufnr, at.row, math.min(at.row + 2, at.range[2])), '\n')
+    if getter and getter:sub(1, at.col):find('%f[%w]get%s+$') and getter:sub(at.end_col + 1):find('^%(%)%s*{%s*return%s+require(%b());?%s*}') then
+      for i, import in ipairs(idx.files[at.file].imports) do
+        local row = import.path_pos and import.path_pos[1] or -1
+        loc = at.row <= row and row <= at.range[2] and step(follow(idx, at.file, i)) or loc
+      end
     end
     -- ponytail: read from the text, when both names are on one line
     local line = exported and own and M.read_lines(at.file, at.bufnr, at.row, at.row)[1] or ''
