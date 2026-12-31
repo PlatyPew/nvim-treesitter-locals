@@ -276,6 +276,15 @@ local IMPORTS = {
     "g.c:1:18 g.h:0:18 m.c:1:24",
   },
   {
+    "cpp: a prototype the parser takes for a variable, as `void` has none, leads to the body",
+    {
+      ["g.hpp"] = "void send(conn *c, void (*fail)(conn *c));\n",
+      ["g.cpp"] = "#include \"g.hpp\"\nvoid send(conn *c, void (*fail)(conn *c)) {}\n",
+    },
+    "g.hpp", 0, 5, "definition",
+    "g.cpp:1:5",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",

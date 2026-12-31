@@ -302,6 +302,10 @@ return vim.tbl_extend('force', c, {
     local at
     at, kind = c.declared(node, kind, source) -- nil: in an error or a macro, unless `misparsed`
     local owner = at and c.declaration(at)
+    if ptype == 'init_declarator' and kind == 'var' then -- `void f(T *a, void (*g)(T *a));`, to the parser an object
+      local vtype = owner and owner:field('type')[1]
+      kind = vtype and vtype:type() == 'primitive_type' and vim.treesitter.get_node_text(vtype, source) == 'void' and 'function' or kind
+    end
     if ptype == 'nested_namespace_specifier' then
       owner = whole(parent):parent()
       if owner:type() ~= 'namespace_definition' then
