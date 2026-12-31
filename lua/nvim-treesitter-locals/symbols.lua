@@ -2389,6 +2389,69 @@ local function constructors(class, locs, count, lang)
   return #fits > 0 and fits or all
 end
 
+--- The parameters that the keyword argument `occ` sets (Python): `size` in `def f(size)` for `f(size=1)`, those of
+--- `__init__` or `__new__` when it is a class that is called, or of the nearest base that takes it.
+---@param bufnr integer
+---@param idx tsl.Index
+---@param occ tsl.Occ
+---@param cb fun(locs: tsl.Location[])
+local function parameters(bufnr, idx, occ, cb)
+  local name = occ.sym.name
+  local node = vim.treesitter.get_node({ bufnr = bufnr, pos = { occ.row, occ.col } })
+  while node and node:type() ~= 'call' do
+    node = node:parent()
+  end
+  local callee = node and node:field('function')[1]
+  callee = callee and callee:field('attribute')[1] or callee
+  if not callee then
+    return cb({})
+  end
+  local read, count = {}, 0 ---@type table<string, tsl.Symbol[]> the parameters called `name` in a file
+  --- Those of the functions defined at `locs`.
+  -- ponytail: every file is parsed whole, on the main loop, so a method that more than ten define has to do without
+  local function of(locs)
+    local out = {}
+    for _, loc in ipairs(locs) do
+      if not read[loc.file] then
+        count = count + 1
+        local analysis = count <= 10 and analysis_of(idx, loc.file, name) or nil
+        read[loc.file] = vim.tbl_filter(function(sym)
+          return sym.name == name and sym.kind == 'parameter' and sym.scope ~= nil
+        end, analysis and analysis.symbols or {})
+      end
+      for _, sym in ipairs(read[loc.file]) do
+        local here = sym.scope[1] == loc.row and sym.scope[2] <= loc.col
+        collect(out, loc.file, loc.bufnr, here and { sym } or {}, function(o)
+          return o == sym.defs[1] -- the others set it in the body
+        end)
+      end
+    end
+    return count <= 10 and out or {}
+  end
+  M.definition(bufnr, { callee:start() }, function(locs)
+    local out = {}
+    for _, loc in ipairs(locs) do
+      if is_function(loc.kind) then
+        vim.list_extend(out, of({ loc }))
+      elseif is_class(loc.kind) then
+        for _, class in ipairs((M.lineage(idx, loc.file, loc.name, idx.files[loc.file].bases))) do
+          local found = {}
+          for _, new in ipairs({ '__init__', '__new__' }) do
+            vim.list_extend(found, of(collect({}, class.file, nil, index.at(idx, class.file, new) or {}, function(o)
+              return o.def and o.recv == class.name
+            end)))
+          end
+          if #found > 0 then
+            vim.list_extend(out, found)
+            break
+          end
+        end
+      end
+    end
+    cb(sorted(out, index.path(bufnr)))
+  end)
+end
+
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
 --- over imports. A call that creates an object leads to the constructor.
 ---@param bufnr integer
@@ -2409,6 +2472,11 @@ function M.definition(bufnr, pos, cb, class, all, known)
     defs, decls = nearest(idx, file, occ and occ.sym, locs, defs), nearest(idx, file, occ and occ.sym, locs, decls)
     if not occ then
       return imported_file(bufnr, analysis, pos, cb)
+    end
+    if idx and not pos.name and (occ.sym.ns == 'argument' or occ.kind == 'argument') then
+      return parameters(bufnr, idx, occ, function(found)
+        cb(#found > 0 and found or defs, nil, idx)
+      end)
     end
     local passed, there = idx and passed_on(idx, file, occ, occ.sym.name) or {}, {}
     for _, loc in ipairs(passed) do

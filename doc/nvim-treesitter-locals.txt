@@ -456,6 +456,8 @@ leaves them alone and tells you how many.
 - What pytest links by name alone is left alone and counted when you rename one
   end of it: a fixture, and the parameters called like it in the same file or,
   for a fixture of `conftest.py`, in that folder.
+- On a keyword argument in Python, definition leads to the parameter it sets,
+  also in another file, unless more than ten files define such a method.
 - A Python stub (`a.pyi`) and the module next to it (`a.py`) are taken for one:
   definition and references list both, a rename edits both.
 - In Lua, `d.name = v` is counted, with every other `d.name` unless `v` or what

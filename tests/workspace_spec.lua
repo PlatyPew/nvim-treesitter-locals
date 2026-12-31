@@ -82,6 +82,24 @@ local IMPORTS = {
     "sub.py:0:0",
   },
   {
+    "python: a keyword argument leads to the parameter of a function in another file",
+    {
+      ["a.py"] = "def f(x, size=1): return size\ndef g(size): pass\n",
+      ["b.py"] = "import a\na.f(1, size=2)\n",
+    },
+    "b.py", 1, 7, "definition",
+    "a.py:0:9",
+  },
+  {
+    "python: a keyword argument leads to the parameter of a constructor, also of one that a base class has",
+    {
+      ["a.py"] = "class A:\n    def __init__(self, size=1): self.size = size\nclass B(A):\n    def __init__(self, **kwargs): pass\nclass O:\n    size = 1\n",
+      ["b.py"] = "from a import B\nB(size=2)\n",
+    },
+    "b.py", 1, 2, "definition",
+    "a.py:1:23",
+  },
+  {
     "python: an import is a usage, even the only one, and a definition is not",
     {
       ["a.py"] = "def f(): pass\n",
