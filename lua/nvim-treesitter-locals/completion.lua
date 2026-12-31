@@ -393,22 +393,28 @@ function M.complete(bufnr, pos, cb, dropped)
     return owners
   end
 
+  --- Where a class of this file and all it is based on are; only the class itself without an index.
+  ---@return tsl.Place[], boolean open see symbols.lineage
+  local function places_of(idx, owner)
+    if idx and idx.files[file] then
+      return symbols.lineage(idx, file, owner, analysis.bases)
+    end
+    return { { file = file, name = owner } }, false
+  end
+
   --- Offer the members of `owner`, a class of this file, and of all it is based on. `super`: only what `super`
   --- reaches, which is not the class itself (`own`) and nothing private.
   --- Returns whether what it is based on was found: not a name that only stands for a class (`export { a as b }`),
   --- and with `own` nothing outside of the project.
   local function lineage(idx, owner, sort, super)
-    local places, open = {}, false
-    if idx and idx.files[file] then
-      places, open = symbols.lineage(idx, file, owner, analysis.bases)
-    end
+    local places, open = places_of(idx, owner)
     local known = #places > 1 and not (super == 'own' and open)
     for i, place in ipairs(places) do
       local here = place.file == file
       known = known and (i == 1 or (here and analysis.bases or idx.files[place.file].bases)[place.name] ~= nil)
       offer(not (super == 'own' and i == 1) and (here and analysis.symbols or starting(idx, place.file)) or {}, function(sym)
         return owned(sym, place.name, here, super or place.name ~= owner) and sort
-      end, not here and place.file or nil, idx.root)
+      end, not here and place.file or nil, idx and idx.root)
     end
     return known
   end
@@ -427,8 +433,7 @@ function M.complete(bufnr, pos, cb, dropped)
         keyed = keyed or key ~= nil
       end
     end
-    local places = idx and idx.files[file] and symbols.lineage(idx, file, struct, analysis.bases) or { { file = file, name = struct } }
-    for _, place in ipairs(places) do
+    for _, place in ipairs((places_of(idx, struct))) do
       local here = place.file == file
       local hidden = group == 'go' and vim.fs.dirname(place.file) ~= vim.fs.dirname(file)
       -- (an embedded type is a field too: only the index holds all uses of a name)

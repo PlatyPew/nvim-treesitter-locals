@@ -1971,6 +1971,8 @@ describe('workspace', function()
     assert.equals('Child free_one other otter own', offered('cc.cpp', cpp:format(' | ', '', '')))
     assert.equals('other otter', offered('cc.cpp', cpp:format('', 'ot|', '')))
     assert.equals('', offered('cc.cpp', cpp:format('', '', 'ot|')))
+    require('nvim-treesitter-locals').setup({ cross_file = false })
+    assert.equals('count', offered('cd.cpp', '#include "cd.hpp"\nint Conf::count = 0;\nint Other::coup = 0;\nvoid Conf::make() { cou| }\n'))
   end)
 
   it('completes after `super` what the base class got from its own bases', function()
