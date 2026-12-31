@@ -157,7 +157,7 @@ local ATTRIBUTES = { attribute_item = true, decorator = true }
 ---@param node TSNode
 ---@param exact? boolean `node` is the declaration already
 ---@return integer[]
----@return integer[] cols {start_col, end_col}
+---@return { [1]: integer, [2]: integer, error: boolean } cols {start_col, end_col}; `error`: all of an error, not only it
 local function decl_range(node, exact)
   -- down from the root: every `parent()` would start there again
   local at, decl = not exact and node:tree():root() or nil, node
@@ -180,7 +180,7 @@ local function decl_range(node, exact)
     end
     sr, sc, prev = start, start_col, before
   end
-  return { sr, er }, { sc, ec }
+  return { sr, er }, { sc, ec, error = node:type() == 'ERROR' }
 end
 
 --- Whether `item` is (inside) the `name`/`declarator` child of the node of the scope it sits in.

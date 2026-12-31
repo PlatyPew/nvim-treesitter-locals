@@ -139,7 +139,7 @@ local function document_symbols(bufnr)
     if not owner and loc.kind == 'constant' then
       item.kind = 14 -- no value of an enum: `const` in a language without a pack
     end
-    local twice = same and same[#same].item -- `typedef struct Tag { .. } Tag;`
+    local twice = same and not (loc.occ.cols or {}).error and same[#same].item -- `typedef struct Tag { .. } Tag;`
     if not (twice and twice.name == item.name and twice.kind == item.kind) then
       table.insert(owner and owner.children or top, item)
       if not same then

@@ -1186,6 +1186,7 @@ describe('workspace', function()
       ['b.cpp'] = 'struct A {\n  A();\n  ~A();\n};\nA::A() {}\n',
       ['C.java'] = 'class C<T> { int f; C() {} }\n',
       ['d.go'] = 'package d\n\ntype (\n\tA struct {\n\t\tx int\n\t}\n\tB struct {\n\t\ty int\n\t}\n)\n',
+      ['open.cpp'] = 'void print(int a) {\n  if (a) {\nvoid print(char a) { put(a); }\nvoid print(long a) { put(a); }\nstruct Size { int n; } g() { }\n',
     })
     require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
     local function outline(file)
@@ -1202,6 +1203,9 @@ describe('workspace', function()
     assert.equals('A:5(A:9 ~A:9) A:9', outline('b.cpp'))
     assert.equals('C:5(f:8 C:9)', outline('C.java'))
     assert.equals('A:5(x:8) B:5(y:8)', outline('d.go'))
+    local open_error = outline('open.cpp') -- all in it have its range
+    assert.equals(3, select(2, open_error:gsub('print', '')))
+    assert.matches('Size:5', open_error)
   end)
 
   it('finds what is private to a file among the symbols of the project, but nothing inside of a function', function()

@@ -3861,7 +3861,7 @@ function M.document(bufnr)
   local locs = collect({}, index.path(bufnr), bufnr, syms, function(occ)
     -- the declaration of a type parameter is the one its scope belongs to
     local scope = occ.sym.kind:find('^type') and occ.sym.vis == 'local' and occ.sym.scope
-    if scope and occ.def and (occ.range[1] < scope[1] or occ.range[1] == scope[1] and occ.cols[1] <= scope[2]) then
+    if scope and occ.def and not occ.cols.error and (occ.range[1] < scope[1] or occ.range[1] == scope[1] and occ.cols[1] <= scope[2]) then
       return false
     end
     return occ.def or occ.range ~= nil -- (see tsl.RefRule.range)
