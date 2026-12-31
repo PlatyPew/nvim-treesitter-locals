@@ -64,7 +64,7 @@ local function context(bufnr, pos, lang)
 end
 
 --- The module whose names can be typed at `pos`: that of `from m import |` or of `import { | } from 'm'`. '' where
---- the import gives a name of its own (`first as |`).
+--- the import gives a name of its own (`first as |`): one that the file uses already, if any.
 ---@param bufnr integer
 ---@param pos integer[] {row, col}, 0-based
 ---@param prefix string
@@ -256,9 +256,6 @@ function M.complete(bufnr, pos, cb, dropped)
   end
   local pkg = package(bufnr, pos, prefix, parser:lang())
   local module = not sep and importing(bufnr, pos, prefix, parser:lang())
-  if module == '' then
-    return cb({}, false)
-  end
   local typing = analyze(bufnr, pos, parser, prefix, sep)
   local tree, analysis, source = typing.root, typing.analysis, typing.text
   if not analysis then
@@ -753,6 +750,14 @@ function M.complete(bufnr, pos, cb, dropped)
           modules(idx, folder)
         end
       end
+    elseif module == '' then
+      for _, sym in ipairs(analysis.symbols) do
+        if sym.vis == 'extern' and not sym.defs[1] and vim.iter(sym.refs):any(function(ref)
+          return not ref.imp
+        end) then
+          add(sym.name, sym.kind, 1)
+        end
+      end
     elseif module then
       if not (idx and exports(idx, file, module, {})) then -- a package from outside: what the file uses of it
         incomplete = prefix == ''
@@ -775,7 +780,7 @@ function M.complete(bufnr, pos, cb, dropped)
     cb(items, incomplete)
   end
 
-  local root = (sep or module or pkg or struct or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
+  local root = module ~= '' and (sep or module or pkg or struct or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
   if root then
     -- (a partial analysis defines the same for others as the full one before it)
     local typed = not partial.behind and bufnr or nil

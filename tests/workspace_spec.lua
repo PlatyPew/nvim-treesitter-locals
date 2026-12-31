@@ -2024,6 +2024,9 @@ describe('workspace', function()
     assert.equals('Base first second', offered('pk/base.py', base, 'pk/child.py', 'from pk.base import |\nfake = 1\n'))
     assert.equals('first', offered('pk/child.py', 'from .base import (\n    second, # a comment\n    fi|\n'))
     assert.equals('', offered('pk/child.py', 'from pk.base import first as f|\nfake = 1\n'))
+    -- behind `as` the names that are in use and not defined
+    assert.equals('posix_sep print', offered('pk/child.py', 'from os.path import sep as p|\nprint(posix_sep.pos)\npat = 1\n'))
+    assert.equals('bar', offered('as.ts', "import { a as b| } from 'm';\nbar();\nlet bat = bar.baz;\n"))
     assert.equals('', offered('pk/child.py', 'from os import |\nfake = 1\n'))
     assert.equals('fake', offered('pk/child.py', 'from pk.base import first\nfake = 1\nfa|'))
     -- of a package that is not in the project only what the file uses is known
