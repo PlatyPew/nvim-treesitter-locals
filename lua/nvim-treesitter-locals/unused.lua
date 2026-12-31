@@ -198,7 +198,7 @@ function M.find(analysis, root, lines, path)
   local source = table.concat(lines, '\n') .. '\n'
   local found, words = {}, {}
   local function add(name, def, stmt, sym, doubt, pattern)
-    if (lines[def.row + 1] .. lines[stmt:end_() + 1]):lower():find('noqa') then
+    if (lines[stmt:start() + 1] .. lines[def.row + 1] .. lines[stmt:end_() + 1]):lower():find('noqa') then
       return
     end
     local import = not sym or sym.kind == 'import' or sym.imports ~= nil -- (`local m = require('m')`)
