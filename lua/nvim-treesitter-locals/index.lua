@@ -42,7 +42,7 @@ local M = {}
 ---@field freed? boolean its files are to be loaded again (see M.release)
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 27 -- bump when the stored shape or the analysis changes
+local VERSION = 28 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 -- What runs unasked leaves larger buffers alone: to analyze this much takes 0.3 to 1.4 s, after every change.
 local MAX_UNASKED = 512 * 1024
