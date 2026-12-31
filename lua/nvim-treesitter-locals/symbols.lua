@@ -2273,6 +2273,13 @@ local function follow(idx, file, i, module, ns)
     end, places)
   end
   local out, modules = defs_at(idx, places, ns)
+  if #out == 0 and want and idx.files[file].lang == 'rust' then -- `pub use other_crate::Name;` there
+    for _, path in ipairs(modules) do
+      collect(out, path, nil, module_name(path) ~= want and index.at(idx, path, want) or {}, function(o)
+        return o.imp ~= nil
+      end)
+    end
+  end
   local rows = {}
   if #out == 0 and want == 'default' then
     out = defs_at(idx, vim.tbl_map(function(path) -- `export { a as default }`
@@ -2736,6 +2743,31 @@ local function parameters(bufnr, idx, occ, cb)
   end)
 end
 
+--- The path up to `occ`, a module that something is reached through (Rust): `crate::io` for the `io` of
+--- `crate::io::Read`, of `use crate::{io::Read}` or of `pub(in crate::io)`.
+---@param bufnr integer
+---@param occ tsl.Occ
+---@return string?
+local function module_path(bufnr, occ)
+  local node = vim.treesitter.get_node({ bufnr = bufnr, pos = { occ.row, occ.col } })
+  local around = node and node:parent()
+  local path = node and around and vim.treesitter.get_node_text(node, bufnr) or ''
+  if not path:find('^%l') or not around:type():find('^scoped') then
+    return nil
+  elseif node:equal(around:field('name')[1] or around) then
+    path, node, around = vim.treesitter.get_node_text(around, bufnr), around, around:parent()
+    if not around or not around:type():find('^scoped') and around:type() ~= 'visibility_modifier' and occ.sym.ns ~= 'mod' then
+      return nil
+    end
+  end
+  while around do
+    local before = around:type() == 'scoped_use_list' and around:field('path')[1]
+    path = before and not before:equal(node) and vim.treesitter.get_node_text(before, bufnr) .. '::' .. path or path
+    node, around = around, around:parent()
+  end
+  return (path:gsub('%s', ''))
+end
+
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
 --- over imports. A call that creates an object leads to the constructor.
 ---@param bufnr integer
@@ -2750,7 +2782,18 @@ function M.definition(bufnr, pos, cb, class, all, known)
     at, count = construction(bufnr, pos, known)
   end
   linked(bufnr, at or pos, function(occ, analysis, locs, idx, links)
-    if idx and occ and analysis.lang == 'rust' and occ.at == 'val' and not occ.def then
+    local rust = idx and occ and analysis.lang == 'rust' and not pos.name
+    local path = rust and not occ.def and not occ.sym.imports and module_path(bufnr, occ)
+    local first = path and path:match('^[%w_]+')
+    if path and first and not vim.iter(first == 'crate' and {} or index.at(idx, index.path(bufnr), first) or {}):any(function(sym)
+      return #sym.defs > 0
+    end) then
+      local modules = not index.STD[first] and follow(idx, index.path(bufnr), path, true) or {}
+      if #modules > 0 or index.STD[first] then
+        return cb(modules, nil, idx)
+      end
+    end
+    if rust and occ.at == 'val' and not occ.def then
       local own = {}
       M.type_definition(bufnr, { occ.row, occ.col }, function(places)
         own = vim.tbl_filter(function(loc)
@@ -2858,7 +2901,7 @@ function M.definition(bufnr, pos, cb, class, all, known)
     local own = vim.tbl_filter(function(loc) -- other files import it as well
       return loc.file == file
     end, imports)
-    cb(#defs > 0 and defs or #decls > 0 and decls or #own > 0 and own or imports, #defs > 0 and decls or nil, idx)
+    cb(#defs > 0 and defs or #decls > 0 and decls or (#own > 0 or rust) and own or imports, #defs > 0 and decls or nil, idx)
   end, true, nil, known)
 end
 

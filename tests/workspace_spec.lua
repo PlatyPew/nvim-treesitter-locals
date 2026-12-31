@@ -32,6 +32,16 @@ local BARREL = {
 }
 
 -- name, files, file and position of the cursor, operation, expected locations
+local MODULES = {
+  ["Cargo.toml"] = '[package]\nname = "tok"\n',
+  ["src/lib.rs"] = "pub mod io;\npub mod doc;\npub use ext::Stream;\nmod cell;\npub(in crate::io) mod x;\n",
+  ["src/io.rs"] = "pub mod util;\nstruct S { io: u8 }\n",
+  ["src/io/util.rs"] = "use crate::Stream;\nuse crate::io::util::x;\nuse std::cell::Cell;\nfn f() { std::cell::take(); }\n",
+  ["src/cell.rs"] = "",
+  ["src/doc.rs"] = "pub mod os { pub mod io {} }\nmod std { pub mod cell {} }\n",
+  ["tests/a.rs"] = "use tok::io;\nfn f() { tok::io::g(); }\n",
+  ["tests/b.rs"] = "pub use ::tok;\n",
+}
 local IMPORTS = {
   {
     "lua: self.field belongs to the method's table and is kept apart from another module's field",
@@ -882,6 +892,42 @@ local IMPORTS = {
     },
     "src/lib.rs", 0, 11, "references",
     "lib.rs:0:11 t.rs:0:11 t.rs:1:8",
+  },
+  {
+    "rust: a module in a path is the file of that",
+    MODULES,
+    "src/io/util.rs", 1, 11, "definition",
+    "io.rs:0:0",
+  },
+  {
+    "rust: the crate that a path starts with is the file of that",
+    MODULES,
+    "tests/a.rs", 1, 9, "definition",
+    "lib.rs:0:0",
+  },
+  {
+    "rust: the module of `pub(in crate::io)` is no field",
+    MODULES,
+    "src/lib.rs", 4, 14, "definition",
+    "io.rs:0:0",
+  },
+  {
+    "rust: a module of `std` is none of the project",
+    MODULES,
+    "src/io/util.rs", 3, 14, "definition",
+    "",
+  },
+  {
+    "rust: the import of a name from outside leads nowhere else",
+    MODULES,
+    "src/io/util.rs", 2, 15, "definition",
+    "util.rs:2:15",
+  },
+  {
+    "rust: what a module only passes on from outside leads to where it does",
+    MODULES,
+    "src/io/util.rs", 0, 11, "definition",
+    "lib.rs:2:13",
   },
   {
     "rust: a macro call around items is still a use of the macro",
