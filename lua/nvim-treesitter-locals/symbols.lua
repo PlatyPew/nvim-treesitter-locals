@@ -6291,12 +6291,8 @@ end
 ---@param bufnr integer buffer that selects the workspace
 ---@param loc tsl.Location
 ---@param cb fun(locs: tsl.Location[])
----@param analysis? tsl.Analysis that of the buffer, when it is known
+---@param analysis tsl.Analysis that of the buffer
 function M.bases(bufnr, loc, cb, analysis)
-  analysis = analysis or locals.get(bufnr)
-  if not analysis then
-    return cb({})
-  end
   with_index(bufnr, analysis, function(idx)
     local out, entry = {}, idx.files[loc.file]
     for _, base in ipairs(entry and entry.bases[loc.name] or {}) do
