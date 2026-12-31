@@ -266,6 +266,16 @@ local IMPORTS = {
     "g.h:4:18",
   },
   {
+    "c: what a header has for C++ only is not the function of a C file that includes it",
+    {
+      ["g.h"] = "int start(void);\n#if defined(__cplusplus)\n#ifndef X\nnamespace geo {\ninline int area(int w) { return w; }\n}\n#endif\n#endif\n",
+      ["a.c"] = "#include \"g.h\"\nint area(int w) { return 2 * w; }\nint side(void) { return area(1); }\n",
+      ["n.cpp"] = "#include \"g.h\"\nint n = geo::area(1);\n",
+    },
+    "n.cpp", 1, 13, "references",
+    "g.h:4:11 n.cpp:1:13",
+  },
+  {
     "c: `extern inline` of a function a header has as `static inline` is that one",
     {
       ["g.h"] = "static inline int area(int w) { return w; }\n",
@@ -274,15 +284,6 @@ local IMPORTS = {
     },
     "g.c", 1, 18, "references",
     "g.c:1:18 g.h:0:18 m.c:1:24",
-  },
-  {
-    "cpp: a prototype the parser takes for a variable, as `void` has none, leads to the body",
-    {
-      ["g.hpp"] = "void send(conn *c, void (*fail)(conn *c));\n",
-      ["g.cpp"] = "#include \"g.hpp\"\nvoid send(conn *c, void (*fail)(conn *c)) {}\n",
-    },
-    "g.hpp", 0, 5, "definition",
-    "g.cpp:1:5",
   },
   {
     "c: a prototype is no definition's when two headers it includes have one",
@@ -294,6 +295,15 @@ local IMPORTS = {
     },
     "g.h", 5, 4, "references",
     "g.h:5:4 m.c:1:24",
+  },
+  {
+    "cpp: a prototype the parser takes for a variable, as `void` has none, leads to the body",
+    {
+      ["g.hpp"] = "void send(conn *c, void (*fail)(conn *c));\n",
+      ["g.cpp"] = "#include \"g.hpp\"\nvoid send(conn *c, void (*fail)(conn *c)) {}\n",
+    },
+    "g.hpp", 0, 5, "definition",
+    "g.cpp:1:5",
   },
   {
     "cpp: a class with two macros in front of its name is called what stands last",

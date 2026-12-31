@@ -571,6 +571,7 @@ end)
 ---@field defs tsl.Location[]
 ---@field decl boolean nothing but declarations
 ---@field private? boolean
+---@field cpp_only? boolean in a namespace: see `Links:spaceless`
 ---@field split? boolean top-level names: an import that leads elsewhere binds the name too
 ---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
 ---  type, or declared for one of several definitions
@@ -760,14 +761,41 @@ function Links.new(idx, name, all, pack)
   return self
 end
 
+--- Whether the preprocessor leaves out the place of `loc` in C: `#ifdef __cplusplus` around it.
+local function cpp_only(loc)
+  local open = {} ---@type ('c'|'cpp'|'')[] the language each `#if` around the line asks for
+  for _, line in ipairs(M.read_lines(loc.file, loc.bufnr, 0, loc.row)) do
+    local word, rest = line:match('^%s*#%s*(%l+)(.*)')
+    if word == 'endif' then
+      open[#open] = nil
+    elseif word == 'else' or word == 'elif' then
+      open[math.max(#open, 1)] = open[#open] == 'c' and 'cpp' or ''
+    elseif word and word:find('^if') then
+      local c = word == 'ifndef' or rest:find('!', 1, true)
+      open[#open + 1] = rest:find('__cplusplus', 1, true) and (c and 'c' or 'cpp') or ''
+    end
+  end
+  return vim.list_contains(open, 'cpp')
+end
+
 --- The groups in a namespace that are none to `file`, in C: a header it includes has the namespace for C++ only
---- (`#ifdef __cplusplus`).
+--- (`#ifdef __cplusplus`), not the name.
 ---@return table<tsl.Group, true>
 function Links:spaceless(file)
   local out = {}
-  for _, group in pairs(self.idx.files[file].lang == 'c' and self.groups or {}) do
-    if group.member and is_namespace(self.idx, group.file, group.owner or '') and self:sees(file)[group.file] then
-      out[root_of(group)] = true
+  if self.idx.files[file].lang ~= 'c' then
+    return out
+  end
+  self.memo.spaces = self.memo.spaces
+    or vim.tbl_filter(function(group)
+      return group.member and is_namespace(self.idx, group.file, group.owner or '')
+    end, vim.tbl_values(self.groups))
+  for _, group in ipairs(self.memo.spaces) do
+    if self:sees(file)[group.file] then
+      if group.cpp_only == nil then
+        group.cpp_only = vim.iter(group.defs):all(cpp_only)
+      end
+      out[root_of(group)] = not group.cpp_only or out[root_of(group)] or nil
     end
   end
   return out
