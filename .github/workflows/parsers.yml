@@ -86,11 +86,11 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux-x86_64
-            nvim_0_11: 38a7c6317f94503841096c00e8fde05ef04b9472fc9d7d62b6e033cecd6f7991
+            nvim_0_12: bb488a65a18b75c4bf35f128ac91b962eab845ba0e89685f33609b70f6090a12
             nvim_0_13: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
           - os: ubuntu-24.04-arm
             platform: linux-arm64
-            nvim_0_11: 99bb3c53604e83ce18fc0b459e34cf1a5e212f4e5fbe2eb136b3c18092ae9905
+            nvim_0_12: 30a7b798b35426f6d3197c6b780f6f3860125c14f8cc12d10df1d43e60aee4eb
             nvim_0_13: 2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -103,10 +103,10 @@ jobs:
       - name: Load every parser of this platform
         env:
           PLATFORM: ${{ matrix.platform }}
-          NVIM_0_11: ${{ matrix.nvim_0_11 }}
+          NVIM_0_12: ${{ matrix.nvim_0_12 }}
           NVIM_0_13: ${{ matrix.nvim_0_13 }}
         run: |
-          for nvim in "v0.11.7 $NVIM_0_11" "v0.13.0 $NVIM_0_13"; do
+          for nvim in "v0.12.7 $NVIM_0_12" "v0.13.0 $NVIM_0_13"; do
             read -r version sha <<< "$nvim"
             dir=$RUNNER_TEMP/$version
             mkdir "$dir"

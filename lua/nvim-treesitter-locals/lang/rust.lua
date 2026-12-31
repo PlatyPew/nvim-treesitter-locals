@@ -243,7 +243,7 @@ vim.treesitter.query.add_directive('use-path!', function(match, _, source, pred,
   path = path:gsub('::%*$', '')
   -- `use Enum::A`: a type, not a crate or a file
   metadata[pred[2]] = { text = path:find('^%u') and 'self::' .. path or path }
-end, { force = true, all = true }) -- (`all` is the default from Neovim 0.12 on)
+end, { force = true })
 
 ---@type tsl.Pack
 return {

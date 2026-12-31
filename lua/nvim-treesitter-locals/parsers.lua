@@ -47,14 +47,11 @@ local function run(cmd, cb)
   end
 end
 
--- An external tool, because Neovim 0.11's sha256() does not take binary data.
 ---@param path string
----@param cb fun(hash: string?)
-local function sha256(path, cb)
-  local cmd = vim.fn.executable('sha256sum') == 1 and { 'sha256sum', path } or { 'shasum', '-a', '256', path }
-  run(cmd, function(res)
-    cb(res.code == 0 and res.stdout:match('^\\?(%x+)') or nil)
-  end)
+---@return string? hash nil when there is no such file
+local function sha256(path)
+  local ok, blob = pcall(vim.fn.readblob, path)
+  return ok and vim.fn.sha256(blob) or nil
 end
 
 ---@param lang string
@@ -103,36 +100,23 @@ end
 
 local rejected = {} ---@type table<string, true> stored files that are damaged: ensure() replaces them
 
---- Load the parsers of `langs` that an earlier session downloaded, then call `cb`. For the project
---- index, which must see files nobody has opened yet, but is no reason to download anything.
+--- Load the parsers of `langs` that an earlier session downloaded. For the project index, which must
+--- see files nobody has opened yet, but is no reason to download anything.
 ---@param langs table<string, true>
----@param cb fun()
-function M.load_stored(langs, cb)
-  local pending = 1
-  local function done()
-    pending = pending - 1
-    if pending == 0 then
-      cb()
-    end
-  end
+function M.load_stored(langs)
   for lang in pairs(langs) do
     local file, hash
     if not rejected[lang] and needed(lang) then
       file, hash = stored(lang)
     end
     if file and uv.fs_stat(file) then
-      pending = pending + 1
-      sha256(file, function(got)
-        if got == hash and add(lang, { path = file }) then
-          require('nvim-treesitter-locals.index').recheck()
-        else
-          rejected[lang] = true
-        end
-        done()
-      end)
+      if sha256(file) == hash and add(lang, { path = file }) then
+        require('nvim-treesitter-locals.index').recheck()
+      else
+        rejected[lang] = true
+      end
     end
   end
-  done()
 end
 
 ---@param langs string[] languages for which nothing is built for this system
@@ -194,26 +178,22 @@ local function get(lang, file, hash, done)
       if res.code ~= 0 then
         return fail('download failed: ' .. vim.trim(res.stderr))
       end
-      sha256(part, function(got)
-        if got ~= hash then
-          return fail('the download does not match its checksum and was deleted')
-        end
-        local ok, err = uv.fs_rename(part, file)
-        if not ok then
-          return fail(err)
-        end
-        load()
-      end)
+      if sha256(part) ~= hash then
+        return fail('the download does not match its checksum and was deleted')
+      end
+      local ok, err = uv.fs_rename(part, file)
+      if not ok then
+        return fail(err)
+      end
+      load()
     end)
   end
 
-  sha256(file, function(got) -- (nil when the file is not there yet)
-    if got == hash then
-      load()
-    else
-      download()
-    end
-  end)
+  if sha256(file) == hash then
+    load()
+  else
+    download()
+  end
 end
 
 --- Get the parser for a buffer's language when none is installed and there is a prebuilt one, then

@@ -6,7 +6,7 @@ A rewrite of [nvim-treesitter-refactor](https://github.com/nvim-treesitter/nvim-
 
 ## Install
 
-Needs Neovim >= 0.11 and a Treesitter parser for each language (Neovim bundles C and Lua; for others see [Prebuilt parsers](#prebuilt-parsers)). Optional: `git` or `ripgrep` so project scans respect `.gitignore`, and [snacks.nvim](https://github.com/folke/snacks.nvim) for a picker instead of the quickfix list.
+Needs Neovim >= 0.12 (tag `0.5.4` is the last version for 0.11) and a Treesitter parser for each language (Neovim bundles C and Lua; for others see [Prebuilt parsers](#prebuilt-parsers)). Optional: `git` or `ripgrep` so project scans respect `.gitignore`, and [snacks.nvim](https://github.com/folke/snacks.nvim) for a picker instead of the quickfix list.
 
 With [lazy.nvim](https://github.com/folke/lazy.nvim):
 

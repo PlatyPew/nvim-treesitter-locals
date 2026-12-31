@@ -191,6 +191,9 @@ end
 
 ---@param opts? NvimTreesitterLocalsOpts
 function M.setup(opts)
+  if vim.fn.has('nvim-0.12') == 0 then
+    return vim.notify('nvim-treesitter-locals needs Neovim 0.12 or newer; use tag 0.5.4 on older versions', vim.log.levels.WARN)
+  end
   vim.validate('ensure_installed', opts and opts.ensure_installed, function(names)
     return vim.islist(names) and vim.iter(names):all(function(name)
       return type(name) == 'string'

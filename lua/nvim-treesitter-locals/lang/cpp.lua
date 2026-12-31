@@ -204,8 +204,7 @@ return vim.tbl_extend('force', c, {
     (operator_cast "operator" @local.definition.method) ; its type is a name of its own
     (union_specifier) @local.scope
     (function_definition declarator: (identifier) @local.definition.type)
-    ; in a function_definition, but Neovim 0.11 rejects a pattern that says so
-    (ERROR . (identifier) @local.definition.type)
+    (function_definition (ERROR . (identifier) @local.definition.type))
     (friend_declaration (type_identifier) @local.definition.type)
     (nested_namespace_specifier (namespace_identifier) @local.definition.namespace)
     (namespace_alias_definition name: (namespace_identifier) @local.definition.namespace)

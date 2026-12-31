@@ -9,19 +9,13 @@ vim.o.packpath = job.packpath
 vim.o.fileencodings = job.fileencodings
 local index = require('nvim-treesitter-locals.index')
 
-local ready = not job.parsers
 if job.parsers then
   local langs = {}
   for _, file in pairs(job.files) do
     langs[file[2]] = true
   end
-  require('nvim-treesitter-locals.parsers').load_stored(langs, function()
-    ready = true
-  end)
+  require('nvim-treesitter-locals.parsers').load_stored(langs)
 end
-vim.wait(10000, function()
-  return ready
-end, 5)
 
 for n, file in pairs(job.files) do
   local path, lang = unpack(file)

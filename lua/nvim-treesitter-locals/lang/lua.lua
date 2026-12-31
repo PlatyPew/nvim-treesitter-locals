@@ -427,8 +427,8 @@ return {
     (elseif_statement) @local.scope
     (else_statement) @local.scope
   ]],
-  -- a variable named `global` is not an (identifier): the word is a keyword of Lua 5.5, which the
-  -- parser of Neovim 0.11 does not know
+  -- a variable named `global` is not an (identifier): the word is a keyword of Lua 5.5, which
+  -- older parsers do not know, such as the one that nvim-treesitter's master branch installs
   query_newer = [[
     "global" @local.reference
     (field name: "global" @local.definition.field)

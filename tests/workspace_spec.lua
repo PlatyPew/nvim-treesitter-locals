@@ -1016,6 +1016,21 @@ describe('workspace', function()
     end
   end)
 
+  it('only says so on a Neovim that is too old', function()
+    local told, notify, has, group = {}, vim.notify, vim.fn.has, 'NvimTreesitterLocalsSetup'
+    vim.api.nvim_del_augroup_by_name(group)
+    vim.notify = function(msg)
+      told[#told + 1] = msg
+    end
+    vim.fn.has = function(feature)
+      return feature == 'nvim-0.12' and 0 or has(feature)
+    end
+    require('nvim-treesitter-locals').setup({ keymaps = { signature_help = '<C-s>' } })
+    vim.notify, vim.fn.has = notify, has
+    assert.same({ 'nvim-treesitter-locals needs Neovim 0.12 or newer; use tag 0.5.4 on older versions' }, told)
+    assert.equals(0, vim.fn.exists('#' .. group))
+  end)
+
   it('names the keymaps that were removed, and sets the others', function()
     local told, notify = {}, vim.notify
     vim.notify = function(msg)
@@ -3093,22 +3108,6 @@ describe('imports', function()
     end
     project({ ['a.rs'] = 'pub const FOO: u8 = 1;\n', ['b.rs'] = 'use crate::a::FOO;\nfn f() { println!("{FOO} {BAR}", BAR = 2); }\n' })
     assert.matches('"BAR" is already used in the same scope in .*b.rs', (await(symbols.rename, open('a.rs'), { 0, 10 }, 'BAR')))
-  end)
-
-  it('reads .ts files where Neovim (before 0.11.5) has no filetype for the name alone', function()
-    local index, match = require('nvim-treesitter-locals.index'), vim.filetype.match
-    project({ ['i.ts'] = 'export function mk() {}\n', ['u.ts'] = "import { mk } from './i';\nmk();\n" })
-    vim.cmd.edit(root .. '/i.ts')
-    vim.bo.filetype = 'typescript'
-    index.recheck()
-    vim.filetype.match = function(args)
-      return args.buf and match(args) or nil
-    end
-    local ok, err, locs = pcall(await, symbols.rename, vim.api.nvim_get_current_buf(), { 0, 16 }, 'zz')
-    vim.filetype.match = match
-    index.recheck()
-    assert.is_true(ok, err)
-    assert.equals('i.ts:0:16 u.ts:0:9 u.ts:1:0', fmt(locs))
   end)
 
   it('follows an edited tsconfig', function()

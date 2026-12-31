@@ -28,8 +28,7 @@ local function downloaded()
 end
 
 local function sha256(path)
-  local cmd = vim.fn.executable('sha256sum') == 1 and { 'sha256sum', path } or { 'shasum', '-a', '256', path }
-  return real_system(cmd, { text = true }):wait().stdout:match('%x+')
+  return vim.fn.sha256(vim.fn.readblob(path))
 end
 
 --- Put a parser where an earlier session would have stored it.

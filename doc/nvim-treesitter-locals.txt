@@ -36,7 +36,7 @@ is only needed for options, keymaps and the LSP server.
 ==============================================================================
 2. Requirements                           *nvim-treesitter-locals-requirements*
 
-- Neovim >= 0.11
+- Neovim >= 0.12. Tag `0.5.4` is the last version for 0.11.
 - A parser for each language. Neovim bundles C and Lua; get others from
   nvim-treesitter or tree-sitter-manager.nvim, or let this plugin download
   them, see |nvim-treesitter-locals-parsers|.
@@ -110,7 +110,7 @@ completion in other files may lack its latest names. What you ask for with a key
 works as in any other buffer, except completion, which looks the same as one
 that comes up by itself.
 
-With Neovim 0.12's |vim.pack| and no other plugin, parsers included: >lua
+With |vim.pack| and no other plugin, parsers included: >lua
     vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })
     require("nvim-treesitter-locals").setup({
       parsers = true,
@@ -123,8 +123,7 @@ Prebuilt parsers                              *nvim-treesitter-locals-parsers*
 With `parsers = true`, opening a C++, Go, Java, JavaScript, Python, Rust, TSX,
 TypeScript or Zig file for which no parser is installed downloads one, in the
 background, from the releases of
-https://github.com/PlatyPew/nvim-treesitter-locals. It needs `curl`, and
-`sha256sum` or `shasum`.
+https://github.com/PlatyPew/nvim-treesitter-locals. It needs `curl`.
 
 - Platforms: macOS arm64, Linux arm64 and Linux x86_64 (glibc; musl systems
   such as Alpine are not supported).

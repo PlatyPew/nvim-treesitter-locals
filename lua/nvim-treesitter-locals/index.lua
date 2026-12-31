@@ -139,13 +139,6 @@ local function usable(lang)
   return ok and res
 end
 
---- Filetype of a file by its name. Early versions of Neovim 0.11 find none for `.ts` and `.h` without the text.
----@param path string
----@return string?
-function M.filetype(path)
-  return vim.filetype.match({ filename = path }) or path:find('%.ts$') and 'typescript' or path:find('%.h$') and 'c' or nil
-end
-
 --- Treesitter language of a file, when it has a parser and a locals query.
 ---@param path string
 ---@param cpp? boolean the project has C++ files, so its `.h` files are taken for C++ too
@@ -161,7 +154,7 @@ local function lang_of(path, cpp, known)
   end
   local lang = ext_lang[ext]
   if lang == nil then
-    local ft = M.filetype(path)
+    local ft = vim.filetype.match({ filename = path })
     lang = ft and ts.language.get_lang(ft) or false
     ext_lang[ext] = lang
   end
@@ -169,7 +162,7 @@ local function lang_of(path, cpp, known)
     unusable[lang] = not usable(lang)
   end
   if lang ~= known and ext == 'h' and (not lang or unusable[lang]) and usable('c') then
-    lang = 'c' -- Neovim 0.11 takes every `.h` file for C++, and brings a parser for C only
+    lang = 'c' -- Neovim before 0.13 takes every `.h` file for C++ by its name, and brings a parser for C only
     ext_lang[ext] = lang
   end
   if lang ~= known and unusable[lang] then
@@ -1274,7 +1267,8 @@ function M.update(root, cb, fresh, typing, unasked)
       for lang in pairs(without) do
         without[lang] = parsers.wanted(lang) and true or nil
       end
-      parsers.load_stored(without, scan)
+      parsers.load_stored(without)
+      scan()
     end)
   end
 

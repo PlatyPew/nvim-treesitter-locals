@@ -102,7 +102,7 @@ M.mapper = mapper
 
 ---@return string?
 local function language(path)
-  local ft = index.filetype(path)
+  local ft = vim.filetype.match({ filename = path })
   return ft and vim.treesitter.language.get_lang(ft)
 end
 

@@ -173,7 +173,7 @@ end
 local function analyze(bufnr, pos, parser, prefix, sep)
   local text = table.concat(api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
   local at = api.nvim_buf_get_offset(bufnr, pos[1]) + pos[2]
-  local tree = parser:trees()[1]:copy() -- (Neovim 0.11.0 to 0.11.2 change the one of the parser with each edit)
+  local tree = parser:trees()[1]
   ---@type tsl.Typing
   local typing = {
     root = tree:root(),

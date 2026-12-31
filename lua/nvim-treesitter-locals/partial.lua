@@ -421,7 +421,7 @@ function M.analyze(bufnr, root, text, lang, row, col)
 end
 
 --- `text` with `new` in place of what is between two positions, and its tree.
----@param tree TSTree of `text`, gets edited
+---@param tree TSTree of `text`
 ---@param text string
 ---@param from integer[] row, column and byte
 ---@param to integer[]
@@ -434,7 +434,7 @@ function M.replace(tree, text, from, to, new, lang)
   local col = #new:match('[^\n]*$') + (lines == 0 and from[2] or 0)
   -- Neovim parses only what changed in a buffer, but has no public function to do so in a string
   local ok, root = pcall(function()
-    tree = tree:edit(from[3], to[3], from[3] + #new, from[1], from[2], to[1], to[2], from[1] + lines, col) or tree
+    tree = tree:edit(from[3], to[3], from[3] + #new, from[1], from[2], to[1], to[2], from[1] + lines, col)
     return (vim._create_ts_parser(lang):parse(tree, text, true))
   end)
   return text, (ok and root or vim.treesitter.get_string_parser(text, lang):parse()[1]):root()
@@ -497,7 +497,7 @@ end
 ---@return string text, TSNode root, boolean closed whether something was put in
 local function closed(bufnr, tree, lang, from, pos)
   local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
-  local root = tree:copy():root()
+  local root = tree:root()
   local open = unclosed(root, from[1], pos[1]) or {}
   local own = #open
   while own > 0 and open[own].at ~= from[3] do
@@ -521,7 +521,7 @@ local function closed(bufnr, tree, lang, from, pos)
       if c and to[2] == #line then
         new = new .. ';'
       end
-      local done, tidy = M.replace(tree:copy(), text, from, to, new, lang)
+      local done, tidy = M.replace(tree, text, from, to, new, lang)
       if not unclosed(tidy, from[1], pos[1]) then
         return done, tidy, true
       end
