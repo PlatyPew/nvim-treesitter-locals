@@ -390,15 +390,15 @@ local IMPORTS = {
     "a.ts:0:13 b.tsx:2:35 b.tsx:3:38",
   },
   {
-    "java: super.f and super.f() are members of the base class, X.super.f() of an interface or of the class around",
+    "java: super.f() is a member of the base class, X.super.f() of an interface or of the class around",
     {
       ["p/A.java"] = "package p;\npublic class A { int f; int f() { return f; } }\n",
       ["p/I.java"] = "package p;\ninterface I { default int f() { return 1; } }\n",
       ["q/B.java"] = "package q;\nimport p.A;\nclass B extends A implements p.I {\n  int f() { return super.f; }\n  int g() { return super.f() + I.super.f(); }\n"
         .. "  Object o = new A() { int f() { return super.f() + B.super.f(); } };\n  F h = super::f;\n}\nclass C { int f() { return super.f(); } }\nclass D extends p.A { int g() { return super.f(); } }\n",
     },
-    "q/B.java", 3, 25, "references",
-    "A.java:1:21 A.java:1:28 A.java:1:41 B.java:3:25 B.java:4:25 B.java:5:46 B.java:5:60 B.java:6:15 B.java:9:45",
+    "q/B.java", 4, 25, "references",
+    "A.java:1:28 B.java:4:25 B.java:5:46 B.java:5:60 B.java:6:15 B.java:9:45",
   },
   {
     "java: what a file imports with a wildcard is not passed on to the files that import it",
@@ -1028,6 +1028,30 @@ local IMPORTS = {
     },
     "p/A.java", 1, 28, "rename",
     "A.java:1:28 Use.java:10:17 Use.java:6:45 Use.java:6:6 Use.java:7:11 Use.java:7:25 Use.java:8:23 Use.java:9:27",
+  },
+  {
+    "java: a field and a method of the same name are two things",
+    {
+      ["p/A.java"] = "package p;\npublic class A {\n  private static int size; public static int size() { return size; }\n  int f(A a) { return a.size + A.size() + size(); }\n}\n",
+      ["q/Use.java"] = "package q;\nimport static p.A.size;\nclass Use { int g() { return size() + x().size; } }\n",
+    },
+    "p/A.java", 2, 21, "rename",
+    "A.java:2:21 A.java:2:61 A.java:3:24",
+  },
+  {
+    "java: a method is renamed with its static imports, not with a field of the same name",
+    {
+      ["p/A.java"] = "package p;\npublic class A {\n  private static int size; public static int size() { return size; }\n  int f(A a) { return a.size + A.size() + size(); }\n}\n",
+      ["q/Use.java"] = "package q;\nimport static p.A.size;\nclass Use { int g() { return size() + x().size; } }\n",
+    },
+    "p/A.java", 2, 45, "rename",
+    "A.java:2:45 A.java:3:33 A.java:3:42 Use.java:1:18 Use.java:2:29",
+  },
+  {
+    "java: a component of a record is renamed with the method that reads it",
+    { ["R.java"] = "record R(int size) {\n  R { size = 1; }\n  int f(R r) { return size + this.size + r.size() + size(); }\n}\n" },
+    "R.java", 0, 13, "rename",
+    "R.java:0:13 R.java:1:6 R.java:2:22 R.java:2:34 R.java:2:43 R.java:2:52",
   },
   {
     "java: a private method is not what calls of a library method of its name in other files mean",

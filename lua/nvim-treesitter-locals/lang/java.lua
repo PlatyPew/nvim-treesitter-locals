@@ -124,8 +124,8 @@ local function says(decl, word)
   return modifiers ~= nil and modifiers:type() == 'modifiers' and langs.has(modifiers, word)
 end
 
---- Whether a member is private, and so is everything else of its name in the type: the core links
---- a field, its accessor and all overloads as one (`private int size; public int size()`).
+--- Whether a member is private, and so is everything else of its name in the type, as the core links all overloads.
+--- Fields are apart from methods, see METHOD.
 ---@param node TSNode its name
 ---@param name string
 ---@param source integer|string
@@ -142,18 +142,21 @@ local function is_private(node, name, source)
     names = {}
     for member in body:iter_children() do
       if not says(member, 'private') then
-        for _, declarator in ipairs(#member:field('declarator') > 0 and member:field('declarator') or { member }) do
+        local fields = member:field('declarator')
+        for _, declarator in ipairs(#fields > 0 and fields or { member }) do
           local id = declarator:field('name')[1]
           if id then
-            names[vim.treesitter.get_node_text(id, source)] = true
+            names[(#fields > 0 and '.' or '') .. vim.treesitter.get_node_text(id, source)] = true
           end
         end
       end
     end
     open[body:id()] = names
   end
-  return not names[name]
+  return not names[(decl:type() == 'field_declaration' and '.' or '') .. name]
 end
+
+local METHOD = 'method' -- the namespace of methods: `size` is never `size()`, but for a record (see `link` in symbols.lua)
 
 -- types whose `case` labels are constants looked up like any other name
 local CONSTANT_TYPES =
@@ -361,9 +364,12 @@ return {
       return false -- arguments of a `super(...)` after other statements, which the parser rejects
     elseif ptype == 'method_declaration' then
       rule.decl = parent:field('body')[1] == nil
+      rule.ns = METHOD
       if says(parent, 'static') then
         rule.virtual = false
       end
+    elseif ptype == 'annotation_type_element_declaration' then
+      rule.ns = METHOD
     elseif ptype == 'enum_constant' then
       rule.scope = 'local' -- spares the core a look through all constants for the name of the enum
     elseif ptype == 'type_parameter' then
@@ -403,12 +409,12 @@ return {
     elseif ptype == 'method_invocation' then
       -- methods have their own namespace: `int size = size();`
       if is_field(node, 'name') then
-        return { member = true, recv = super_type(node, source) or type_path(parent:field('object')[1], source) or class_of(parent:field('object')[1], source) }
+        return { member = true, ns = METHOD, recv = super_type(node, source) or type_path(parent:field('object')[1], source) or class_of(parent:field('object')[1], source) }
       end
     elseif ptype == 'method_reference' then
-      return node:prev_sibling() and { member = true, recv = super_type(node, source) or type_path(parent:child(0), source) or class_of(parent:child(0), source) } or nil -- `this::name`
+      return node:prev_sibling() and { member = true, ns = METHOD, recv = super_type(node, source) or type_path(parent:child(0), source) or class_of(parent:child(0), source) } or nil -- `this::name`
     elseif ptype == 'element_value_pair' then
-      return is_field(node, 'key') and { member = true } or nil -- `@A(key = 1)`
+      return is_field(node, 'key') and { member = true, ns = METHOD } or nil -- `@A(key = 1)`
     elseif ptype == 'switch_label' then
       return label_rule(node, name, source)
     elseif ptype == 'break_statement' or ptype == 'continue_statement' then

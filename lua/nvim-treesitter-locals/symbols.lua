@@ -719,14 +719,13 @@ function Links.new(idx, name, all, pack)
         module = loc.sym.module,
         defs = {},
         decl = true,
-        private = loc.occ.private or key:find('\3', 1, true) ~= nil or nil,
+        private = true,
         space = key:match('\2([^\3]*)'),
         foreign = foreign,
         apart = apart,
       }
       self.spaced = self.spaced or group.space ~= nil
       self.groups[key] = group
-      self.private = self.private or group.private
       if member then
         local at = home(idx, loc.file)
         self.by_home[at] = self.by_home[at] or {}
@@ -734,6 +733,8 @@ function Links.new(idx, name, all, pack)
       end
     end
     table.insert(group.defs, loc)
+    group.private = group.private and (loc.occ.private or key:find('\3', 1, true) ~= nil) or nil
+    self.private = self.private or loc.occ.private or group.private
     group.decl = group.decl and loc.decl == true
     group.loose = group.loose or loc.occ.loose and not foreign or loc.occ.at == 'val' and (loc.occ.own or ''):find('@') ~= nil
     loc.group = group
@@ -2089,6 +2090,42 @@ local function same_ns(a, b, same_lang)
   return a == b or not same_lang and (a == nil or b == nil)
 end
 
+--- For `link` in Java, where the name of a field and that of a method mean different things, but for a component of a
+--- record: whether what `s` holds of the file `path` may be the same as `sym` of `file`, by the namespace alone.
+---@param idx tsl.Index
+---@param file string
+---@param sym tsl.Symbol
+---@return fun(path: string, s: tsl.Symbol): boolean
+local function java_ns(idx, file, sym)
+  --- What the static import `import` of `path` brings in: 'method', 'field', or nil when nothing tells.
+  local function imported(path, import)
+    local called = vim.iter(index.at(idx, path, sym.name) or {}):any(function(s)
+      return s.ns == 'method' and #s.refs > 0
+    end)
+    local read = vim.iter(import.refs):any(function(ref)
+      return not ref.imp
+    end)
+    return called ~= read and (called and 'method' or 'field') or nil
+  end
+  local function of(path, s)
+    return s.imports and imported(path, s) or not s.imports and (s.ns or 'field') or nil
+  end
+  local own = of(file, sym)
+  for _, syms in index.each(idx, sym.name, true) do
+    for _, s in ipairs(syms) do
+      if vim.iter(s.defs):any(function(def)
+        return def.virtual == true
+      end) then
+        own = nil
+      end
+    end
+  end
+  return function(path, s)
+    local other = of(path, s)
+    return not own or not other or own == other
+  end
+end
+
 --- Every occurrence in the index of the symbol that occurs at `from`, nil when that is not in there.
 ---@param idx tsl.Index
 ---@param from { file: string, bufnr?: integer, row: integer, col: integer, sym: tsl.Symbol, occ: tsl.Occ, new?: boolean }
@@ -2103,6 +2140,7 @@ local function link(idx, from, from_lang, defs_only, overrides)
   local pack, group = langs.get(from_lang), langs.group(from_lang)
   local member = sym.vis == 'member'
   local all = {}
+  local java = from_lang == 'java' and java_ns(idx, file, sym)
   for path, syms in index.each(idx, sym.name, defs_only == 'fast' and file) do
     local lang = idx.files[path].lang
     if langs.group(lang) == group then
@@ -2112,7 +2150,7 @@ local function link(idx, from, from_lang, defs_only, overrides)
           and index.shared(s, path, lang)
           -- (in C++ a member may be a value in one owner and a field in another)
           and (not occ.ns or not is_value(s.kind, s.ns) or s.vis == 'extern' or s.vis == 'member' and pack.merge_exports)
-          and (same_ns(s.ns, sym.ns, lang == from_lang)
+          and (java and java(path, s) or not java and same_ns(s.ns, sym.ns, lang == from_lang)
             -- Rust: `use` imports a name from every namespace
             or s.ns == 'macro' and sym.imports ~= nil or sym.ns == 'macro' and s.imports ~= nil
             or s.ns == 'mod' and (occ.imp or occ.ns) ~= nil or sym.ns == 'mod' and s.vis == 'extern')
