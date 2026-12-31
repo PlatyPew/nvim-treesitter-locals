@@ -189,6 +189,20 @@ local function typeless(decl, source)
   return home(outer, source) ~= 'class'
 end
 
+--- Whether `name` at `node` is such a call where the parser fails: a word in capitals behind the end of something else.
+local function bare(node, name, source)
+  if name:find('%l') or node:parent():type() ~= 'function_declarator' then
+    return false
+  end
+  local row, col, byte = node:start()
+  local from = math.max(row - 5, 0)
+  local before = type(source) == 'string' and source:sub(math.max(byte - 300, 0) + 1, byte)
+    or type(source) == 'number' and table.concat(vim.api.nvim_buf_get_text(source, from, 0, row, col, {}), '\n')
+    or ''
+  before = before:gsub('//[^\n]*', '')
+  return before:find('[;{}]%s*$') ~= nil or before:find('%f[^\n]%s*#[^\n]*\n%s*$') ~= nil
+end
+
 --- For the name `node` of a constructor or destructor (`A`, `~A`, `n::A::A`): `range`, `kind` and `decl`
 --- of a tsl.RefRule.
 local function constructor(node, source)
@@ -428,7 +442,7 @@ return vim.tbl_extend('force', c, {
     if (kind == 'function' or kind == 'method') and inside == 'class' and word(called, source) == name then
       return false -- a constructor names its class (a "method" when a macro stands before it)
     end
-    if kind == 'function' and not op and name ~= 'main' and typeless(owner, source) then
+    if not op and (bare(node, name, source) or kind == 'function' and name ~= 'main' and typeless(owner, source)) then
       return false
     end
 

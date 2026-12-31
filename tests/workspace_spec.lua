@@ -1320,6 +1320,7 @@ local IMPORTS = {
     {
       ["t.hpp"] = "#define TEST(a, b) void a##b()\n",
       ["a.cpp"] = "#include \"t.hpp\"\nTEST(Suite, One) {}\n",
+      ["b.cpp"] = "#include \"t.hpp\"\n#if A\nTEST(Suite, One) {\n#else\nTEST(Suite, Two) {\n#endif\n}\n",
     },
     "a.cpp", 1, 0, "definition",
     "t.hpp:0:8",
