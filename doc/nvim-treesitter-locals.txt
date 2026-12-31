@@ -374,14 +374,18 @@ leaves them alone and tells you how many.
   too when they may mean the other one, which `B` inherits. Uses on something
   of unknown type (`some_variable.name()`), which may well be of a type from
   outside the project, are left alone and counted as soon as there is more
-  than one such method.
+  than one such method. The method of a trait from outside the project is
+  renamed and counted (Rust). A name that a derived or base class has already
+  is refused.
 - In Go, an exported name that another package uses is not renamed to an
   unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
   calls in the same file whose function is known. Other calls of something with
   the name of that function (or, for a constructor, of its class) are left
   alone and counted. Calls under another name (an import alias, a subclass,
-  `functools.partial`) go unnoticed.
+  `functools.partial`) go unnoticed. Renaming an attribute edits the keyword
+  arguments of its class only when that has no `__init__` or `__new__` (a
+  dataclass); else those in other files are left alone and counted.
 - In Lua, `d.name = v` is counted, with every other `d.name` unless `v` or what
   you rename is a function, when the file gives `d` a value of unknown type:
   `C.new()`, `x or C.new()`, `list[1]`, `setmetatable({}, C)`. In Python the
