@@ -71,6 +71,8 @@
 ---  (`import * as m`).
 ---  `@import.module` instead of the path: a name in this file that an import binds to a module, for a
 ---  top-level name that is only another one for `@import.item` in there (`const T = m.T;` in Zig).
+---@field tree? fun(root: TSNode, text: string): TSNode the tree to analyze for the one the parser made of a text, with every
+---  name at its place, when that one leaves out something
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes
 ---@field ordered? table<string, true> set for declare-before-use languages. Keys are declaration

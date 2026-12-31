@@ -311,7 +311,7 @@ end
 ---@param lang string
 ---@param path string
 function M.scan(text, lang, path)
-  local root = vim.treesitter.get_string_parser(text, lang):parse()[1]:root()
+  local root = locals.parse(text, lang)
   local analysis = locals.analyze(root, text, lang)
   return analysis and M.find(analysis, root, vim.split((text:gsub('\n$', '')), '\n'), path) or {}
 end
@@ -433,7 +433,7 @@ local function update(bufnr)
     end
   end
   local analysis = locals.get(bufnr)
-  show(bufnr, tick, path, analysis and M.find(analysis, parser:trees()[1]:root(), lines, path) or {})
+  show(bufnr, tick, path, analysis and M.find(analysis, locals.tree(parser:trees()[1]:root(), bufnr, analysis.lang), lines, path) or {})
 end
 
 local function stop(bufnr)

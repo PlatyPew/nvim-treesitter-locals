@@ -1527,7 +1527,9 @@ local function linked(bufnr, pos, cb, defs_only, rename, known)
     occ, analysis = origin(bufnr, pos, known)
   end
   local stands_for = not occ and not pos.name and defs_only and analysis and langs.get(analysis.lang).stands_for
-  local at = stands_for and stands_for(vim.treesitter.get_node({ bufnr = bufnr, pos = { pos[1], pos[2] } }), bufnr)
+  local node = stands_for and vim.treesitter.get_node({ bufnr = bufnr, pos = { pos[1], pos[2] } })
+  node = node and locals.tree(node:tree():root(), bufnr, analysis.lang):named_descendant_for_range(node:range())
+  local at = node and stands_for(node, bufnr)
   if at then
     occ, analysis = origin(bufnr, at, known)
   end
@@ -1954,7 +1956,7 @@ end
 local function name_node(loc, lang)
   local lines = M.read_lines(loc.file, loc.bufnr, 0, loc.range and loc.range[2] or loc.row)
   local text = table.concat(lines, '\n') .. '\n'
-  local root = vim.treesitter.get_string_parser(text, lang):parse()[1]:root()
+  local root = locals.parse(text, lang)
   return root:named_descendant_for_range(loc.row, loc.col, loc.row, loc.end_col), text
 end
 
@@ -3761,13 +3763,13 @@ function M.type_definition(bufnr, pos, cb)
     local parser, range = locals.parser(bufnr), { pos[1], pos[2], pos[1], pos[2] }
     local ltree = parser:language_for_range(range)
     ltree = ltree:lang() == parser:lang() and parser or ltree
-    sources[file] = { file = file, bufnr = bufnr, text = bufnr, analysis = analysis, root = (ltree:tree_for_range(range) or ltree:trees()[1]):root() }
+    sources[file] = { file = file, bufnr = bufnr, text = bufnr, analysis = analysis, root = locals.tree((ltree:tree_for_range(range) or ltree:trees()[1]):root(), bufnr, ltree:lang()) }
 
     local function source(path)
       if not sources[path] then
         local text = table.concat(M.read_lines(path, nil, 0, 1e7), '\n') .. '\n'
         local lang = idx.files[path].lang
-        local root = vim.treesitter.get_string_parser(text, lang):parse()[1]:root()
+        local root = locals.parse(text, lang)
         sources[path] = { file = path, text = text, root = root, analysis = locals.analyze(root, text, lang) }
       end
       return sources[path]

@@ -350,6 +350,28 @@ local IMPORTS = {
     "lib.rs:2:7 user.rs:0:11 user.rs:1:10",
   },
   {
+    "rust: items in a macro call that stands where items stand are those of the module, trait or type around it",
+    {
+      ["lib.rs"] = "macro_rules! cfg_a { ($($i:item)*) => { $($i)* }; }\ncfg_a! {\n  pub mod io;\n  cfg_a! { pub use io::pipe; }\n}\n",
+      ["io.rs"] = "cfg_a! {\n  /// Doc.\n  pub fn pipe() {}\n  pub struct S;\n  impl S { cfg_a! { pub fn go(&self) { pipe(); } } }\n}\n",
+      ["user.rs"] = "use crate::pipe;\nfn f() { pipe(); crate::io::pipe(); }\n",
+    },
+    "user.rs", 1, 9, "references",
+    "io.rs:2:9 io.rs:4:39 lib.rs:3:23 user.rs:0:11 user.rs:1:28 user.rs:1:9",
+  },
+  {
+    "rust: a macro call around items is still a use of the macro",
+    { ["a.rs"] = "macro_rules! cfg_a { () => {} }\ncfg_a! {\n  fn f() {}\n}\nmod m { cfg_a! { fn g() {} } }\n" },
+    "a.rs", 0, 13, "references",
+    "a.rs:0:13 a.rs:1:0 a.rs:4:8",
+  },
+  {
+    "rust: what is no item for sure in a macro call defines nothing, nor does the body of a macro",
+    { ["a.rs"] = "macro_rules! m { () => { fn f() {} } }\nmake! { fn f() {} => 1 }\nmake! { f, g }\nfn f() {}\nfn g() { f() }\n" },
+    "a.rs", 4, 9, "definition",
+    "a.rs:3:3",
+  },
+  {
     "java: a private method is not what calls of a library method of its name in other files mean",
     {
       ["Registry.java"] = "import java.util.List;\npublic class Registry {\n  private List<String> names;\n  public void register(String n) { add(n); }\n  private void add(String n) { names.add(n); }\n}\n",
@@ -2218,6 +2240,10 @@ describe('workspace', function()
     assert.equals('height', offered('lit.rs', rust:format('Self { width: 1, | }')))
     assert.equals('wide', offered('lit.rs', rust:format('P { width: wi| }')))
     assert.equals('wide', offered('lit.rs', rust:format('if wide == 1 { wi| }')))
+    local cfg = 'cfg_a! {\n' .. rust .. '}\n' -- in a macro call, also while something is missing
+    assert.equals('width', offered('lit.rs', cfg:format('P { wi| }')))
+    assert.equals('wide', offered('lit.rs', cfg:format('let a = wi|')))
+    assert.equals('new', offered('lit.rs', cfg:format('let a = self.ne|')))
   end)
 
   it('offers what the module exports, and nothing else, inside of an import', function()
@@ -2659,6 +2685,9 @@ describe('imports', function()
     assert.is_string((await(symbols.rename, buf, { 2, 34 }, 'Q')))
     project({ ['a.rs'] = 'struct A(i32);\nimpl A { fn new() -> Self { Self(1) } }\n' })
     await(require('nvim-treesitter-locals.signature').signature, open('a.rs'), { 1, 34 }) -- (raised an error)
+    project({ ['a.rs'] = 'cfg_a! {\n  struct B;\n  impl B { fn new() -> Self { let b = B::new(); b } }\n}\n' })
+    buf = open('a.rs')
+    assert.same({ 'a.rs:1:9', 'a.rs:1:9' }, { go('definition', 2, 24), go('type_definition', 2, 48) })
   end)
 
   it('shows the comment above the prototype on hover when the body has none (C and C++)', function()

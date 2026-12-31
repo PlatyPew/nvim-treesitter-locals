@@ -1007,8 +1007,7 @@ end
 ---@param lang string
 ---@return tsl.Analysis?
 function M.analyze_text(text, lang)
-  local parser = ts.get_string_parser(text, lang)
-  return locals.analyze(parser:parse()[1]:root(), text, lang)
+  return locals.analyze(locals.parse(text, lang), text, lang)
 end
 
 --- Start a process that does a `job` of worker.lua.

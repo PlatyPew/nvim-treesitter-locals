@@ -144,6 +144,7 @@ end
 
 ---@class tsl.Typing the text a word was typed in, and what was found in it
 ---@field root TSNode
+---@field own TSNode as the parser made it, see tsl.Pack.tree
 ---@field analysis? tsl.Analysis
 ---@field text string
 ---@field col integer of the cursor
@@ -186,6 +187,7 @@ local function analyze(bufnr, pos, parser, prefix, sep)
   ---@type tsl.Typing
   local typing = {
     root = tree:root(),
+    own = tree:root(),
     text = text,
     col = pos[2],
     bufnr = bufnr,
@@ -196,7 +198,7 @@ local function analyze(bufnr, pos, parser, prefix, sep)
   local start = at - #prefix + 1
   local alone = prefix ~= '' and prefix ~= 'require' and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
   if alone and last and last.bufnr == bufnr and last.lang == typing.lang and last.before == typing.before and last.after == typing.after
-    and partial.same(last.root, typing.root, pos[1]) then
+    and partial.same(last.own, typing.own, pos[1]) then
     return last
   end
   local nameless = sep and prefix == ''
@@ -204,6 +206,7 @@ local function analyze(bufnr, pos, parser, prefix, sep)
     local here = { pos[1], pos[2], at }
     typing.text, typing.root = partial.replace(tree, text, here, here, 'x', typing.lang)
   end
+  typing.root = locals.tree(typing.root, typing.text, typing.lang)
   typing.analysis = partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
   if not typing.analysis then
     typing.analysis = nameless and locals.analyze(typing.root, typing.text, typing.lang) or not nameless and locals.get(bufnr) or nil

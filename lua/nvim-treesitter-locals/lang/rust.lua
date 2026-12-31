@@ -245,8 +245,96 @@ vim.treesitter.query.add_directive('use-path!', function(match, _, source, pred,
   metadata[pred[2]] = { text = path:find('^%u') and 'self::' .. path or path }
 end, { force = true })
 
+-- What may stand in a macro call for its content to be read as items, and those with a body of items.
+local ITEMS = langs.set(
+  'associated_type attribute_item block_comment const_item empty_statement enum_item extern_crate_declaration foreign_mod_item function_item'
+    .. ' function_signature_item impl_item line_comment macro_definition macro_invocation mod_item static_item struct_item trait_item'
+    .. ' type_item union_item use_declaration'
+)
+local BODIES = langs.set('foreign_mod_item impl_item mod_item trait_item')
+
+--- The braces, not empty, of the macro calls that stand in `list` or in the body of an item there.
+---@param list TSNode
+---@param out TSNode[]
+---@return TSNode[]
+local function item_calls(list, out)
+  for child in list:iter_children() do
+    local ctype = child:type()
+    local body = BODIES[ctype] and child:field('body')[1]
+    local args = ctype == 'macro_invocation' and child:child(child:child_count() - 1)
+    if body then
+      item_calls(body, out)
+    elseif args and args:type() == 'token_tree' and args:child(0):type() == '{' and args:child_count() > 2 then
+      out[#out + 1] = args
+    end
+  end
+  return out
+end
+
+--- Whether the parser could read all of `node` but what is in the bodies of functions, where somebody may be typing.
+local function readable(node)
+  if not node:has_error() then
+    return true
+  elseif node:type() == 'ERROR' or node:missing() then
+    return false
+  end
+  local body = node:type() == 'function_item' and node:field('body')[1]
+  return vim.iter(node:iter_children()):all(function(child)
+    return body and child:equal(body) or readable(child)
+  end)
+end
+
+local function only_items(code)
+  return vim.iter(vim.treesitter.get_string_parser(code, 'rust'):parse()[1]:root():iter_children()):all(function(node)
+    return ITEMS[node:type()] ~= nil and readable(node)
+  end)
+end
+
+local last = { sound = {} } -- the last answer of `open_calls`: most files are asked for several times, and while typing
+
+--- The tree of a file in which `cfg! { fn f() {} }`, a macro call that holds nothing but items, is read like
+--- `cfg!{}  fn f() {}  `, so that they are items of what is around the call. Every byte keeps its place.
+-- ponytail: `foo!{` without a blank on either side of the brace is left as it is
+---@param own TSNode
+---@param text string
+---@return TSNode
+local function open_calls(own, text)
+  if not text:find('!%s*{') or last.text == text and last.own:id() == own:id() then
+    return last.text == text and last.root or own
+  end
+  local root, code, sound, more = own, text, {}, true
+  while more do -- once more for a call in a call
+    local parts, done, tree = {}, 0, root:tree()
+    more = false
+    for _, args in ipairs(item_calls(root, {})) do
+      local row, col, from, end_row, end_col, to = args:range(true)
+      local close = code:find('^[ \t]', from) and from + 1 or code:match('^%s-()[ \t]', from + 2)
+      local inside = code:sub(from + 2, to - 1)
+      if sound[inside] == nil then
+        sound[inside] = last.sound[inside] == nil and only_items(inside) or last.sound[inside] or false
+      end
+      if close and sound[inside] then
+        local lead = close == from + 1 and 1 or 0
+        local open = from + 1 - lead
+        vim.list_extend(parts, { code:sub(done + 1, open - 1), '{', code:sub(open + 1, close - 1), '}', code:sub(close + 1, to - 1), ' ' })
+        done, more = to, more or inside:find('!%s*{') ~= nil
+        tree = tree:edit(from - lead, to, to, row, col - lead, end_row, end_col, end_row, end_col)
+      end
+    end
+    if done > 0 then
+      code = table.concat(parts) .. code:sub(done + 1)
+      local parser = vim._create_ts_parser('rust')
+      parser:set_included_ranges(tree:included_ranges(true))
+      root = parser:parse(tree, code, true):root()
+    end
+  end
+  last = { own = own, text = text, root = root, sound = sound }
+  return root
+end
+
 ---@type tsl.Pack
 return {
+  tree = open_calls,
   query = [[
     ; items with generics or parameters the stock query leaves at file level
     [(trait_item) (union_item) (type_item) (mod_item) (function_signature_item) (function_type)] @local.scope

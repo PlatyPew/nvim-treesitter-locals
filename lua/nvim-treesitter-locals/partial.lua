@@ -546,6 +546,7 @@ function M.get(bufnr, name, from, pos)
   if changed and typed and typed.bufnr == bufnr and typed.text == text and typed.analysis.lang == lang then
     return typed.analysis
   end
+  root = locals.tree(root, text, lang)
   local analysis = M.analyze(bufnr, root, text, lang, name[1], name[2])
   if not analysis then
     if changed then

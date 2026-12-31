@@ -326,6 +326,26 @@ local function from_top(node, path)
   return (path:gsub('^self%.', ''))
 end
 
+--- The tree to analyze for the one the parser made of a text.
+---@param root TSNode
+---@param source integer|string buffer or text the tree was parsed from
+---@param lang string
+---@return TSNode
+function M.tree(root, source, lang)
+  local tree = langs.get(lang).tree
+  if tree and type(source) == 'number' then
+    source = table.concat(vim.api.nvim_buf_get_lines(source, 0, -1, false), '\n') .. '\n'
+  end
+  return tree and tree(root, source --[[@as string]]) or root
+end
+
+---@param text string
+---@param lang string
+---@return TSNode
+function M.parse(text, lang)
+  return M.tree(ts.get_string_parser(text, lang):parse()[1]:root(), text, lang)
+end
+
 --- Build the symbol table of a tree.
 ---@param root TSNode
 ---@param source integer|string buffer or text the tree was parsed from
@@ -1374,7 +1394,7 @@ function M.get(bufnr, pos)
   if entry[key] == nil then
     -- the text, not the buffer: a name read from that costs more the longer its line is (minified files)
     local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
-    entry[key] = M.analyze(root, text, ltree:lang()) or false
+    entry[key] = M.analyze(M.tree(root, text, ltree:lang()), text, ltree:lang()) or false
   end
   return entry[key] or nil
 end
