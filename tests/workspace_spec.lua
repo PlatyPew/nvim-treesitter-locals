@@ -531,6 +531,16 @@ local IMPORTS = {
     "re.js:0:20 use.js:0:9 use.js:1:0",
   },
   {
+    "javascript: `exports.default` is the default export, a key in what it gets is not",
+    {
+      ["m.js"] = "\nexports.default = make({ default: 1 });\n",
+      ["re.js"] = "const { default: made } = require('./m');\nmade;\n",
+      ["use.js"] = "import made from './m';\nmade;\n",
+    },
+    "use.js", 1, 0, "references",
+    "m.js:1:8 re.js:0:8 re.js:1:0 use.js:0:7 use.js:1:0",
+  },
+  {
     "typescript: a variable exported again under another name is not the field of its name",
     {
       ["log.ts"] = "export interface Opts { level: string }\nexport let level = 'info';\n",

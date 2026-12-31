@@ -179,9 +179,11 @@ local function home(idx, file)
   return pack_of(idx, file).dir_package and vim.fs.dirname(file) .. '/' or file
 end
 
---- Whether `name` is the default export of a script, which no key `default` of an object in it is.
-local function is_default(idx, file, name)
-  return name == 'default' and langs.group(idx.files[file].lang) == 'ecma'
+--- Whether the member `name` that `occ` defines may be meant by who imports that: a key `default` of any
+--- object in a script is not its default export, but `exports.default = x` is.
+---@param occ tsl.Occ
+local function is_offered(idx, file, name, occ)
+  return name ~= 'default' or occ.recv == 'exports' or langs.group(idx.files[file].lang) ~= 'ecma'
 end
 
 --- The symbol that defines `name` at the top level of (the home of) `file`, or as a member there.
@@ -199,7 +201,9 @@ local function defined(idx, file, name)
     for _, sym in ipairs(syms) do
       if #sym.defs > 0 and sym.vis == 'export' and not sym.defs[1].imp then
         return sym, path
-      elseif #sym.defs > 0 and sym.vis == 'member' and not is_default(idx, file, name) then
+      elseif #sym.defs > 0 and sym.vis == 'member' and vim.iter(sym.defs):any(function(def)
+        return is_offered(idx, file, name, def)
+      end) then
         member, member_path = sym, path
       end
     end
@@ -1537,14 +1541,13 @@ local function defs_at(idx, places, ns)
       local at = home(idx, place.file)
       local pack, sym = pack_of(idx, place.file), not place.owner and not place.loose and defined(idx, place.file, place.name)
       -- the fields of its name are others; but `M.f` is what a Lua module exports, not a global `f`
-      local top = is_default(idx, place.file, place.name)
-        or sym and sym.vis == 'export' and not pack.merge_exports and idx.files[place.file].lang ~= 'lua'
+      local top = sym and sym.vis == 'export' and not pack.merge_exports and idx.files[place.file].lang ~= 'lua'
       for path, syms in index.each(idx, place.name) do
         if home(idx, path) == at then
           collect(out, path, nil, vim.tbl_filter(function(sym)
             return (sym.vis == 'export' or sym.vis == 'member' and not top) and not (ns and is_value(sym.kind, sym.ns))
           end, syms), function(occ)
-            return occ.def and (not place.owner or occ.recv == place.owner)
+            return occ.def and (place.owner and occ.recv == place.owner or not place.owner and is_offered(idx, path, place.name, occ))
           end)
         end
       end
