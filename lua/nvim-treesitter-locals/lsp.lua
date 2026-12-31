@@ -9,6 +9,7 @@ local move = require('nvim-treesitter-locals.move')
 local locations = require('nvim-treesitter-locals.locations')
 local lookup = require('nvim-treesitter-locals.lookup')
 local rename_symbol = require('nvim-treesitter-locals.rename_symbol')
+local rename_module = require('nvim-treesitter-locals.rename_module')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -211,7 +212,7 @@ end
 
 handlers['textDocument/prepareRename'] = function(bufnr, params, reply)
   local pos = { params.position.line, params.position.character }
-  symbols.module_at(bufnr, pos, function(module, err)
+  rename_module.module_at(bufnr, pos, function(module, err)
     local loc = module or not err and rename_symbol.prepare_rename(bufnr, pos)
     reply(loc and { range = range_of(loc), placeholder = loc.name } or nil, err)
   end)
@@ -219,7 +220,7 @@ end
 
 handlers['textDocument/rename'] = function(bufnr, params, reply)
   local pos = { params.position.line, params.position.character }
-  symbols.module_at(bufnr, pos, function(module, module_err)
+  rename_module.module_at(bufnr, pos, function(module, module_err)
     if module or module_err then
       -- done here and not by the client: only then can we tell what became of it
       return M.rename_module(bufnr, pos, params.newName, function(err)
@@ -486,7 +487,7 @@ end
 ---@param new_name string
 ---@param cb fun(err?: string) no error when it is done, or the user does not agree
 function M.rename_module(bufnr, pos, new_name, cb)
-  symbols.rename_module(bufnr, pos, new_name, function(err, asked, old, new)
+  rename_module.rename_module(bufnr, pos, new_name, function(err, asked, old, new)
     if not asked then
       return cb(err)
     end
@@ -506,7 +507,7 @@ function M.rename_module(bufnr, pos, new_name, cb)
       end
       -- files may have changed since the question; what is edited is loaded now, so the positions are
       -- those of the buffers
-      symbols.rename_module(bufnr, pos, new_name, function(late, todo, old_now)
+      rename_module.rename_module(bufnr, pos, new_name, function(late, todo, old_now)
         if not todo then
           return cb(late)
         end
