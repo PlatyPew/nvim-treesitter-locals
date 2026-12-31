@@ -1360,7 +1360,14 @@ local function statements_of(entry)
 end
 
 -- ponytail: `pkg.util.x` with nothing but `import pkg` is counted, not edited.
-local function edits_of(idx, moves, known)
+--- The edits that keep imports in step with files or folders that move, or have moved already.
+--- `idx` is left as it is.
+---@param idx tsl.Index up to date with the disk
+---@param moves table<string, string> old to new absolute paths
+---@param known? table<string, true> files the index listed before the move: their own imports are
+--- edited even where it does not look now (ignored by git, outside of the project)
+---@return tsl.Move
+function M.edits(idx, moves, known)
   local mv = mover(idx, moves, known or {})
   add_packages(mv)
   local before = mv.before
@@ -1461,20 +1468,6 @@ local function edits_of(idx, moves, known)
   table.sort(out.configs)
   table.sort(out.captured)
   return out
-end
-
---- The edits that keep imports in step with files or folders that move, or have moved already.
---- `idx` is left as it is.
----@param idx tsl.Index up to date with the disk
----@param moves table<string, string> old to new absolute paths
----@param known? table<string, true> files the index listed before the move: their own imports are
---- edited even where it does not look now (ignored by git, outside of the project)
----@return tsl.Move
-function M.edits(idx, moves, known)
-  collectgarbage('stop') -- else it looks through the whole index in the middle of this, for a fifth of the time
-  local ok, result = pcall(edits_of, idx, moves, known)
-  collectgarbage('restart')
-  return ok and result or error(result, 0)
 end
 
 return M
