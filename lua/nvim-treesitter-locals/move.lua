@@ -53,8 +53,12 @@ M.DIR_FILE = DIR_FILE
 
 local dirname, basename = vim.fs.dirname, vim.fs.basename
 
+local function bare(path)
+  return (path:gsub('%.[^./]*$', ''))
+end
+
 local function stem(path) -- (`types` for types.d.ts as well)
-  return (path:gsub('%.d(%.[cm]?ts)$', '%1'):gsub('%.[^./]*$', ''))
+  return bare((path:gsub('%.d(%.[cm]?ts)$', '%1')))
 end
 
 --- The path without extension that Python knows a file by; the folder, for a package.
@@ -634,6 +638,7 @@ end
 ---@return string?
 local function restyle(group, at, file, new)
   local js = group == 'ecma' and at:match('%.[cm]?jsx?$')
+  local stem = group == 'ecma' and (at:find('%.d$') or js and at:find('%.d%.[cm]?js$')) and bare or stem -- `./types.d`
   if at == file then
     return js and new:gsub('%.([cm]?)ts(x?)$', '.%1js%2') or new
   end

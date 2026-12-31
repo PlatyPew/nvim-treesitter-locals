@@ -3038,6 +3038,15 @@ describe('imports', function()
         { ['m.ts'] = "import { A } from '../lib/t';\nimport '../lib/t.js';\nimport '../a.css';\n" },
       },
       {
+        'typescript: a declaration file imported with its `.d`',
+        {
+          ['types.d.ts'] = 'export interface A {}\n',
+          ['m.ts'] = "import { A } from './types.d';\nimport './types';\nimport './types.d.ts';\n",
+        },
+        { ['types.d.ts'] = 'types2.d.ts' },
+        { ['m.ts'] = "import { A } from './types2.d';\nimport './types2';\nimport './types2.d.ts';\n" },
+      },
+      {
         'lua: from `lua/`, with dots or slashes',
         {
           ['lua/a/b.lua'] = 'return {}\n',
