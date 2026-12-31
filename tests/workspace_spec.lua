@@ -1800,6 +1800,12 @@ describe('workspace', function()
     assert.equals('base deeper', offered('pk/child.py', 'import os, pk.|\nbad = 1\n'))
     assert.equals('base child', (offered('pk/deeper/x.py', 'from ..|\nx = 1\n'):gsub(' deeper.*', '')))
     assert.equals('', offered('pk/child.py', 'from json.|\nbad = 1\n'))
+    -- files and folders next to a script
+    vim.fn.mkdir(root .. '/sib')
+    vim.fn.writefile({ '' }, root .. '/sib/x.css')
+    assert.equals('inner other x.css', offered('sib/other.d.ts', '', 'sib/inner/x.ts', '', 'sib/main.ts', "import a from './|';\n"))
+    assert.equals('main', offered('sib/inner/x.ts', "const a = require('../ma|');\n"))
+    assert.equals('', offered('sib/inner/x.ts', "const a = f('../ma|');\n"))
 
     vim.fn.writefile({ 'export function deep() {}', 'export type Deeper = string;' }, root .. '/deep.ts')
     vim.fn.writefile({ 'export const side = 1' }, root .. '/side.ts')

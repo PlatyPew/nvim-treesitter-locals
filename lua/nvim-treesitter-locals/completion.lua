@@ -110,6 +110,33 @@ local function package(bufnr, pos, prefix, lang)
   return path and path:gsub('([^.])%.$', '%1') or nil
 end
 
+--- The folder whose files can be typed at `pos`, in the string of an import in a script: `../a/` in `from '../a/|`.
+-- ponytail: nothing behind a `-` or `.` in a name (`./my-f|`): only the word at the cursor is replaced
+---@return string?
+local function folder_at(bufnr, pos, lang)
+  local line = langs.group(lang) == 'ecma' and api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''
+  local head, path = line:sub(1, pos[2]):match('^(.*)["\'](%.%.?/[^"\']*)$')
+  local import = head and (head:find('%f[%w_$]from%s*$') or head:find('%f[%w_$]import%s*%(?%s*$') or head:find('%f[%w_$]require%s*%(%s*$'))
+  return import and path:match('^(.*/)[%w_\128-\255]*$') or nil
+end
+
+--- The files and folders in `folder`, as an import in `file` names them.
+---@return tsl.Completion[]
+local function files_in(file, folder, prefix)
+  local items, seen = {}, {}
+  for name, kind in vim.fs.dir(vim.fs.normalize(vim.fs.dirname(file) .. '/' .. folder)) do
+    local label = kind == 'directory' and name or name:gsub('%.d%.ts$', ''):gsub('%.[jt]sx?$', '')
+    if vim.startswith(label, prefix) and not label:find('^%.') and not seen[label] and name ~= vim.fs.basename(file) then
+      seen[label] = true
+      items[#items + 1] = { label = label, kind = 'namespace', sort = 1, detail = name }
+    end
+  end
+  table.sort(items, function(a, b)
+    return a.label < b.label
+  end)
+  return items
+end
+
 ---@class tsl.Typing the text a word was typed in, and what was found in it
 ---@field root TSNode
 ---@field analysis? tsl.Analysis
@@ -226,7 +253,10 @@ function M.complete(bufnr, pos, cb, dropped)
   end
   parser:parse() -- `in_text` reads the tree
   local prefix, sep, recv, first = context(bufnr, pos, parser:lang())
-  if not prefix or in_text(bufnr, pos) then
+  local folder = prefix and folder_at(bufnr, pos, parser:lang())
+  if folder then
+    return cb(files_in(index.path(bufnr), folder, prefix), false)
+  elseif not prefix or in_text(bufnr, pos) then
     return cb({}, false)
   end
   local pkg = package(bufnr, pos, prefix, parser:lang())
@@ -748,7 +778,7 @@ local KINDS = {
 }
 
 M.lsp = {
-  capabilities = { completionProvider = { triggerCharacters = { '.', ':', '>' } } },
+  capabilities = { completionProvider = { triggerCharacters = { '.', ':', '>', '/' } } },
   handlers = {
     ['textDocument/completion'] = function(bufnr, params, reply, dropped)
       local pos = { params.position.line, params.position.character }
@@ -756,7 +786,7 @@ M.lsp = {
       local triggered = params.context and params.context.triggerKind == 2
       local parser = triggered and locals.parser(bufnr)
       local lang = parser and parser:lang()
-      if triggered and not (lang and (select(2, context(bufnr, pos, lang)) or package(bufnr, pos, '', lang))) then
+      if triggered and not (lang and (select(2, context(bufnr, pos, lang)) or folder_at(bufnr, pos, lang) or package(bufnr, pos, '', lang))) then
         return reply(nil)
       end
       M.complete(bufnr, pos, function(items, incomplete)
