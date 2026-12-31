@@ -29,6 +29,7 @@
 ---@field loose? boolean members: set on an object of unknown type, so it may be the member of any class
 ---@field path? string members: how any file reaches the owner through a global (`vim.fn`)
 ---@field sets? boolean members: a key of a literal with a type, whose own member is the definition when it is known
+---@field key? string `S { x }` in a pattern of Rust, which also uses a member: name of its owner
 ---@field this? boolean a name for what tsl.Pack.this is there
 ---@field virtual? boolean members: false for a method that overrides nothing (`static`, but not in Python), true
 ---  for a record component, which is a method too, and in C++ for what says `virtual` or `override`
@@ -42,7 +43,7 @@
 ---@field recv? string members: name it is reached through, when the default is wrong
 ---@field path? string see tsl.DefRule
 ---@field ns? string
----@field key? string `{ name }` in JavaScript, which also defines a member: name of its owner
+---@field key? string `{ name }` in JavaScript, which also defines a member, and `S { name }` in Rust: name of its owner
 ---@field sets? boolean with key: see tsl.DefRule
 ---@field short? boolean both a variable and a key, where the parser does not say so: `S { x }` in a macro call of Rust
 ---@field types? boolean names a type: a variable of that name does not hide it (C++ `struct stat`)

@@ -680,7 +680,7 @@ function M.analyze(root, source, lang, part)
     occs[#occs + 1] = occ
     bound[item.s] = sym
     if shorthand and not item.exported and sym.vis ~= 'member' and (rule and rule.short or is_shorthand(item.node)) then
-      shorts[#shorts + 1] = { occ, item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, rule) or nil }
+      shorts[#shorts + 1] = { occ, item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, rule) or nil, item, (rule or item.rule or {}).key }
     end
     return occ
   end
@@ -1411,7 +1411,20 @@ function M.analyze(root, source, lang, part)
       end
     end
   end
-  for _, occ in ipairs(occs) do
+  local keys = {}
+  for _, short in ipairs(shorts) do
+    local occ, def, owner = short[1], short[2], short[4]
+    if not occ.imp then
+      occ.short = 'var'
+      local sym, key = member_symbol(occ.sym.name, nil, lang == 'rust' and 'field' or nil), def or owner and reached(short[3], owner) or { at = 'val' }
+      key.row, key.col, key.end_col, key.sym, key.short = occ.row, occ.col, occ.end_col, sym, 'key'
+      -- not in `occs`: the position belongs to the variable
+      keys[#keys + 1] = not def and key or nil
+      sym.keys = sym.keys or {}
+      table.insert(def and sym.defs or sym.keys, key)
+    end
+  end
+  for _, occ in ipairs(vim.list_extend(keys, occs)) do
     if occ.path then
       import_path(occ.path)
       occ.via = by_name[occ.path]
@@ -1435,18 +1448,6 @@ function M.analyze(root, source, lang, part)
   end
   for _, import in ipairs(imports) do
     import.item_pos = nil
-  end
-
-  for _, short in ipairs(shorts) do
-    local occ, def = short[1], short[2]
-    if not occ.imp then
-      occ.short = 'var'
-      local sym, key = member_symbol(occ.sym.name, nil, lang == 'rust' and 'field' or nil), def or { at = 'val' }
-      key.row, key.col, key.end_col, key.sym, key.short = occ.row, occ.col, occ.end_col, sym, 'key'
-      -- not in `occs`: the position belongs to the variable
-      sym.keys = sym.keys or {}
-      table.insert(def and sym.defs or sym.keys, key)
-    end
   end
   return analysis
 end

@@ -810,6 +810,15 @@ local IMPORTS = {
     "a.rs:0:11 a.rs:2:29 a.rs:3:24 a.rs:4:25",
   },
   {
+    "rust: the `x` of `S { x }` is the field of that type, whatever others have one of that name",
+    {
+      ["a.rs"] = "struct P { x: i32 }\nstruct Q { x: i32 }\nimpl P { fn new(x: i32) -> Self { m!(P { x }); Self { x } } }\nfn f(q: Q, p: P) { let Q { x } = q; let P { x } = p; Q { x }; }\n",
+      ["b.rs"] = "use crate::a::{P, Q};\nfn f(x: i32) { P { x }; Q { x } }\n",
+    },
+    "a.rs", 0, 11, "rename",
+    "a.rs:0:11 a.rs:2:41 a.rs:2:54 a.rs:3:44 b.rs:1:19",
+  },
+  {
     "rust: a macro call around items is still a use of the macro",
     { ["a.rs"] = "macro_rules! cfg_a { () => {} }\ncfg_a! {\n  fn f() {}\n}\nmod m { cfg_a! { fn g() {} } }\n" },
     "a.rs", 0, 13, "references",

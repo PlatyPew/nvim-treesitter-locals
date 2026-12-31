@@ -180,7 +180,7 @@ local function literal_field(node, tree, source)
   if after ~= ':' then
     local name = path:match('%f[%w_]%u%w*$')
     local literal = name and (#name == 1 or name:find('%l')) and text(node, source):find('^[%l_]') -- not `MAX { x }`, `enum E { A }`
-    return literal and not opens_block(at, source) and { short = true } or nil
+    return literal and not opens_block(at, source) and { short = true, key = literal_type(tree, source, path) } or nil
   end
   local recv = literal_type(tree, source, path)
   return { member = true, recv = recv or '', loose = not recv, ns = 'field' } -- `json!({ x: 1 })`, `S<T> { x: 1 }`
@@ -493,9 +493,10 @@ return {
       end
       return { member = false } -- inside an inline `mod`: visible there, not an item of it
     elseif kind == 'var' then
+      local key = node:type() == 'shorthand_field_identifier' and literal_type(parent:parent(), source) or nil -- `S { x }`
       if btype == 'let_condition' and binder:parent():type() == 'if_expression' then
         -- plain `if let`: bound in the block, so neither the scrutinee nor `else` sees it
-        return { scope = binder:parent():field('consequence')[1], ordered = false, private = true }
+        return { scope = binder:parent():field('consequence')[1], ordered = false, private = true, key = key }
       end
       -- parameters, match arms and items are visible in their whole scope; a `for` pattern from
       -- the loop body on, a `let` after itself
@@ -504,6 +505,7 @@ return {
         ordered = btype == 'let_declaration' or btype == 'let_condition' or btype == 'for_expression',
         from = body and select(3, body:start()) or nil,
         private = btype ~= 'const_item' and btype ~= 'static_item',
+        key = key,
       }
     elseif ptype == 'function_signature_item' then
       rule.decl = true
@@ -557,6 +559,8 @@ return {
       return dot_member(called, value:type() == 'self' and self_type(node, source) or dot_receiver(value, source))
     elseif ptype == 'field_initializer' and is_field(node, 'field') then
       return { member = true, recv = literal_type(parent:parent():parent(), source), ns = 'field' }
+    elseif ptype == 'shorthand_field_initializer' then
+      return { key = literal_type(parent:parent():parent(), source) }
     elseif ptype == 'field_pattern' and is_field(node, 'name') then
       return { member = true, recv = literal_type(parent:parent(), source), ns = 'field' }
     elseif ptype == 'extern_crate_declaration' then
