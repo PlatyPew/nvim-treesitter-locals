@@ -113,13 +113,8 @@ function M.root(source)
   if not cfg or name == '' or name ~= source and vim.bo[source].buftype ~= '' then
     return nil
   end
-  local root
-  for _, marker in ipairs(cfg.root_markers or { '.git', 'Makefile', 'compile_commands.json' }) do
-    root = vim.fs.root(vim.fs.dirname(name), marker) -- (a folder is not its own project)
-    if root then
-      break
-    end
-  end
+  local markers = cfg.root_markers or { '.git', 'Makefile', 'compile_commands.json' }
+  local root = vim.fs.root(vim.fs.dirname(name), markers) -- (a folder is not its own project)
   root = uv.fs_realpath(root or vim.fs.dirname(name))
   -- never index a whole home directory or filesystem because a stray file was opened there
   if not root or root == '/' or root == uv.fs_realpath(uv.os_homedir()) then
