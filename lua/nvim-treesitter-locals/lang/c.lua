@@ -135,9 +135,9 @@ local function defines(node, pack, source)
   if node:type() ~= 'function_definition' then
     return node:type() == 'template_declaration'
   end
-  local ftype = node:field('type')[1]
+  local ftype, head = node:field('type')[1], node:field('declarator')[1]
   local name = innermost(node)
-  if not ftype and name:type() ~= 'qualified_identifier' then -- (`A::A() {}`)
+  if head and head:type() == 'parenthesized_declarator' or not ftype and name:type() ~= 'qualified_identifier' then -- (`A::A() {}`)
     return false
   end
   local word = ftype and ftype:type() == 'type_identifier' and vim.treesitter.get_node_text(ftype, source)

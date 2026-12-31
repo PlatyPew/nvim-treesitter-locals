@@ -417,7 +417,12 @@ function M.analyze(root, source, lang, part)
     end
     local col, out = select(2, sc.node:start()), nil
     while scope ~= root_scope and not scope.member and scope.node:has_error() do
-      local whole = scope.node:type() == 'function_definition' or scope.node:type() == 'template_declaration'
+      local stype = scope.node:type()
+      local whole = stype == 'function_definition' or stype == 'template_declaration'
+      local head = (whole and scope.node or scope.node:parent()):field('declarator')[1]
+      if head and head:type() == 'identifier' then
+        break -- the body of no function: `MACRO namespace app {`
+      end
       if col == 0 or whole and col <= select(2, scope.node:start()) then
         out = scope
       end
@@ -427,15 +432,22 @@ function M.analyze(root, source, lang, part)
   end
   --- The first of the declarations right above `node`: they stand behind the missed end, which is a `}`.
   local function first_below(node)
-    local col, first, prev = select(2, node:start()), node, node:prev_sibling()
-    while prev and select(2, prev:start()) <= col do
-      local ntype = prev:type()
+    local col, first, prev = select(2, node:start()), node, node
+    while prev do
+      node, prev = prev, prev:prev_sibling()
+      local ntype = prev and prev:type() or ''
       if ntype:find('declaration$') or ntype == 'type_definition' or ntype:find('_specifier$') then
+        if select(2, prev:start()) > col then
+          break
+        end
         first = prev
       elseif ntype ~= 'comment' and ntype ~= ';' and not ntype:find('^preproc') then
-        break
+        local branch = node:parent() -- of an `#if`, behind its condition
+        if not branch:type():find('^preproc') or prev and prev:named() and prev:prev_sibling():prev_sibling() then
+          break
+        end
+        prev = branch
       end
-      prev = prev:prev_sibling()
     end
     return first
   end
