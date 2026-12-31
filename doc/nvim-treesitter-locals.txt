@@ -312,16 +312,16 @@ Keys of the `keymaps` option. Each maps a key of your choice, buffer-locally:
   `find_references_xref`     List all occurrences, definitions included (LSP,
                            treesitter fallback)
   `find_references_xref_ts`  List all occurrences (treesitter only)
-  `signature_help`           Signature of the call around the cursor, normal and
-                           insert mode (LSP, treesitter fallback)
-  `signature_help_ts`        Signature (treesitter only)
 
 Removed in 0.6: `extract_variable` and `inline_variable`, with the code actions
-for them and the module `refactor`.
+for them and the module `refactor`, and `signature_help` and `signature_help_ts`.
+The LSP server still has signature help: with `lsp = true` use CTRL-S in insert
+mode, or |vim.lsp.buf.signature_help()|.
 
 No keys are set by default. With `lsp = true` Neovim's own keys already cover
 rename, references, implementation, hover and signature help, so the four in
-|nvim-treesitter-locals-setup| are enough. Without it, this is a complete set on the same keys: >lua
+|nvim-treesitter-locals-setup| are enough. Without it, this is a complete set
+on the same keys: >lua
     keymaps = {
       goto_definition = "gd",
       goto_declaration = "gD",
@@ -330,7 +330,6 @@ rename, references, implementation, hover and signature help, so the four in
       smart_rename = "grn",
       find_references_xref = "grr",
       goto_implementation = "gri",
-      signature_help = "<C-s>",
     }
 <
 ==============================================================================
@@ -527,13 +526,6 @@ rename.smart_rename({bufnr})               *nvim-treesitter-locals.smart_rename(
 
 rename.smart_rename_ts({bufnr})
     Rename (treesitter only).
-
-signature.signature_help()
-    Show the signature of the call around the cursor: a language server when
-    one is attached, treesitter otherwise.
-
-signature.signature_help_ts()
-    Show the signature (treesitter only).
 
 highlight.enable({bufnr})
 highlight.disable({bufnr})

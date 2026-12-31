@@ -987,10 +987,9 @@ describe('workspace', function()
       ['textDocument/declaration'] = { 'navigation', 'goto_declaration' },
       ['textDocument/implementation'] = { 'navigation', 'goto_implementation' },
       ['textDocument/references'] = { 'xref', 'find_references' },
-      ['textDocument/signatureHelp'] = { 'signature', 'signature_help' },
     }
     local buf, asked, fell_back = open('b.lua'), {}, {}
-    local capabilities = { declarationProvider = true, implementationProvider = true, referencesProvider = true, signatureHelpProvider = {} }
+    local capabilities = { declarationProvider = true, implementationProvider = true, referencesProvider = true }
     local id = fake_server('navigates', capabilities, function(method)
       asked[method] = true
     end)
@@ -1022,9 +1021,9 @@ describe('workspace', function()
     vim.notify = function(msg)
       told[#told + 1] = msg
     end
-    require('nvim-treesitter-locals').setup({ keymaps = { inline_variable = 'gi', extract_variable = 'ge', goto_next_usage = ']]' } })
+    require('nvim-treesitter-locals').setup({ keymaps = { signature_help = '<C-s>', extract_variable = 'ge', goto_next_usage = ']]' } })
     vim.notify = notify
-    assert.same({ 'nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: extract_variable, inline_variable' }, told)
+    assert.same({ 'nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: extract_variable, signature_help' }, told)
     open('b.lua')
     vim.wait(1000, function()
       return vim.fn.maparg(']]', 'n', false, true).desc == 'Next usage'

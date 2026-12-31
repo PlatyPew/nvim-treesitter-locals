@@ -45,11 +45,10 @@ No keys are set by default. Give any of these a key in `keymaps`:
 | `goto_implementation` *  | Go to subtypes or overriding methods, else to the body          |
 | `list_usages`            | List all usages, without definitions                            |
 | `find_references_xref` * | List all usages and definitions                                 |
-| `signature_help` *       | Show the signature of the current call (normal and insert mode) |
 
 \* Uses a language server when one that supports it is attached, Treesitter otherwise. Add `_ts` to the name (`goto_definition_ts`) to always use Treesitter.
 
-Removed in 0.6: `extract_variable` and `inline_variable`, with the code actions for them.
+Removed in 0.6: `extract_variable` and `inline_variable`, with the code actions for them, and `signature_help` (with `lsp = true`, use Neovim's `<C-s>` in insert mode).
 
 A rename can change many files. It leaves the buffers unsaved, so review them and write with `:wall`.
 

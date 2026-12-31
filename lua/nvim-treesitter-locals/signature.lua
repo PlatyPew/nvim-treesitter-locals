@@ -453,34 +453,6 @@ local function signature_help(sig)
   }
 end
 
-local ns = api.nvim_create_namespace('nvim-treesitter-locals.signature')
-
---- Show the signature of the call around the cursor in a floating window (treesitter only).
-function M.signature_help_ts()
-  local bufnr = api.nvim_get_current_buf()
-  M.signature(bufnr, symbols.cursor(bufnr), function(sig)
-    if not sig then
-      return vim.notify('nvim-treesitter-locals: no signature', vim.log.levels.INFO)
-    end
-    local util, ft = vim.lsp.util, vim.bo[bufnr].filetype
-    local lines, hl = util.convert_signature_help_to_markdown_lines(signature_help(sig), ft)
-    local float = util.open_floating_preview(lines or {}, 'markdown', { focus_id = 'tsl.sig' })
-    if hl then
-      vim.hl.range(float, ns, 'LspSignatureActiveParameter', { hl[1], hl[2] }, { hl[3], hl[4] })
-    end
-  end)
-end
-
---- Show the signature of the call around the cursor: a language server when one is attached,
---- treesitter otherwise.
-function M.signature_help()
-  if require('nvim-treesitter-locals.lsp').has_server(api.nvim_get_current_buf(), 'textDocument/signatureHelp') then
-    vim.lsp.buf.signature_help()
-  else
-    M.signature_help_ts()
-  end
-end
-
 M.lsp = {
   capabilities = { signatureHelpProvider = { triggerCharacters = { '(', ',' } } },
   handlers = {

@@ -29,8 +29,6 @@ local M = {}
 ---@field list_usages? string|false List all usages, definitions excluded
 ---@field find_references_xref? string|false List all occurrences, definitions included (LSP -> treesitter fallback)
 ---@field find_references_xref_ts? string|false List all occurrences (treesitter only)
----@field signature_help? string|false Show the signature of the call around the cursor, normal and insert mode (LSP -> treesitter fallback)
----@field signature_help_ts? string|false Show the signature (treesitter only)
 
 ---@type NvimTreesitterLocalsOpts
 local defaults = {
@@ -45,7 +43,7 @@ local defaults = {
 
 local config = defaults
 
--- action -> { module, function, description, mode (default: normal) }
+-- action -> { module, function, description }
 local keymap_actions = {
   goto_definition = { 'navigation', 'goto_definition', 'Go to definition' },
   goto_definition_ts = { 'navigation', 'goto_definition_ts', 'Go to definition (treesitter)' },
@@ -60,11 +58,9 @@ local keymap_actions = {
   list_usages = { 'navigation', 'list_usages', 'List usages' },
   find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },
   find_references_xref_ts = { 'xref', 'find_references_ts', 'Find references (treesitter)' },
-  signature_help = { 'signature', 'signature_help', 'Signature help', { 'n', 'i' } },
-  signature_help_ts = { 'signature', 'signature_help_ts', 'Signature help (treesitter)', { 'n', 'i' } },
 }
 
-local REMOVED = { 'extract_variable', 'inline_variable' } -- keymaps of earlier versions
+local REMOVED = { 'extract_variable', 'inline_variable', 'signature_help', 'signature_help_ts' } -- keymaps of earlier versions
 
 --- Get resolved config. Returns defaults if setup() hasn't been called.
 ---@return NvimTreesitterLocalsOpts
@@ -173,7 +169,7 @@ local function attach(buf, now)
     for action, lhs in pairs(config.keymaps or {}) do
       local spec = keymap_actions[action]
       if lhs and spec then
-        vim.keymap.set(spec[4] or 'n', lhs, function()
+        vim.keymap.set('n', lhs, function()
           require('nvim-treesitter-locals.' .. spec[1])[spec[2]]()
         end, { buffer = buf, desc = spec[3] })
       end
