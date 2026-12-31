@@ -2879,8 +2879,11 @@ function M.rename(bufnr, pos, new_name, cb)
     end
 
     local edits, skipped, by_file, counted, set = {}, #outside, {}, {}, 0
+    local foreign = links ~= nil and links:foreign() > 0
     for _, loc in ipairs(locs) do
       counted[loc.occ] = true
+      -- `x.m()` on something of unknown type: more likely what is outside of the project
+      loc.weak = loc.weak or foreign and not real_def(loc) and links:bind(loc) ~= 'bound' or nil
       if loc.weak == 'set' then
         set = set + (loc.def and 0 or 1) -- the definitions: see left_behind
       elseif loc.weak then
@@ -3370,17 +3373,28 @@ local function traits_around(idx, resolve, loc)
   return out
 end
 
---- How many methods of the targets stand in the `impl` of a trait from outside of the project (Rust).
+--- How many methods of the targets stand in the `impl` of a trait from outside of the project (Rust), or have an
+--- `@Override` though no class or interface in it has the method (Java).
 ---@return integer
 function Links:foreign()
-  local count = 0
+  local count, idx = 0, self.idx
+  local function overrides(loc)
+    local text = loc.range and table.concat(M.read_lines(loc.file, loc.bufnr, loc.range[1], loc.row), '\n') or ''
+    local types = text:find('@Override%f[^%w_]') and select(2, types_of(idx))(loc.file, loc.recv) or {}
+    return #types > 0 and not vim.iter(types):any(function(type)
+      return vim.iter(pairs(reach(type, 'supers', {}))):any(function(super)
+        return self.groups[home(idx, super.file) .. '\0' .. super.name] ~= nil
+      end)
+    end)
+  end
   for _, group in pairs(self.groups) do
     for _, loc in ipairs(group.member and self.targets[root_of(group)] and group.defs or {}) do
-      local own = self.idx.files[loc.file].bases[loc.recv]
+      local own = idx.files[loc.file].bases[loc.recv]
       for _, impl in ipairs(own and own.impls or {}) do
         local here = in_scope(impl, loc.row, loc.col)
-        count = count + (here and #select(2, types_of(self.idx))(loc.file, impl.trait) == 0 and 1 or 0)
+        count = count + (here and #select(2, types_of(idx))(loc.file, impl.trait) == 0 and 1 or 0)
       end
+      count = count + (idx.files[loc.file].lang == 'java' and (loc.recv or '') ~= '' and overrides(loc) and 1 or 0)
     end
   end
   return count

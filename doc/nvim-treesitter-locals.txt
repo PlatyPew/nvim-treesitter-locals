@@ -430,9 +430,10 @@ leaves them alone and tells you how many.
   too when they may mean the other one, which `B` inherits. Uses on something
   of unknown type (`some_variable.name()`), which may well be of a type from
   outside the project, are left alone and counted as soon as there is more
-  than one such method. The method of a trait from outside the project is
-  renamed and counted (Rust). A name that a derived or base class has already
-  is refused.
+  than one such method. A method that a trait (Rust) or, with `@Override`, a
+  class or interface (Java) from outside the project declares is renamed and
+  counted, as are its uses on something of unknown type, which are left alone.
+  A name that a derived or base class has already is refused.
 - In Go, an exported name that another package uses is not renamed to an
   unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of

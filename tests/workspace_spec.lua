@@ -3646,6 +3646,15 @@ describe('imports', function()
         ['a.py'] = 'class C:\n  def __init__(self, size): self.size = size\n',
         ['b.py'] = 'import a\na.C(size=3)\n',
       } },
+      { 'Lazy.java', 23, 'Lazy.java:1:23 Lazy.java:2:27', 3, { -- `Number` of Java declares it, too
+        ['Lazy.java'] = 'class Lazy extends Number {\n  @Override public int intValue() { return 1; }\n  public long l() { return intValue(); }\n}\n',
+        ['Use.java'] = 'class Use {\n  int f(Number n) { return n.intValue() + n.intValue(); }\n}\n',
+      } },
+      { 'Base.java', 7, 'Base.java:1:7 Sub.java:1:17', 1, { -- the use: there are two of them
+        ['Base.java'] = 'class Base {\n  void run() {}\n}\n',
+        ['Sub.java'] = 'class Sub extends Base {\n  @Override void run() {}\n}\n',
+        ['Use.java'] = 'class Use {\n  void f(Object b) { Object c; b.run(); }\n}\n',
+      } },
       { 'conftest.py', 4, 'conftest.py:1:4', 3, { -- pytest gives it to every parameter of its name
         ['conftest.py'] = '@pytest.fixture\ndef conn(): pass\ndef other(): conn = 1\n',
         ['t/test_a.py'] = 'def test_a(conn):\n    conn.go()\ndef test_b(conn): pass\n',
