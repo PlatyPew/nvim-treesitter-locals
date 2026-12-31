@@ -31,9 +31,10 @@ end
 -- The variables and fields of the tree under analysis: scope id -> name -> { from, type }[], in
 -- source order. The core judges every scope first, then every definition, then the references.
 local declared, tree = {}, nil ---@type table<string, table<string, table[]>>, TSTree?
+local params = {} ---@type table<string, true> names of type parameters
 
 --- Remember what a variable or field was declared as: the type is written right before its name,
---- or before the first declarator. No type is known for `x -> ...`.
+--- or before the first declarator. No type is known for `x -> ...`, and that of `var x = new A()` is A.
 ---@param node TSNode its name
 ---@param kind string
 ---@param name string
@@ -41,7 +42,16 @@ local declared, tree = {}, nil ---@type table<string, table<string, table[]>>, T
 ---@param source integer|string
 local function declare(node, kind, name, outer, source)
   local scope = node:parent()
-  local dtype = scope:type() == 'variable_declarator' and scope:parent():field('type')[1] or node:prev_named_sibling()
+  local holder = scope:type() == 'variable_declarator' and scope:parent()
+  local dtype = holder and holder:field('type')[1] or node:prev_named_sibling()
+  local text = dtype and dtype:type() ~= 'identifier' and vim.treesitter.get_node_text(dtype, source) or 'var'
+  local value = text == 'var' and scope:field('value')[1]
+  if value and value:type() == 'object_creation_expression' then
+    text = vim.treesitter.get_node_text(value:field('type')[1], source)
+  end
+  if holder and holder:type() == 'spread_parameter' or scope:field('dimensions')[1] then
+    text = '[]' -- `A... x`, `A x[]`
+  end
   while scope and (outer or not declared[scope:id()]) do
     outer = outer and not declared[scope:id()]
     scope = scope:parent()
@@ -51,7 +61,7 @@ local function declare(node, kind, name, outer, source)
     names[name] = names[name] or {}
     table.insert(names[name], {
       from = kind == 'field' and 0 or select(3, node:start()), -- a local is declared before its use
-      type = dtype and dtype:type() ~= 'identifier' and vim.treesitter.get_node_text(dtype, source) or 'var',
+      type = text,
     })
   end
 end
@@ -72,6 +82,36 @@ local function declared_type(node, name)
     end
     scope = scope:parent()
   end
+end
+
+--- The class of the value of `node`, when the code names it: the type of a variable, of `this.field`, of a cast
+--- or of a new object.
+-- ponytail: not what a method returns, nor the bound of a type parameter
+---@param node TSNode?
+---@param source integer|string
+---@return string?
+local function class_of(node, source)
+  while node and node:type() == 'parenthesized_expression' do
+    node = node:named_child(0)
+  end
+  local ntype, class = node and node:type(), nil
+  if ntype == 'identifier' then
+    class = declared_type(node, vim.treesitter.get_node_text(node, source))
+  elseif ntype == 'field_access' and node:field('object')[1]:type() == 'this' then
+    local body = node:parent()
+    while body and not body:type():find('^%l+_body$') do
+      body = body:parent()
+    end
+    local fields = body and (declared[body:id()] or {})[vim.treesitter.get_node_text(node:field('field')[1], source)]
+    class = fields and fields[1].type
+  elseif ntype == 'cast_expression' or ntype == 'object_creation_expression' then
+    class = vim.treesitter.get_node_text(node:field('type')[1], source)
+  end
+  class = class and class:gsub('%s*%b<>', '')
+  if class and class:find('%]$') then
+    return '[]' -- nothing of the project
+  end
+  return class and class ~= 'var' and not params[class] and class:match('^[%a_$][%w_$.]*$') or nil
 end
 
 local open = {} ---@type table<string, table<string, true>> names of the members that are not private, by body
@@ -300,7 +340,7 @@ return {
 
   scope = function(node)
     if node:tree() ~= tree then
-      declared, open, tree = {}, {}, node:tree()
+      declared, params, open, tree = {}, {}, {}, node:tree()
     end
     declared[node:id()] = {}
   end,
@@ -328,6 +368,7 @@ return {
       rule.scope = 'local' -- spares the core a look through all constants for the name of the enum
     elseif ptype == 'type_parameter' then
       rule.member = false -- `record Box<V>(V value)`: the record's scope holds members
+      params[name] = true
     elseif ptype == 'labeled_statement' then
       rule.ns = 'label'
     elseif ptype == 'instanceof_expression' then
@@ -355,17 +396,17 @@ return {
       return false -- `var x = 1;` names no type
     elseif ptype == 'field_access' then
       if is_field(node, 'field') then
-        return { member = true, recv = super_type(node, source) or type_path(parent, source) or type_path(parent:field('object')[1], source) }
+        return { member = true, recv = super_type(node, source) or type_path(parent, source) or type_path(parent:field('object')[1], source) or class_of(parent:field('object')[1], source) }
       end
     elseif ptype == 'constructor_declaration' or ptype == 'compact_constructor_declaration' then
       return { range = parent }
     elseif ptype == 'method_invocation' then
       -- methods have their own namespace: `int size = size();`
       if is_field(node, 'name') then
-        return { member = true, recv = super_type(node, source) or type_path(parent:field('object')[1], source) }
+        return { member = true, recv = super_type(node, source) or type_path(parent:field('object')[1], source) or class_of(parent:field('object')[1], source) }
       end
     elseif ptype == 'method_reference' then
-      return node:prev_sibling() and { member = true, recv = super_type(node, source) or type_path(parent:child(0), source) } or nil -- `this::name`
+      return node:prev_sibling() and { member = true, recv = super_type(node, source) or type_path(parent:child(0), source) or class_of(parent:child(0), source) } or nil -- `this::name`
     elseif ptype == 'element_value_pair' then
       return is_field(node, 'key') and { member = true } or nil -- `@A(key = 1)`
     elseif ptype == 'switch_label' then

@@ -413,7 +413,8 @@ comes from a library.
 Treesitter has no type information, so members (`obj.name`) are matched by
 name and then narrowed by how they are reached: `self.name`, `Class.name` and
 `module.name` find their definition; `some_variable.name` matches every
-definition of `name`. When a rename meets occurrences that could belong to
+definition of `name`. Only in Java does the class written with a variable, a
+field, a cast or `new` tell whose member is meant. When a rename meets occurrences that could belong to
 another definition, or other definitions that may have to change with it, it
 leaves them alone and tells you how many.
 

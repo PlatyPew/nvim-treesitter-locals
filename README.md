@@ -85,7 +85,7 @@ They come without highlight queries. If your config calls `vim.treesitter.start(
 
 - **Scopes**: Treesitter parses the file, and a `locals` query finds its scopes, definitions and references. Names are resolved through those scopes, so shadowed variables stay apart.
 - **Project index**: with `cross_file`, the project's files are scanned in the background for the names they share, and imports link them together (JS/TS aliases through `tsconfig.json` or `jsconfig.json`). The index is cached on disk (compressed when `zstd` or `gzip` is installed) and refreshed when files change.
-- **No types**: Treesitter does not know what type a variable has. `self.member`, `Class.member` and `module.member` find their definition, but `obj.member` matches every definition of `member`. A rename skips the uses it is unsure about and tells you how many. Go to type works where the code names the type (`user: User`, `user = User()`).
+- **No types**: Treesitter does not know what type a variable has. `self.member`, `Class.member` and `module.member` find their definition, but `obj.member` matches every definition of `member`, except in Java where the code names the class of `obj`. A rename skips the uses it is unsure about and tells you how many. Go to type works where the code names the type (`user: User`, `user = User()`).
 
 There are built-in rules for C, C++, Go, Java, JavaScript, Lua, Python, Rust, TSX, TypeScript and Zig. Other languages need a parser and a `locals` query, and are usually less precise.
 

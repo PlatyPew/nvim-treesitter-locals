@@ -1018,13 +1018,25 @@ local IMPORTS = {
     "a.rs:3:3",
   },
   {
+    "java: the type written with a variable, a field or a cast tells whose member is meant, also when it is none of the project",
+    {
+      ["p/A.java"] = "package p;\npublic class A { public int id() { return 1; } }\n",
+      ["p/B.java"] = "package p;\npublic class B extends A {}\n",
+      ["p/C.java"] = "package p;\npublic class C { public int id() { return 1; } }\n",
+      ["q/Use.java"] = "package q;\nimport java.time.ZoneId;\nimport p.*;\nclass Use<T extends C> {\n  B b; C c;\n  void f(A a, ZoneId b, T t, Object o, A[] as) {\n"
+        .. "    a.id(); b.id(); c.id(); as.id(); ((A) o).id();\n    this.b.id(); new B().id();\n    var v = new A(); v.id();\n    for (final A c : as) c.id();\n    c.id(); g(a::id);\n  }\n}\n",
+    },
+    "p/A.java", 1, 28, "rename",
+    "A.java:1:28 Use.java:10:17 Use.java:6:45 Use.java:6:6 Use.java:7:11 Use.java:7:25 Use.java:8:23 Use.java:9:27",
+  },
+  {
     "java: a private method is not what calls of a library method of its name in other files mean",
     {
-      ["Registry.java"] = "import java.util.List;\npublic class Registry {\n  private List<String> names;\n  public void register(String n) { add(n); }\n  private void add(String n) { names.add(n); }\n}\n",
-      ["Main.java"] = "import java.util.List;\nclass Main {\n  void f(List<String> names) { names.add(\"x\"); }\n}\n",
+      ["Registry.java"] = "import java.util.List;\npublic class Registry {\n  private List<String> names;\n  public void register(String n) { add(n); }\n  private void add(String n) { names().add(n); }\n}\n",
+      ["Main.java"] = "import java.util.List;\nclass Main {\n  void f(List<String> names) { names().add(\"x\"); }\n}\n",
     },
     "Registry.java", 4, 15, "references",
-    "Registry.java:3:35 Registry.java:4:15 Registry.java:4:37",
+    "Registry.java:3:35 Registry.java:4:15 Registry.java:4:39",
   },
   {
     "lua: importers reach the table the file returns, not a private one with a member of that name",
@@ -3619,9 +3631,9 @@ describe('imports', function()
     assert.equals('', implementation(py, 'b.py', 1, 16)) -- of a library
   end)
 
-  it('offers the method of an interface or trait as well, in a call through a variable', function()
+  it('offers the method of an interface or trait as well, in a call through a variable, or it alone where the type tells (Java)', function()
     for file, case in pairs({
-      ['S.java'] = { 'interface S { int m(); }\nclass C implements S { public int m() { return this.m(); } }\nclass M { void f(S s) { s.m(); } }\n', { 2, 26 }, 'S.java:0:18 S.java:1:34', { 1, 52 }, 'S.java:1:34' },
+      ['S.java'] = { 'interface S { int m(); }\nclass C implements S { public int m() { return this.m(); } }\nclass M { void f(S s) { s.m(); } }\n', { 2, 26 }, 'S.java:0:18', { 1, 52 }, 'S.java:1:34' },
       ['s.go'] = { 'package s\ntype S interface { M() }\ntype C struct{}\nfunc (c C) M() {}\nfunc f(s S) { s.M() }\n', { 4, 16 }, 's.go:1:19 s.go:3:11' },
       ['src/lib.rs'] = { 'trait S { fn m(&self); }\nstruct C;\nimpl S for C { fn m(&self) { self.m() } }\nfn f(s: &dyn S) { s.m(); }\n', { 3, 20 }, 'lib.rs:0:13 lib.rs:2:18', { 2, 34 }, 'lib.rs:2:18' },
     }) do
@@ -4247,13 +4259,13 @@ describe('imports', function()
     end
     local java = {
       ['p/S.java'] = 'package p;\npublic interface S {\n  int m();\n}\n',
-      ['p/A.java'] = 'package p;\npublic class A implements S, java.io.Serializable {\n  public int m() { return 1; }\n  static int u(S s) { return s.m(); }\n}\n',
+      ['p/A.java'] = 'package p;\npublic class A implements S, java.io.Serializable {\n  public int m() { return 1; }\n  static int u() { return s().m(); }\n}\n',
       ['p/B.java'] = 'package p;\nclass B extends A {\n  public int m() { return 2; }\n}\nrecord R(int m) implements S {}\n',
     }
     local all = 'A.java:2:13 B.java:2:13 B.java:4:13 S.java:2:6'
-    assert.same({ all, 1, 0 }, rename(java, 'p/S.java', 2, 6)) -- `s.m()`: nobody knows what `s` is
+    assert.same({ all, 1, 0 }, rename(java, 'p/S.java', 2, 6)) -- `s().m()`: nobody knows what `s()` is
     assert.same({ all, 1, 0 }, rename(java, 'p/B.java', 2, 13))
-    java['p/C.java'] = 'package p;\nclass C {\n  int m() { return 1; }\n}\n' -- another method: `s.m()` may be that
+    java['p/C.java'] = 'package p;\nclass C {\n  int m() { return 1; }\n}\n' -- another method: `s().m()` may be that
     assert.same({ all, 2, 0 }, rename(java, 'p/A.java', 2, 13))
     java['p/C.java'] = 'package p;\nclass C extends A implements lib.Unknown {}\n' -- may have an `m`, too
     assert.same({ 'S.java:2:6', 4, 3 }, rename(java, 'p/S.java', 2, 6))
@@ -4431,8 +4443,8 @@ describe('imports', function()
     local cases = {
       {
         'A.java', 'interface S { int size(); }\nclass A implements S {\n  public int size() { return this.size(); }\n}\n'
-          .. 'class B extends A {\n  int f(java.util.List<String> l) { return super.size() + size() + l.size(); }\n}\n',
-        'A.java:0:18 A.java:2:13 A.java:2:34 A.java:5:49 A.java:5:58', { 5, 69 },
+          .. 'class B extends A {\n  int f(java.util.List<String> l) { return super.size() + size() + l().size(); }\n}\n',
+        'A.java:0:18 A.java:2:13 A.java:2:34 A.java:5:49 A.java:5:58', { 5, 71 },
       },
       {
         'a.py', 'class A:\n  def append(self): pass\nclass B(A):\n  def append(self): self.append(); super().append()\nB.append(1)\nout = []\nout.append(1)\n',
@@ -4528,12 +4540,12 @@ describe('imports', function()
       } },
       { 'Lazy.java', 23, 'Lazy.java:1:23 Lazy.java:2:27', 3, { -- `Number` of Java declares it, too
         ['Lazy.java'] = 'class Lazy extends Number {\n  @Override public int intValue() { return 1; }\n  public long l() { return intValue(); }\n}\n',
-        ['Use.java'] = 'class Use {\n  int f(Number n) { return n.intValue() + n.intValue(); }\n}\n',
+        ['Use.java'] = 'class Use {\n  int f() { return n().intValue() + n().intValue(); }\n}\n',
       } },
       { 'Base.java', 7, 'Base.java:1:7 Sub.java:1:17', 1, { -- the use: there are two of them
         ['Base.java'] = 'class Base {\n  void run() {}\n}\n',
         ['Sub.java'] = 'class Sub extends Base {\n  @Override void run() {}\n}\n',
-        ['Use.java'] = 'class Use {\n  void f(Object b) { Object c; b.run(); }\n}\n',
+        ['Use.java'] = 'class Use {\n  void f() { b().run(); }\n}\n',
       } },
       { 'conftest.py', 4, 'conftest.py:1:4', 3, { -- pytest gives it to every parameter of its name
         ['conftest.py'] = '@pytest.fixture\ndef conn(): pass\ndef other(): conn = 1\n',
