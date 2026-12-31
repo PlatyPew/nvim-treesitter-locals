@@ -445,7 +445,8 @@ leaves them alone and tells you how many.
   when that can be told, otherwise every member with the typed prefix.
   In `from a import` and `import { } from './a'` (Python, JavaScript,
   TypeScript) it offers what that module exports, or for a package outside of
-  the project the names your file already uses. A list without `from` is
+  the project the names your file already uses. Behind `as` in it are the names
+  your file uses and does not define. A list without `from` is
   not fully told: `export { a as b }` offers `a` as well as `b`, and an `a`
   that the module only imports and lists in `export { a }` is not offered.
   In a struct literal (Go, Rust) the fields that are not written yet come
