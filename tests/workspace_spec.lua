@@ -2755,7 +2755,9 @@ describe('imports', function()
     project({
       ['l.zig'] = 'pub const Node = u8;\n',
       ['m.zig'] = 'const l = @import("l.zig");\nconst Node = l.Node;\nconst T = struct { pub const item = u8; root: Node, field: u8 };\nconst item2 = T.item;\n',
-      ['a.cpp'] = 'struct Node {};\nstruct T { int item; Node *n; };\nstruct U { int other; };\nNode *g;\n',
+      ['a.cpp'] = 'struct Node {};\nstruct T { int item; Node *n; };\nstruct U { int other; U *n; };\nNode *g;\n',
+      ['k.hpp'] = 'namespace n { class K { int len; int get(); }; }\n',
+      ['k.cpp'] = '#include "k.hpp"\nnamespace n { int size();\nint K::get() { return len; }\nclass L { int num; int f() { return num; } }; }\n',
     })
     for _, case in ipairs({
       { 'l.zig', 0, 10, 'item', '"item" is already used in the same scope in ' },
@@ -2764,6 +2766,9 @@ describe('imports', function()
       { 'm.zig', 2, 6, 'item' }, -- not used in there
       { 'a.cpp', 0, 7, 'item', '"item" is already used in the same scope' },
       { 'a.cpp', 0, 7, 'other' },
+      { 'a.cpp', 2, 7, 'other', '"other" is already used in the same scope' },
+      { 'k.hpp', 0, 28, 'size' }, -- the one of a class hides that of the namespace
+      { 'k.cpp', 3, 14, 'size' },
     }) do
       local file, row, col, name, expected = unpack(case)
       local err = await(symbols.rename, open(file), { row, col }, name)

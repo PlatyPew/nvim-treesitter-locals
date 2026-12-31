@@ -2235,8 +2235,9 @@ end
 ---@param locs tsl.Location[]
 ---@param sym tsl.Symbol?
 ---@param new_name string
+---@param of_class? boolean whether `locs` are a member of a class, which hides what a namespace has (C++)
 ---@return boolean
-local function captures(analysis, locs, sym, new_name)
+local function captures(analysis, locs, sym, new_name, of_class)
   local scope = sym and sym.scope
   for _, occ in ipairs(analysis.occs) do
     for _, loc in ipairs(occ.given and occ.given[new_name] and locs or {}) do
@@ -2251,7 +2252,10 @@ local function captures(analysis, locs, sym, new_name)
       for _, owner in ipairs((analysis.lang ~= 'zig' or (def.kind or other.kind) ~= 'field') and analysis.symbols or {}) do
         for _, at in ipairs(owner.name == def.recv and owner.defs or {}) do
           local body = at.range and at.cols and { scope = { at.range[1], at.cols[1], at.range[2], at.cols[2] } }
-          if body and in_scope(body, def.row, def.col) and vim.iter(locs):any(function(loc)
+          local hides = analysis.lang == 'cpp' and (of_class and (at.kind or owner.kind) == 'namespace' or body and vim.iter(locs):any(function(loc)
+            return loc.def and in_scope(body, loc.row, loc.col) and not (loc.row == at.row and loc.col == at.col)
+          end))
+          if body and not hides and in_scope(body, def.row, def.col) and vim.iter(locs):any(function(loc)
             return not loc.def and in_scope(body, loc.row, loc.col)
           end) then
             return true
@@ -2670,11 +2674,14 @@ function M.rename(bufnr, pos, new_name, cb)
         return cb(('%s has changed, rename cancelled: try again'):format(vim.fn.fnamemodify(loc.file, ':~:.')))
       end
     end
+    local of_class = analysis.lang == 'cpp' and vim.iter(links and links.targets or {}):any(function(group)
+      return group.member and (group.owner or '') ~= '' and not is_namespace(idx, group.file, group.owner)
+    end)
     for path, list in pairs(by_file) do
       local here = path == file
       -- ponytail: each edited file with the new name in it is parsed once more, on the main loop
       local other = here and analysis or idx and analysis_of(idx, path, new_name)
-      if other and captures(other, list, here and sym or nil, new_name) then
+      if other and captures(other, list, here and sym or nil, new_name, of_class) then
         return cb(('"%s" is already used in the same scope%s'):format(new_name, here and '' or ' in ' .. vim.fn.fnamemodify(path, ':~:.')))
       end
     end
