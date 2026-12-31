@@ -1105,16 +1105,39 @@ function Links:named(name, vis)
   return false
 end
 
+--- The imports a key stands for: that of `users` in `{ users }`, the only member of the name in its file.
+---@param place tsl.Place
+---@return integer[]?
+local function passed_in(idx, place)
+  local sym = defined(idx, place.file, place.name)
+  local key = sym and sym.vis == 'member' and #sym.defs == 1 and sym.defs[1]
+  for _, other in ipairs(key and key.short and index.at(idx, place.file, place.name) or {}) do
+    if other.imports and vim.iter(other.refs):any(function(ref)
+      return ref.row == key.row and ref.col == key.col
+    end) then
+      return other.imports
+    end
+  end
+end
+
 --- A member reached through something.
 function Links:reached(loc, add, found, import_id)
   local idx, file, occ, recv = self.idx, loc.file, loc.occ, loc.recv
   local at = home(idx, file)
   local sure = false
   --- Add what the name is at `place`: a member of the type there, or a name of the module.
-  local function lead(place)
+  local lead
+  local asked = {} -- (two files may hand each other's name on)
+  function lead(place)
     if place.name then
       add(self:member(place.file, place.name))
       sure = sure or is_type(idx, place.file, place.name)
+      local id = place_id(place)
+      local on = not next(found) and not asked[id] and passed_in(idx, place)
+      asked[id] = true
+      for _, i in ipairs(on or {}) do
+        vim.iter((locate(idx, place.file, i))):each(lead)
+      end
     else
       add(self:in_module(place.file, place.mod))
       sure = true

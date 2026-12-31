@@ -610,6 +610,17 @@ local IMPORTS = {
     "m.js:0:9 m.js:1:12 m.js:2:17",
   },
   {
+    "typescript: a module that is a key of what another one exports has its uses through that",
+    {
+      ["users.ts"] = "export const list = () => {};\n",
+      ["api.ts"] = "import * as users from './users';\nimport * as posts from './posts';\nexport const api = { users };\nexport const f = (posts) => ({ posts });\n",
+      ["posts.ts"] = "export const list = () => {};\n",
+      ["use.ts"] = "import { api, f } from './api';\napi.users.list();\nf.posts.list();\n",
+    },
+    "users.ts", 0, 13, "rename",
+    "use.ts:1:10 users.ts:0:13",
+  },
+  {
     "typescript: a variable exported again under another name is not the field of its name",
     {
       ["log.ts"] = "export interface Opts { level: string }\nexport let level = 'info';\n",
