@@ -742,17 +742,11 @@ local function save(index)
       )
     end
     for _, packer in ipairs(PACKERS) do
-      if vim.fn.executable(packer[1]) == 1 then
-        if
-          not pcall(
-            vim.system,
-            { packer[1], '-1', '-c' },
-            { stdin = plain, timeout = PACK_MS },
-            vim.schedule_wrap(packed)
-          )
-        then
-          packed({})
-        end
+      local cmd, opts = { packer[1], '-1', '-c' }, { stdin = plain, timeout = PACK_MS }
+      if
+        vim.fn.executable(packer[1]) == 1
+        and pcall(vim.system, cmd, opts, vim.schedule_wrap(packed))
+      then
         return
       end
     end
