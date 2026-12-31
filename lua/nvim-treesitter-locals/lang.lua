@@ -235,17 +235,8 @@ function M.query(lang, field)
   return queries[key] or nil
 end
 
---- The locals query the plugin brings for each language with a pack, because a bare parser (bundled
---- with Neovim, or downloaded by parsers.lua) comes without one. nil when there is none or it does
---- not fit the parser.
----@param lang string
----@return vim.treesitter.Query?
-function M.own_locals(lang)
-  return M.query(lang, 'locals')
-end
-
---- The locals query of a language: the installed one, else the plugin's own. The plugin's are
---- deliberately not in a `queries/` directory, where they could come before an installed one on the
+--- The locals query of a language: the installed one, else the plugin's own, because a bare parser
+--- (bundled with Neovim, or downloaded by parsers.lua) comes without one. The plugin's are deliberately not in a `queries/` directory, where they could come before an installed one on the
 --- runtimepath.
 ---@param lang string
 ---@return vim.treesitter.Query?
@@ -258,7 +249,7 @@ function M.locals(lang)
       vim.log.levels.WARN
     )
   end
-  return ok and q or M.own_locals(lang)
+  return ok and q or M.query(lang, 'locals')
 end
 
 --- A set of the space separated `words`, to look node types or names up in.

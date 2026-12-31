@@ -710,7 +710,7 @@ describe('language pack', function()
   it('prefers an installed locals query over its own', function()
     assert.equals(vim.treesitter.query.get('lua', 'locals'), langs.locals('lua'))
     assert.is_true(
-      langs.own_locals('lua') ~= nil and langs.own_locals('lua') ~= langs.locals('lua')
+      langs.query('lua', 'locals') ~= nil and langs.query('lua', 'locals') ~= langs.locals('lua')
     )
   end)
 
@@ -718,9 +718,11 @@ describe('language pack', function()
     local lang, name, src, row, col, expected = unpack(case)
     it(lang .. ': ' .. name, function()
       assert.equals(expected, sym(lang, src, row, col))
-      if langs.own_locals(lang) then -- the same without an installed query
+      if langs.query(lang, 'locals') then -- the same without an installed query
         local installed = langs.locals
-        langs.locals = langs.own_locals
+        langs.locals = function(l)
+          return langs.query(l, 'locals')
+        end
         local _, own = pcall(sym, lang, src, row, col)
         langs.locals = installed
         assert.equals(expected, own)
