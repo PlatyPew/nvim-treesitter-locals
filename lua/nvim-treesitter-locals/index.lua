@@ -1024,6 +1024,7 @@ local function delegate(queue, cb)
     return a[3].size > b[3].size
   end)
   local script = api.nvim_get_runtime_file('lua/nvim-treesitter-locals/worker.lua', false)[1]
+  local config = require('nvim-treesitter-locals').get_config()
   local outputs, pending = {}, count
   local function done(res)
     outputs[#outputs + 1] = strbuf.new(CODEC):set(res.stdout or '')
@@ -1043,7 +1044,7 @@ local function delegate(queue, cb)
       runtimepath = vim.o.runtimepath,
       packpath = vim.o.packpath, -- queries are looked for there, too
       fileencodings = vim.o.fileencodings,
-      parsers = require('nvim-treesitter-locals').get_config().parsers and true,
+      parsers = config.parsers and true or #config.ensure_installed > 0,
     }
     if not pcall(vim.system, { vim.v.progpath, '-l', script }, { stdin = strbuf.encode(job), timeout = WORKER_MS }, vim.schedule_wrap(done)) then
       done({})
@@ -1256,7 +1257,8 @@ function M.update(root, cb, fresh, typing, unasked)
       end)
     end
 
-    if not require('nvim-treesitter-locals').get_config().parsers then
+    local config = require('nvim-treesitter-locals').get_config()
+    if not config.parsers and #config.ensure_installed == 0 then
       return scan()
     end
     local without, i = {}, 0
@@ -1268,7 +1270,11 @@ function M.update(root, cb, fresh, typing, unasked)
       end
       return i < #paths
     end, function()
-      require('nvim-treesitter-locals.parsers').load_stored(without, scan)
+      local parsers = require('nvim-treesitter-locals.parsers')
+      for lang in pairs(without) do
+        without[lang] = parsers.wanted(lang) and true or nil
+      end
+      parsers.load_stored(without, scan)
     end)
   end
 

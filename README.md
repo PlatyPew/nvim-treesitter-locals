@@ -17,7 +17,8 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
     lsp = true,                   -- make Neovim's LSP keys work (see below)
     cross_file = true,            -- work across the project, not just the buffer
     highlight_definitions = true, -- highlight the symbol under the cursor
-    parsers = false,              -- true: download missing parsers (see below)
+    parsers = false,              -- true: download a missing parser when a file needs it (see below)
+    ensure_installed = {},        -- parsers to download after startup, e.g. { "cpp", "go" }
     keymaps = {
       goto_definition = "gd",
       goto_declaration = "gD",
@@ -68,6 +69,8 @@ When a real language server supports a request, `ts-locals` leaves that request 
 ## Prebuilt parsers
 
 With `parsers = true`, opening a C++, Go, Java, JavaScript, Python, Rust, TSX, TypeScript or Zig file with no parser installed downloads one with `curl`. These are binaries from this repository's [GitHub releases](https://github.com/PlatyPew/nvim-treesitter-locals/releases), checked against SHA-256 hashes shipped with the plugin before they are loaded. Builds exist for macOS arm64 and for Linux arm64 and x86_64 (glibc).
+
+`ensure_installed = { "cpp", "go", "typescript" }` downloads the listed ones shortly after startup instead, before you open such a file. It works with or without `parsers = true`: alone, only the listed languages are ever downloaded. Installed parsers are left alone, and one that is downloaded already costs nothing until a file needs it.
 
 They come without highlight queries. If your config calls `vim.treesitter.start()` for every filetype, see `:help nvim-treesitter-locals-parsers` first, or those files lose their highlighting.
 

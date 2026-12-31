@@ -13,6 +13,7 @@ local M = {}
 ---@field lsp? boolean Attach an in-process LSP server answering from treesitter (default: false)
 ---@field rename_files? boolean Update imports when a file explorer renames a file, with `lsp` and `cross_file` (default: true)
 ---@field parsers? boolean Download a prebuilt parser when a language has none installed (default: false)
+---@field ensure_installed? string[] Languages to download a prebuilt parser for after startup when none is installed (default: {})
 
 ---@class NvimTreesitterLocalsKeymaps
 ---@field goto_definition? string|false Go to definition (LSP -> treesitter fallback)
@@ -41,6 +42,7 @@ local defaults = {
   lsp = false,
   rename_files = true,
   parsers = false,
+  ensure_installed = {},
 }
 
 local config = defaults
@@ -129,7 +131,7 @@ local function attach(buf, now)
     end)
   end
   if not own(buf) and not require('nvim-treesitter-locals.locals').supported(buf) then
-    if config.parsers then
+    if config.parsers or #config.ensure_installed > 0 then
       require('nvim-treesitter-locals.parsers').ensure(buf, attach)
     end
     return
@@ -195,6 +197,11 @@ end
 
 ---@param opts? NvimTreesitterLocalsOpts
 function M.setup(opts)
+  vim.validate('ensure_installed', opts and opts.ensure_installed, function(names)
+    return vim.islist(names) and vim.iter(names):all(function(name)
+      return type(name) == 'string'
+    end)
+  end, true, "a list of languages like { 'cpp', 'go' }")
   config = vim.tbl_deep_extend('force', defaults, opts or {})
 
   local group = api.nvim_create_augroup('NvimTreesitterLocalsSetup', { clear = true })
@@ -231,6 +238,12 @@ function M.setup(opts)
       note_version(buf)
     end
     attach(buf)
+  end
+
+  if #config.ensure_installed > 0 then
+    vim.defer_fn(function() -- not while Neovim starts
+      require('nvim-treesitter-locals.parsers').install(config.ensure_installed)
+    end, 500)
   end
 
   if config.cross_file then

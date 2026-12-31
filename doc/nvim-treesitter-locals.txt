@@ -89,8 +89,12 @@ Options:
     `cross_file`. See |nvim-treesitter-locals-file-rename|.
 
 `parsers`                boolean, default false
-    Download a prebuilt parser when a language has none installed.
-    See |nvim-treesitter-locals-parsers|.
+    Download a prebuilt parser when you open a file whose language has none
+    installed. See |nvim-treesitter-locals-parsers|.
+
+`ensure_installed`       list of strings, default {}
+    Languages to download a prebuilt parser for shortly after startup, when
+    none is installed. See |nvim-treesitter-locals-ensure-installed|.
 
 Features are enabled in every buffer whose language has a parser and a
 `locals` query. `.jsx` and `.tsx` files use the `javascript` and `tsx`
@@ -135,6 +139,25 @@ https://github.com/PlatyPew/nvim-treesitter-locals. It needs `curl`, and
   of them once. A rename that leaves such files out warns you.
 - To remove the files, delete
   `stdpath('data')/nvim-treesitter-locals/parsers/`.
+
+                                     *nvim-treesitter-locals-ensure-installed*
+`parsers = true` waits until you open a file of a language. To have the parsers
+before that, list them: >lua
+    ensure_installed = { "cpp", "go", "tsx", "typescript" }
+<
+They are downloaded one after another, half a second after |setup()|, in the
+same way and with the same checks. With both options, the listed languages come
+early and any other when you open a file. With `parsers = false`, only the
+listed languages are ever downloaded or loaded.
+
+- Names are Treesitter languages. Filetypes that belong to one, such as
+  `typescriptreact`, work too.
+- A parser that is installed, or was downloaded before, is not downloaded
+  again. The latter is loaded when a file needs it, not at startup.
+- C and Lua come with Neovim, and may be listed. Other names with neither a
+  prebuilt nor an installed parser are reported in one message.
+- After a failed download the rest of the list waits for the next session, or
+  until you open such a file.
 
 Only the parser is downloaded, not highlight queries. If your config calls
 |vim.treesitter.start()| for every filetype, it now succeeds for these
