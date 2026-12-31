@@ -817,7 +817,7 @@ function M.analyze(root, source, lang, part)
       r.this = (alias or left and not first) and this_scope(item, left, alias) or nil
       own_name = own_name and first ~= 'Self' -- any type can be called that
     end
-    if given == '' or given == '@' then
+    if given == '' or lang == 'lua' and given and given:find('^@') then
       r.at = 'val' -- the pack knows it to be a value
     elseif left and sep == '::' and MODULE[first] and (not given or given == last) then
       r.at, r.path = 'imp', whole_path or ts.get_node_text(left, source) -- `super::name`

@@ -3451,7 +3451,7 @@ function M.rename(bufnr, pos, new_name, cb)
           for _, def in ipairs(s.vis == 'member' and same_ns(s.ns, sym.ns, true) and s.defs or {}) do
             local owner = def.own or def.recv or ''
             local space = links.spaced and idx.files[path].lang == 'cpp' and spaces.around(idx, path, new_name, def, def.kind or s.kind)
-            if owner ~= '' and owner ~= '@' and owners[home(idx, path) .. '\0' .. owner .. (space and '\2' .. space or '')] then -- (both: tables without a name)
+            if owner ~= '' and not (owner:find('^@') and analysis.lang == 'lua') and owners[home(idx, path) .. '\0' .. owner .. (space and '\2' .. space or '')] then -- (both: tables without a name)
               return cb(('"%s" already exists in %s'):format(new_name, def.recv))
             end
           end

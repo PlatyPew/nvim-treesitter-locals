@@ -227,6 +227,15 @@ local IMPORTS = {
     "item.lua:3:14 item.lua:4:5",
   },
   {
+    "lua: the keys of tables without a name are the same where the tables are given to the same function",
+    {
+      ["m.lua"] = "local a = new({ on = 1 })\nx:add({ on = 1 })\nx:add({ on = 2, { on = 3 } }, { on = 4 })\n"
+        .. "x.keys = { { on = 1 }, ['a-b'] = { on = 2 } }\nlocal function f() return { on = 1 } end\n",
+    },
+    "m.lua", 1, 8, "rename",
+    "m.lua:1:8 m.lua:2:18 m.lua:2:8",
+  },
+  {
     "lua: a global set as a field of `_G` is the global, its uses without `_G` too",
     {
       ["a.lua"] = "_G.App = {}\nApp.x = 1\nfunction _G.run() end\n",

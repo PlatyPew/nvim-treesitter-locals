@@ -87,7 +87,7 @@ end
 -- Owners. The members of one table have to end up with the same owner name (`recv`), however they
 -- are written: `{ x = 1 }` where the table is made, `M.x` through its name, `self.x` in a method,
 -- `obj.x` in a constructor. nil means the default, '' the table without a name
--- that the file returns, '@' the others without one, `<name>@<byte>` an
+-- that the file returns, '@' and where it stands the others without one (see `place`), `<name>@<byte>` an
 -- object known only there.
 local recv_of, made
 
@@ -406,6 +406,33 @@ function recv_of(tbl, source)
   end
 end
 
+--- Where a value without a name stands: the function it is given to and as which argument, the one that returns it, or
+--- the owner of the list it is in. Tables that stand in the same place have the same keys.
+local function place(node, source)
+  local parent = node:parent()
+  while parent and (parent:type() == 'binary_expression' or parent:type() == 'parenthesized_expression') do
+    node, parent = parent, parent:parent()
+  end
+  local ptype = parent and parent:type()
+  if ptype == 'field' then
+    return (made(parent:parent(), source):gsub('^@', ''))
+  elseif ptype == 'arguments' then
+    local i = 1
+    while not parent:named_child(i - 1):equal(node) do
+      i = i + 1
+    end
+    local name = parent:parent():field('name')[1]
+    name = name and (name:field('field')[1] or name:field('method')[1] or name:type() == 'identifier' and name)
+    return (name and get_text(name, source) or '') .. '#' .. i
+  elseif ptype == 'expression_list' and parent:parent():type() == 'return_statement' then
+    local fn = enclosing(parent)
+    local name = fn and (fn:field('name')[1] or target(fn))
+    name = name and (name:field('field')[1] or name:field('method')[1] or name)
+    return name and get_text(name, source) or fn and place(fn, source) or ''
+  end
+  return ''
+end
+
 --- Owner of the fields in a table constructor: the name the table is stored under, or its class.
 function made(ctor, source)
   if ctor:type() ~= 'table_constructor' then
@@ -448,7 +475,7 @@ function made(ctor, source)
   local top = stmt and not stmt:parent():parent()
   local list = parent:type() == 'expression_list' and parent:parent()
   local returned = list and list:type() == 'return_statement' and list:parent():type() == 'chunk'
-  return top and owner or class and class_owner(class, source) or owner or returned and '' or '@'
+  return top and owner or class and class_owner(class, source) or owner or returned and '' or '@' .. place(node, source)
 end
 
 ---@type tsl.Pack
