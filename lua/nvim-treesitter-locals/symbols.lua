@@ -2111,17 +2111,18 @@ local function java_ns(idx, file, sym)
   local function of(path, s)
     return s.imports and imported(path, s) or not s.imports and (s.ns or 'field') or nil
   end
-  local own = of(file, sym)
-  for _, syms in index.each(idx, sym.name, true) do
+  local own, records = of(file, sym), {} ---@type string?, table<string, true>
+  for path, syms in index.each(idx, sym.name, true) do
     for _, s in ipairs(syms) do
-      if vim.iter(s.defs):any(function(def)
+      records[path] = records[path] or vim.iter(s.defs):any(function(def)
         return def.virtual == true
-      end) then
-        own = nil
-      end
+      end) or nil
     end
   end
   return function(path, s)
+    if records[file] or records[path] then -- (nobody else can read the field of a record)
+      return true
+    end
     local other = of(path, s)
     return not own or not other or own == other
   end

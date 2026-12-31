@@ -1034,6 +1034,7 @@ local IMPORTS = {
     {
       ["p/A.java"] = "package p;\npublic class A {\n  private static int size; public static int size() { return size; }\n  int f(A a) { return a.size + A.size() + size(); }\n}\n",
       ["q/Use.java"] = "package q;\nimport static p.A.size;\nclass Use { int g() { return size() + x().size; } }\n",
+      ["R.java"] = "record R(int size) { int h() { return this.size; } }\n", -- where they are one
     },
     "p/A.java", 2, 21, "rename",
     "A.java:2:21 A.java:2:61 A.java:3:24",
@@ -1043,6 +1044,7 @@ local IMPORTS = {
     {
       ["p/A.java"] = "package p;\npublic class A {\n  private static int size; public static int size() { return size; }\n  int f(A a) { return a.size + A.size() + size(); }\n}\n",
       ["q/Use.java"] = "package q;\nimport static p.A.size;\nclass Use { int g() { return size() + x().size; } }\n",
+      ["R.java"] = "record R(int size) { int h() { return this.size; } }\n", -- where they are one
     },
     "p/A.java", 2, 45, "rename",
     "A.java:2:45 A.java:3:33 A.java:3:42 Use.java:1:18 Use.java:2:29",
