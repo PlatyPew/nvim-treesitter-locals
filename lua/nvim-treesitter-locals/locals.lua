@@ -138,6 +138,7 @@ local STAYS = { var = true, parameter = true, field = true, import = true }
 local MEMBER_NODES = { field_identifier = true, property_identifier = true }
 -- First word of scope node types that own their members (`struct_specifier`, `class_declaration`).
 local OWNERS = langs.set('class struct union enum interface trait impl')
+
 --- A function that tells whether a node type fits one of `patterns`; it remembers the answer for each.
 ---@param patterns string[]
 ---@return fun(node_type: string): boolean

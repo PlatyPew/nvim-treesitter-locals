@@ -181,10 +181,10 @@ local function opens_block(at, source)
   return false
 end
 
---- Rule for the name `node` behind `value` and a `.`: a method when it is called (`x.f()`), else a field, which may
---- have the name of a method. `.` never reaches a module, but variables and fields are often named like one, so
---- only a type name counts (a unit struct, `A.go()`), and `self`: with anything else `recv` is '', which no owner
---- or import is called.
+--- Rule for the name `node` behind `value` and a `.`: a method when it is called (`x.f()`), else a
+--- field, which may have the name of a method. `.` never reaches a module, but variables and fields
+--- are often named like one, so only a type name counts (a unit struct, `A.go()`), and `self`: with
+--- anything else `recv` is '', which no owner or import is called.
 ---@param node TSNode
 ---@param called boolean
 ---@param value TSNode? nil in a broken macro call
