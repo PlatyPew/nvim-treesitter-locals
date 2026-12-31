@@ -3956,6 +3956,13 @@ describe('imports', function()
     assert.matches('^It is not certain what "strip" is here', (await(symbols.rename, open('a.py'), { 3, 4 }, 'zz')))
   end)
 
+  it('refuses to rename what is set in a module from outside the project (Python)', function()
+    project({ ['a.py'] = 'import warnings\ndef f(x): pass\nwarnings.show = f\nwarnings.show()\n' })
+    for row = 2, 3 do
+      assert.matches('^No definition of "show" found', (await(symbols.rename, open('a.py'), { row, 9 }, 'zz')))
+    end
+  end)
+
   it('refuses to give a variable in a format string the name of an argument there (Rust)', function()
     for _, case in ipairs({
       { 'let x = 1; println!("{x} {y}", y = 2);' },

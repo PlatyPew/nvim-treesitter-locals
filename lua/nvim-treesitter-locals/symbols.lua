@@ -549,6 +549,7 @@ end)
 ---@field decl boolean nothing but declarations
 ---@field private? boolean
 ---@field space? string C++: path of the namespace it is in, see `spaces.around`
+---@field foreign? boolean set in a module from outside the project: `warnings.showwarning = f`
 ---@field cpp_only? boolean in a namespace: see `Links:spaceless`
 ---@field split? boolean top-level names: an import that leads elsewhere binds the name too
 ---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
@@ -621,6 +622,7 @@ function Links.new(idx, name, all, pack)
         decl = true,
         private = loc.occ.private or key:find('\3', 1, true) ~= nil or nil,
         space = key:match('\2([^\3]*)'),
+        foreign = foreign,
       }
       self.spaced = self.spaced or group.space ~= nil
       self.groups[key] = group
@@ -3089,7 +3091,10 @@ function M.rename(bufnr, pos, new_name, cb)
           end)
         end)
       end
-    elseif links and next(links.targets) == nil and not renamed_export(idx, locs) or #sym.defs == 0 and not links then
+    elseif links and next(links.targets) == nil and not renamed_export(idx, locs) or #sym.defs == 0 and not links
+      or vim.iter(links and links.targets or {}):any(function(group)
+        return group.foreign
+      end) then
       return cb(('No definition of "%s" found; not renaming'):format(sym.name))
     elseif links and (links.possible or vim.tbl_count(links.targets)) > 1 then
       return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, links.possible or vim.tbl_count(links.targets)))
