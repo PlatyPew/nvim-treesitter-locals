@@ -41,6 +41,7 @@ local M = {}
 ---@field virtual? boolean see tsl.DefRule
 ---@field sets? boolean see tsl.DefRule
 ---@field range? integer[] {start_row, end_row} of the whole declaration, leading comments included
+---@field cols? integer[] {start_col, end_col} of the same; not in the index
 ---@field embed? string see tsl.RefRule
 ---@field given? table<string, true> a name in a format string: the names of arguments, which it cannot be renamed to
 ---@field ns? string the namespace asked for, of a name found without it: `mod` for the `a` of `a::b`,
@@ -154,6 +155,7 @@ local ATTRIBUTES = { attribute_item = true, decorator = true }
 ---@param node TSNode
 ---@param exact? boolean `node` is the declaration already
 ---@return integer[]
+---@return integer[] cols {start_col, end_col}
 local function decl_range(node, exact)
   -- down from the root: every `parent()` would start there again
   local at, decl = not exact and node:tree():root() or nil, node
@@ -165,18 +167,18 @@ local function decl_range(node, exact)
     at = below
   end
   node = decl
-  local sr, _, er, ec = node:range()
+  local sr, sc, er, ec = node:range()
   er = ec == 0 and er > sr and er - 1 or er -- a `#define` ends with its line break
   local prev = node:prev_sibling()
   while prev and (ATTRIBUTES[prev:type()] or prev:type():find('comment')) and select(3, prev:range()) >= sr - 1 do
-    local before, start = prev:prev_sibling(), prev:range()
+    local before, start, start_col = prev:prev_sibling(), prev:range()
     local row, col = (before or prev):end_()
     if before and row == start and col > 0 and not ATTRIBUTES[before:type()] then
       break -- behind other code: `a = 1, -- about a`
     end
-    sr, prev = start, before
+    sr, sc, prev = start, start_col, before
   end
-  return { sr, er }
+  return { sr, er }, { sc, ec }
 end
 
 --- Whether `item` is (inside) the `name`/`declarator` child of the node of the scope it sits in.
@@ -497,7 +499,7 @@ function M.analyze(root, source, lang, part)
     occ.row, occ.col, occ.end_col, occ.sym, occ.given = item.row, item.col, item.end_col, sym, item.given
     if def then
       occ.def, occ.decl, occ.range, occ.private = true, def.decl or nil, def.range, def.private or nil
-      occ.virtual, occ.sets = def.virtual, def.sets
+      occ.virtual, occ.sets, occ.cols = def.virtual, def.sets, def.cols
       -- same-named members can be different things (`M.get` a function, `{ get = 1 }` a field)
       occ.kind = def.kind ~= sym.kind and def.kind or nil
       sym.defs[#sym.defs + 1] = occ
@@ -724,7 +726,7 @@ function M.analyze(root, source, lang, part)
 
     -- a lifted name (`function f`) is declared by the whole scope node it names
     local def = { decl = rule.decl, kind = kind }
-    def.range = decl_range(rule.range or lifted and item.scope.node or item.node, rule.range and true)
+    def.range, def.cols = decl_range(rule.range or lifted and item.scope.node or item.node, rule.range and true)
 
     local is_member = rule.member or rule.member == nil and MEMBER_NODES[item.node:type()]
     if is_member or (bind.member and rule.member ~= false) then
@@ -807,7 +809,8 @@ function M.analyze(root, source, lang, part)
     local function add(sym, reach)
       reach.embed, reach.loose = rule.embed, rule.loose or nil
       if rule.range then
-        reach.range, reach.kind, reach.decl = decl_range(rule.range, true), rule.kind, rule.decl or nil
+        reach.range, reach.cols = decl_range(rule.range, true)
+        reach.kind, reach.decl = rule.kind, rule.decl or nil
       end
       return add_occ(sym, item, nil, reach, rule)
     end

@@ -16,7 +16,8 @@ M.name = 'ts-locals'
 -- capture kind -> LSP SymbolKind
 local KINDS = {
   file = 1, import = 2, namespace = 3, class = 5, type = 5, method = 6, field = 8, enum = 10, interface = 11,
-  ['function'] = 12, var = 13, parameter = 13, label = 13, constant = 14, macro = 14,
+  constructor = 9, ['function'] = 12, var = 13, parameter = 13, label = 13, macro = 14,
+  constant = 22, -- (of an enum)
 }
 
 --- Whether a language server other than ours answers `method` for the buffer.
@@ -94,11 +95,29 @@ end
 ---@param bufnr integer
 ---@return lsp.DocumentSymbol[]
 local function document_symbols(bufnr)
+  local function at(row, col)
+    return row * 2 ^ 32 + col
+  end
+  local decls = {} ---@type { loc: tsl.Location, name: number, first: number, last: number }[]
+  for i, loc in ipairs(symbols.document(bufnr)) do
+    local name, range, cols = at(loc.row, loc.col), loc.range or { loc.row, loc.row }, loc.occ.cols or { loc.col, loc.end_col }
+    decls[i] = { loc = loc, name = name, first = math.min(at(range[1], cols[1]), name), last = math.max(at(range[2], cols[2]), name) }
+  end
+  table.sort(decls, function(a, b)
+    if a.first ~= b.first then
+      return a.first < b.first
+    elseif a.last ~= b.last then
+      return a.last > b.last
+    end
+    return a.name < b.name
+  end)
+
   local top = {}
-  local stack = {} ---@type { last: integer, children: table }[]
-  for _, loc in ipairs(symbols.document(bufnr)) do
-    local first = math.min(loc.range and loc.range[1] or loc.row, loc.row)
-    local last = math.max(loc.range and loc.range[2] or loc.row, loc.row)
+  -- the declarations around a place, each with all the names it declares: `typedef struct { .. } A, *B;`
+  local stack = {} ---@type { first: number, last: number, [integer]: { name: number, item: table } }[]
+  for _, decl in ipairs(decls) do
+    local loc = decl.loc
+    local first, last = math.min(loc.range and loc.range[1] or loc.row, loc.row), math.max(loc.range and loc.range[2] or loc.row, loc.row)
     local last_line = api.nvim_buf_get_lines(bufnr, last, last + 1, false)[1] or ''
     local item = {
       name = loc.name,
@@ -107,12 +126,24 @@ local function document_symbols(bufnr)
       selectionRange = range_of(loc),
       children = {},
     }
-    while #stack > 0 and stack[#stack].last < last do
+    while #stack > 0 and stack[#stack].last < decl.last do
       stack[#stack] = nil
     end
-    table.insert(#stack > 0 and stack[#stack].children or top, item)
-    if last > first then
-      stack[#stack + 1] = { last = last, children = item.children }
+    local same = stack[#stack]
+    same = same and same.first == decl.first and same.last == decl.last and same or nil
+    local around = stack[#stack - (same and 1 or 0)]
+    local owner = around and around[1].item
+    for _, other in ipairs(around or {}) do -- `A struct { .. }; B struct { .. }`: what follows a name is its own
+      owner = other.name < decl.first and other.item or owner
+    end
+    local twice = same and same[#same].item -- `typedef struct Tag { .. } Tag;`
+    if not (twice and twice.name == item.name and twice.kind == item.kind) then
+      table.insert(owner and owner.children or top, item)
+      if not same then
+        same = { first = decl.first, last = decl.last }
+        stack[#stack + 1] = same
+      end
+      same[#same + 1] = { name = decl.name, item = item }
     end
   end
   return top

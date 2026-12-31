@@ -173,6 +173,8 @@ local function rule(node, kind, source)
       return forward(owner) and { ns = 'tag', weak = true, decl = true } or false
     end
     return { ns = 'tag' }
+  elseif otype == 'enumerator' then
+    return { kind = kind, ordered = true }
   elseif otype == 'field_declaration' then
     return { kind = kind, member = true, recv = owner_name(owner, source) }
   elseif kind ~= 'type' and otype:find('parameter_declaration$') then
@@ -230,7 +232,7 @@ return {
   query = [[
     (union_specifier name: (type_identifier) @local.definition.type body: (_))
     (enum_specifier name: (type_identifier) @local.definition.type)
-    (enumerator name: (identifier) @local.definition.var)
+    (enumerator name: (identifier) @local.definition.constant)
     (pointer_declarator declarator: (type_identifier) @local.definition.type)
     (array_declarator declarator: (type_identifier) @local.definition.type)
     (function_declarator declarator: (type_identifier) @local.definition.type)

@@ -732,7 +732,7 @@ function Links:member(file, owner, seen)
   for _, def in ipairs(class and self.groups['\1'] and class.defs or {}) do
     -- an enumerator C++ declares in the scope around its enum
     for _, loc in ipairs(def.range and self.groups['\1'].defs or {}) do
-      if loc.file == path and def.range[1] <= loc.row and loc.row <= def.range[2] and loc.kind == 'var' then
+      if loc.file == path and def.range[1] <= loc.row and loc.row <= def.range[2] and loc.kind == 'constant' then
         return root_of(self.groups['\1'])
       end
     end
@@ -3319,7 +3319,7 @@ function M.hover(bufnr, pos, cb)
   end)
 end
 
---- Definitions worth listing in an outline of the buffer, in source order.
+--- Definitions worth listing in an outline of the buffer, constructors included, in source order.
 ---@param bufnr integer
 ---@return tsl.Location[]
 function M.document(bufnr)
@@ -3331,7 +3331,21 @@ function M.document(bufnr)
     local named = sym.kind ~= 'var' and sym.kind ~= 'import' and sym.kind ~= 'label'
     return sym.vis ~= 'extern' and sym.kind ~= 'parameter' and (named or sym.vis ~= 'local')
   end, analysis.symbols)
-  return sorted(collect({}, index.path(bufnr), bufnr, syms, is_def), '')
+  local locs = collect({}, index.path(bufnr), bufnr, syms, function(occ)
+    -- the declaration of a type parameter is the one its scope belongs to
+    local scope = occ.sym.kind:find('^type') and occ.sym.vis == 'local' and occ.sym.scope
+    if scope and occ.def and (occ.range[1] < scope[1] or occ.range[1] == scope[1] and occ.cols[1] <= scope[2]) then
+      return false
+    end
+    return occ.def or occ.range ~= nil -- (see tsl.RefRule.range)
+  end)
+  for _, loc in ipairs(locs) do
+    if not loc.def then
+      loc.name = (loc.kind == 'destructor' and '~' or '') .. loc.name
+      loc.kind = 'constructor'
+    end
+  end
+  return sorted(locs, '')
 end
 
 local MAX_WORKSPACE_SYMBOLS = 1000
@@ -3346,7 +3360,7 @@ function M.workspace(bufnr, query, cb, dropped)
   local root = index.root(bufnr)
   if not root then
     return cb(vim.tbl_filter(function(loc)
-      return loc.name:lower():find(query, 1, true) ~= nil
+      return loc.def and loc.vis ~= 'local' and loc.name:lower():find(query, 1, true) ~= nil
     end, M.document(bufnr)))
   end
   index.update(root, function(idx)

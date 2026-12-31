@@ -1041,6 +1041,30 @@ describe('workspace', function()
     assert.equals('helper@6:2 leaf@7:4', calls(await(symbols.outgoing_calls, buf, { 5, 11 })))
   end)
 
+  it('nests the outline by declarations, with constructors and the members of a typedef', function()
+    project({
+      ['a.c'] = 'typedef enum { IDLE, BUSY } State;\ntypedef struct Tag {\n  int a;\n} Tag;\ntypedef struct {\n  int b;\n} Pair, *PairPtr;\nint x, y;\n',
+      ['b.cpp'] = 'struct A {\n  A();\n  ~A();\n};\nA::A() {}\n',
+      ['C.java'] = 'class C<T> { int f; C() {} }\n',
+      ['d.go'] = 'package d\n\ntype (\n\tA struct {\n\t\tx int\n\t}\n\tB struct {\n\t\ty int\n\t}\n)\n',
+    })
+    require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
+    local function outline(file)
+      local params = { textDocument = { uri = vim.uri_from_bufnr(open(file)) } }
+      local _, reply = next(vim.lsp.buf_request_sync(0, 'textDocument/documentSymbol', params, 5000))
+      local function show(list)
+        return table.concat(vim.tbl_map(function(item)
+          return item.name .. ':' .. item.kind .. (#item.children > 0 and '(' .. show(item.children) .. ')' or '')
+        end, list), ' ')
+      end
+      return show(reply.result)
+    end
+    assert.equals('State:5(IDLE:22 BUSY:22) Tag:5(a:8) Pair:5(b:8) PairPtr:5 x:13 y:13', outline('a.c'))
+    assert.equals('A:5(A:9 ~A:9) A:9', outline('b.cpp'))
+    assert.equals('C:5(f:8 C:9)', outline('C.java'))
+    assert.equals('A:5(x:8) B:5(y:8)', outline('d.go'))
+  end)
+
   it('credits a call to the function before it when several are on one line', function()
     project({ ['a.js'] = 'function a() {}\nconst h = { open: () => a(), close: () => 1 };\n' })
     local call = await(symbols.incoming_calls, open('a.js'), { 0, 9 })[1]
