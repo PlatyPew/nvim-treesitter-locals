@@ -37,6 +37,11 @@ local function qualified(node)
     node, parent = parent, parent:parent()
   end
   if parent:type() == 'dependent_name' then
+    local lost = node:prev_sibling() -- `MACRO template <typename T> constexpr std::when<T> f() {}`
+    local sep = lost and lost:type() == 'ERROR' and lost:child(lost:child_count() - 1)
+    if sep and sep:type() == '::' then
+      return true, sep:prev_sibling()
+    end
     node, parent = parent, parent:parent() -- `X::template f<int>`
   end
   local ptype = parent:type()

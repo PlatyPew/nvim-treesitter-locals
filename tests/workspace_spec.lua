@@ -492,6 +492,7 @@ local IMPORTS = {
     {
       ["a.h"] = "namespace lib {\ntemplate <bool B> using when = std::when<B>;\nlib::when<1> a;\nvoid f(std::when<1> b);\n}\n",
       ["b.cpp"] = "#include \"a.h\"\nnamespace std { template <> struct hash<int> {}; }\nstd::when<1> c;\nlib::when<1> d;\n",
+      ["m.h"] = "namespace lib {\nMACRO_BEGIN\ntemplate <typename To>\nconstexpr std::when<!std::ref<To>>\ncast(To to) { return to; }\n}\n",
     },
     "a.h", 1, 24, "references",
     "a.h:1:24 a.h:2:5 b.cpp:3:5",
