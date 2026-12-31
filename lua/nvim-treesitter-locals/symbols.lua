@@ -1146,6 +1146,10 @@ function Links:reached(loc, add, found, import_id)
   end
   if occ.at == 'lit' then
     return 'none', 'literal'
+  elseif recv == 'std' and idx.files[file].lang == 'cpp' and not vim.iter(pairs(self.groups)):any(function(_, group)
+    return group.owner == recv
+  end) then
+    return 'none', 'free\0' .. recv -- whoever else has one of that name, and what else the project adds to `std`
   end
   for _, i in ipairs(occ.via or {}) do
     local places, ext = locate(idx, file, i)

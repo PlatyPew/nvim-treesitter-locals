@@ -488,6 +488,15 @@ local IMPORTS = {
     "atom.rs:0:11 mod.rs:1:25 u.rs:2:21",
   },
   {
+    "cpp: `std::x` is no x of another namespace, in a project that adds to `std`, too",
+    {
+      ["a.h"] = "namespace lib {\ntemplate <bool B> using when = std::when<B>;\nlib::when<1> a;\nvoid f(std::when<1> b);\n}\n",
+      ["b.cpp"] = "#include \"a.h\"\nnamespace std { template <> struct hash<int> {}; }\nstd::when<1> c;\nlib::when<1> d;\n",
+    },
+    "a.h", 1, 24, "references",
+    "a.h:1:24 a.h:2:5 b.cpp:3:5",
+  },
+  {
     "typescript: members of an interface merged with a namespace are found on values",
     {
       ["a.ts"] = "export namespace Uri { export function parse(s: string) {} }\nexport interface Uri { path(): string; }\n",
