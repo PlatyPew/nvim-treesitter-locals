@@ -3687,16 +3687,23 @@ function M.type_definition(bufnr, pos, cb)
     local of, meant
     local busy = {} ---@type table<tsl.Occ, true> what is being looked at: `x = x.y`
 
-    --- What `node` of `src` means there: definitions that are certain.
-    function meant(src, node)
-      local row, col = node:start()
-      local lang, text = src.analysis.lang, vim.treesitter.get_node_text(node, src.text)
-      local at = src.analysis:at(row, col)
-      if not at then
+    --- What `node` of `src` means there (or the occurrence `at`): definitions that are certain. And whether it
+    --- also names a function: C++ `stat()`, next to `struct stat`.
+    function meant(src, node, at)
+      local lang = src.analysis.lang
+      at = at or src.analysis:at((node:start()), (select(2, node:start())))
+      if not at and node:type() == 'string' then -- `x: "User | None"`
+        local text, out = vim.treesitter.get_node_text(node, src.text), {}
+        local plain = not text:find('Callable') and not text:find('Annotated') and text:match('^["\']([%w_%s|,%[%]]+)["\']$')
+        for word in (plain or ''):gmatch('[%w_]+') do
+          local def = ((src.analysis.top.syms[word] or {})[1] or { defs = {} }).defs[1]
+          vim.list_extend(out, def and meant(src, node, def) or {})
+        end
+        return out
+      elseif not at then
         local stands_for = langs.get(lang).stands_for
         local to = stands_for and stands_for(node, src.text)
         at = to and src.analysis:at(to[1], to[2])
-          or node:type() == 'string' and ((src.analysis.top.syms[text:sub(2, -2)] or {})[1] or { defs = {} }).defs[1] -- (`x: "User"`)
       end
       if not at then
         return {}
@@ -3751,7 +3758,9 @@ function M.type_definition(bufnr, pos, cb)
         local bodies = loc.occ and body_of(idx, loc, src.file) or {}
         vim.list_extend(out, #bodies > 0 and bodies or { loc })
       end
-      return out
+      return out, vim.iter(locs):any(function(loc)
+        return is_function(loc.kind)
+      end)
     end
 
     --- The types that the names in `node` stand for.
@@ -3799,13 +3808,14 @@ function M.type_definition(bufnr, pos, cb)
         local made, found = typed.made(written.value, src.text), {}
         if made.type then
           found = types(src, made.type)
-        elseif made.class then
-          for _, def in ipairs(meant(src, made.class)) do
+        elseif made.class and not (made.called and langs.group(lang) == 'ecma') then -- (no class is called without `new`)
+          local defs, call = meant(src, made.class)
+          for _, def in ipairs(defs) do
             local result = made.path and is_function(def.kind) and (lang == 'rust' or lang == 'zig') and result_of(source(def.file), node_of(def)).type
-            if is_type(def) then
+            if is_type(def) and not call then
               found[#found + 1] = def
             elseif result then -- `User::new()`
-              local name = vim.treesitter.get_node_text(result, source(def.file).text):gsub('^!', ''):gsub('<.*', '')
+              local name = vim.treesitter.get_node_text(result, source(def.file).text):gsub('^.*[!*]', ''):gsub('<.*', '')
               found = (name == 'Self' or name == '@This()' or name == def.recv) and types(src, made.path) or found
             end
           end

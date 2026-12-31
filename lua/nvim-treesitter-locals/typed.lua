@@ -23,7 +23,7 @@ local DECLARED = set('declarator name pattern left property attribute')
 local BEHIND = set('spread_parameter catch_formal_parameter instanceof_expression type_pattern record_pattern_component')
 local VALUE = { assignment = 'right', assignment_expression = 'right', short_var_declaration = 'right' }
 for holder in pairs(set('variable_declarator init_declarator var_spec const_spec let_declaration const_item static_item'
-  .. ' public_field_definition field_definition named_expression resource')) do
+  .. ' public_field_definition field_definition named_expression resource required_parameter')) do
   VALUE[holder] = 'value'
 end
 local INFERRED = set('auto var') -- a word in the place of the type
@@ -168,6 +168,7 @@ local EMPTY = set('none null undefined')
 ---@class tsl.Made
 ---@field type? TSNode
 ---@field class? TSNode what is called, which makes an object if it is a class
+---@field called? true without a `new`
 ---@field path? TSNode what stands in front of that: `User` of `User::new()`
 ---@field name? TSNode another variable
 ---@field empty? boolean
@@ -194,7 +195,7 @@ function M.made(node, source)
     return { type = node:field('type')[1], class = M.names(node:field('constructor')[1], source)[1] }
   elseif ntype == 'call' or ntype == 'call_expression' then
     local called = node:field('function')[1]
-    return { class = M.names(called, source)[1], path = called and (called:field('path')[1] or called:field('object')[1]) }
+    return { called = true, class = M.names(called, source)[1], path = called and (called:field('path')[1] or called:field('object')[1]) }
   end
   return {}
 end
