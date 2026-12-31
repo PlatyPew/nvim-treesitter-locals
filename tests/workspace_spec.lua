@@ -120,6 +120,15 @@ local IMPORTS = {
     "a.py:0:4 b.py:0:4",
   },
   {
+    "python: a dunder attribute set through a variable is none of the one class that has it as well",
+    {
+      ["a.py"] = "class C:\n    __signature__ = 1\n",
+      ["b.py"] = "def f(c):\n    c.__signature__ = 2\n",
+    },
+    "b.py", 1, 6, "definition",
+    "b.py:1:6",
+  },
+  {
     "python: an import is a usage, even the only one, and a definition is not",
     {
       ["a.py"] = "def f(): pass\n",
