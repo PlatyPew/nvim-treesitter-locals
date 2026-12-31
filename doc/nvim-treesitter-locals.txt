@@ -308,6 +308,8 @@ Keys of the `keymaps` option. Each maps a key of your choice, buffer-locally:
   `goto_implementation_ts`   Go to implementation (treesitter only)
   `list_usages`              List all usages, definitions excluded. This is what
                            `goto_implementation` did in earlier versions
+  `list_importers`           List the places in the project that import the
+                           current file (treesitter only; needs `cross_file`)
   `find_references_xref`     List all occurrences, definitions included (LSP,
                            treesitter fallback)
   `find_references_xref_ts`  List all occurrences (treesitter only)
@@ -428,6 +430,11 @@ leaves them alone and tells you how many.
   The name of a package of the project leads to the `source`, `types`,
   `module` or `main` of its package.json that is there, else to `index` or
   `src/index`; when a file moves, imports by such a name are left alone.
+- The importers of a file are the imports that certainly lead to it. Left out
+  are those that may mean a library or another file as well: `import json`
+  where Python would not look in the folder of your json.py, `use log::info`
+  outside of the module that has log.rs, `#include <x.h>` for an x.h that is
+  in no folder called `include`.
 - Call hierarchy groups references by the function they sit in. Every use of
   a function counts, not only calls. Of a class in C++, Java, JavaScript,
   Python and TypeScript only the places that make an object of it do.
@@ -513,6 +520,11 @@ navigation.goto_implementation_ts({bufnr})
 navigation.list_usages({bufnr})
     List all usages, imports included, definitions excluded.
 
+navigation.list_importers({bufnr})       *nvim-treesitter-locals.list_importers()*
+    List the imports in the project that lead to the file of the buffer. Needs
+    `cross_file`. In Go, those of its package; in Java, wildcard imports of its
+    package too. References on the path of an import list the same.
+
 xref.find_references({bufnr})
     List all occurrences, definitions included: a language server when one is
     attached, treesitter otherwise.
@@ -547,6 +559,7 @@ functions take a callback as last argument; {pos} is `{row, col}`, 0-based:
     incoming_calls(bufnr, pos, cb)   outgoing_calls(bufnr, pos, cb)
     highlights(bufnr, pos)           document(bufnr)
     prepare_rename(bufnr, pos)       module_at(bufnr, pos, cb)
+    importers(bufnr, cb)
     rename_module(bufnr, pos, new_name, cb)
 
 `usages` are the references without the definitions, imports included.

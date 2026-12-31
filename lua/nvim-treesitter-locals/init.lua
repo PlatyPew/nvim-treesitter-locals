@@ -27,6 +27,7 @@ local M = {}
 ---@field goto_implementation? string|false Go to subtypes or overriding methods, else to the body (LSP -> treesitter fallback)
 ---@field goto_implementation_ts? string|false Go to subtypes or overriding methods, else to the body (treesitter only)
 ---@field list_usages? string|false List all usages, definitions excluded
+---@field list_importers? string|false List the imports of the current file in the project (needs cross_file)
 ---@field find_references_xref? string|false List all occurrences, definitions included (LSP -> treesitter fallback)
 ---@field find_references_xref_ts? string|false List all occurrences (treesitter only)
 
@@ -56,6 +57,7 @@ local keymap_actions = {
   goto_implementation = { 'navigation', 'goto_implementation', 'Go to implementation' },
   goto_implementation_ts = { 'navigation', 'goto_implementation_ts', 'Go to implementation (treesitter)' },
   list_usages = { 'navigation', 'list_usages', 'List usages' },
+  list_importers = { 'navigation', 'list_importers', 'List importers' },
   find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },
   find_references_xref_ts = { 'xref', 'find_references_ts', 'Find references (treesitter)' },
 }

@@ -2295,6 +2295,116 @@ describe('imports', function()
     }, 'a.py', 1, 8))
   end)
 
+  it('lists what imports the file, and nothing that only looks like it', function()
+    local function importers(files, file)
+      project(files)
+      return fmt(await(symbols.importers, open(file)))
+    end
+    local py = {
+      ['pkg/__init__.py'] = 'def shape(): pass\n',
+      ['pkg/util.py'] = '',
+      ['pkg/shape.py'] = '',
+      ['pkg/json.py'] = '',
+      ['pkg/a.py'] = 'import json\nfrom . import util, shape\n',
+      ['pkg/sub/b.py'] = 'from ..util import x, y\nfrom .. import util\n',
+      ['main.py'] = 'import json, os, pkg.util\nfrom pkg import util as u\nfrom pkg.shape import z\n',
+    }
+    local java = {
+      ['src/p/A.java'] = 'package p;\nclass A { B b; p.B c; }\n',
+      ['src/p/B.java'] = 'package p;\npublic class B { public static int N; public static class In {} }\n',
+      ['src/q/C.java'] = 'package q;\nimport p.B;\nimport p.*;\nimport static p.B.N;\nimport java.util.List;\nclass C {}\n',
+      ['src/q/D.java'] = 'package q;\nimport p.A;\nimport p.B.In;\nclass D {}\n',
+    }
+    local go = {
+      ['go.mod'] = 'module example.com/top\n',
+      ['top.go'] = 'package top\n',
+      ['geo/a.go'] = 'package geo\n',
+      ['geo/a_test.go'] = 'package geo_test\nimport "example.com/top/geo"\n',
+      ['cmd/main.go'] = 'package main\nimport (\n\t"fmt"\n\tg "example.com/top/geo"\n\t"example.com/top"\n\t"other.com/geo"\n)\n',
+    }
+    local rust = {
+      ['Cargo.toml'] = '[package]\nname = "my-app"\n',
+      ['src/lib.rs'] = 'pub mod geo;\nmod log;\nuse geo::Shape;\n',
+      ['src/geo.rs'] = 'pub struct Shape;\nmod tests { use super::*; }\n',
+      ['src/log.rs'] = 'use crate::geo::{self, Shape};\nuse crate::Top;\nmod tests { use super::*; }\n',
+      ['src/x.rs'] = 'use log::info;\nuse crate::{geo, log};\nuse super::Top;\n',
+      ['tests/t.rs'] = 'use my_app::geo::Shape;\nuse my_app::Top;\n',
+    }
+    local ts = {
+      ['tsconfig.json'] = '{ "compilerOptions": { "paths": { "#ui": ["./ui/index.ts"] } } }',
+      ['package.json'] = '{ "name": "root" }',
+      ['ui/package.json'] = '{ "name": "@me/kit", "main": "index.ts" }',
+      ['ui/index.ts'] = "export * from './b';\n",
+      ['ui/b.ts'] = "import { c } from '.';\nexport const b = 1;\n",
+      ['react.ts'] = 'export const r = 1;\n',
+      ['app.tsx'] = "import R from 'react';\nimport { b } from './ui';\nimport u from '#ui';\nimport k from '@me/kit';\nconst l = require('./ui/b');\nconst m = import('./ui/index.js');\n",
+    }
+    local lua = {
+      ['lua/a/init.lua'] = 'return {}\n',
+      ['lua/a/socket.lua'] = 'return {}\n',
+      ['lua/a/b.lua'] = "local s = require('socket')\nlocal t = require('a.socket').x\npcall(require, 'a')\n",
+      ['init.lua'] = "require('a').setup()\nrequire('a.init')\nlocal a = require('a').socket\n",
+    }
+    local c = {
+      ['include/lib/s.h'] = '',
+      ['src/string.h'] = '',
+      ['src/s.h'] = '',
+      ['src/a.c'] = '#include <string.h>\n#include <lib/s.h>\n#include "s.h"\n#include "string.h"\n',
+    }
+    for _, case in ipairs({
+      { py, 'pkg/util.py', 'a.py:1:14 b.py:0:5 b.py:1:15 main.py:0:17 main.py:1:24' },
+      { py, 'pkg/shape.py', 'main.py:2:5' },
+      { py, 'pkg/json.py', '' },
+      { py, 'pkg/__init__.py', 'a.py:1:5 b.py:1:5 main.py:0:17 main.py:1:5' },
+      { java, 'src/p/B.java', 'C.java:1:7 C.java:2:7 C.java:3:14 D.java:2:7' },
+      { go, 'geo/a.go', 'a_test.go:1:8 main.go:3:4' },
+      { go, 'top.go', 'main.go:4:2' },
+      { rust, 'src/geo.rs', 'lib.rs:0:8 lib.rs:2:4 log.rs:0:4 t.rs:0:4 x.rs:1:12' },
+      { rust, 'src/log.rs', 'lib.rs:1:4 x.rs:1:17' },
+      { rust, 'src/lib.rs', 'log.rs:1:4 t.rs:1:4 x.rs:2:4' },
+      { ts, 'ui/index.ts', 'app.tsx:1:18 app.tsx:2:14 app.tsx:3:14 app.tsx:5:17 b.ts:0:18' },
+      { ts, 'ui/b.ts', 'app.tsx:4:18 index.ts:0:14' },
+      { ts, 'react.ts', '' },
+      { lua, 'lua/a/socket.lua', 'b.lua:1:19' },
+      { lua, 'lua/a/init.lua', 'b.lua:2:16 init.lua:0:9 init.lua:1:9 init.lua:2:19' },
+      { c, 'include/lib/s.h', 'a.c:1:9' },
+      { c, 'src/s.h', 'a.c:2:9' },
+      { c, 'src/string.h', 'a.c:3:9' },
+      { { ['l.zig'] = '', ['m.zig'] = 'const l = @import("l.zig");\nconst std = @import("std");\nconst T = l.T;\n' }, 'l.zig', 'm.zig:0:19' },
+    }) do
+      assert.equals(case[2] .. ': ' .. case[3], case[2] .. ': ' .. importers(case[1], case[2]))
+    end
+    project(go)
+    assert.equals('a_test.go:1:8 main.go:3:4', fmt(await(symbols.references, open('cmd/main.go'), { 3, 12 })))
+  end)
+
+  it('lists importers with a key and at the path of an import, and says why there are none', function()
+    local list = require('nvim-treesitter-locals.navigation').list_importers
+    local told, notify = nil, vim.notify
+    vim.notify = function(msg)
+      told = msg:match(': (.*)')
+    end
+    local function run(file)
+      told = nil
+      list(open(file))
+      vim.wait(2000, function()
+        return told ~= nil or vim.fn.getqflist({ title = 0 }).title == 'Importers' or vim.fs.basename(vim.api.nvim_buf_get_name(0)) ~= file
+      end)
+      return told
+    end
+    project({ ['a.lua'] = '', ['b.lua'] = "require('a')\n", ['c.lua'] = "require('a')\nrequire('b')\n" })
+    assert.is_truthy(run('c.lua'):find('^nothing imports .*c%.lua$'))
+    run('b.lua')
+    assert.equals('c.lua', vim.fs.basename(vim.api.nvim_buf_get_name(0)))
+    assert.same({ 2, 9 }, vim.api.nvim_win_get_cursor(0))
+    assert.equals('b.lua:0:9 c.lua:0:9', fmt(await(symbols.references, open('c.lua'), { 0, 10 })))
+    run('a.lua')
+    assert.equals(2, #vim.fn.getqflist())
+    require('nvim-treesitter-locals').setup({})
+    assert.equals('listing importers needs `cross_file` and a project', run('b.lua'))
+    vim.notify = notify
+  end)
+
   it('goes to the body when nothing implements the symbol', function()
     local function implementation(files, file, row, col)
       project(files)

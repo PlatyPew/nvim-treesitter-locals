@@ -52,6 +52,18 @@ function M.list_usages(bufnr)
   end)
 end
 
+--- List the imports of the buffer's file in the project. Needs `cross_file`.
+---@param bufnr? integer
+function M.list_importers(bufnr)
+  bufnr = resolve(bufnr)
+  symbols.importers(bufnr, function(locs, err)
+    if err then
+      return ui.warn(err)
+    end
+    ui.show(locs, 'Importers', 'nothing imports ' .. ui.short(api.nvim_buf_get_name(bufnr)))
+  end)
+end
+
 --- Jump `step` occurrences forward (or backward) in the buffer, times the count, wrapping around.
 local function goto_usage(bufnr, step)
   bufnr = resolve(bufnr)

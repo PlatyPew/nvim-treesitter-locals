@@ -1411,6 +1411,7 @@ local function package_of(index, dir, name)
   at = at or next(found, next(found)) == nil and next(found) or ''
   return found[at], at
 end
+M.package_of = package_of
 
 --- First match of `pattern` in the manifest `name` nearest above `dir`, and the directory it is in.
 ---@return string? match, string? dir

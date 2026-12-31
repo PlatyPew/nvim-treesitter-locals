@@ -44,6 +44,7 @@ No keys are set by default. Give any of these a key in `keymaps`:
 | `smart_rename` *         | Rename                                                          |
 | `goto_implementation` *  | Go to subtypes or overriding methods, else to the body          |
 | `list_usages`            | List all usages, without definitions                            |
+| `list_importers`         | List what imports the current file (needs `cross_file`)         |
 | `find_references_xref` * | List all usages and definitions                                 |
 
 \* Uses a language server when one that supports it is attached, Treesitter otherwise. Add `_ts` to the name (`goto_definition_ts`) to always use Treesitter.

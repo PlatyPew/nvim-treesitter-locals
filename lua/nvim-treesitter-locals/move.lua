@@ -837,6 +837,138 @@ function M.target(idx, from, path)
   return certain and file or nil
 end
 
+local CRATE = { ['lib.rs'] = true, ['main.rs'] = true }
+
+--- The imports that certainly lead to `file`, or to its package in Go.
+---@param idx tsl.Index
+---@param file string
+---@return tsl.Location[] unsorted, may hold one twice
+function M.importers(idx, file)
+  local group, root, dir = langs.group(idx.files[file].lang), idx.root, dirname(file)
+  local name, base = index.module_name(file), basename(file)
+  local out, by_dir, packages = {}, {}, nil
+  local go_mod = group == 'go' and uv.fs_stat(dir .. '/go.mod') ~= nil
+  if group == 'go' and base:find('_test%.go$') then
+    return out
+  end
+
+  --- Whether `path`, found by nothing but its end, is a path from a folder that such imports start at.
+  local function starts_right(from, path)
+    local start
+    for _, at in ipairs({ stem(file), dir }) do
+      local tail = '/' .. path:gsub('%.', '/')
+      start = start or (at == stem(file) or basename(stem(file)) == DIR_FILE[group]) and vim.endswith(at, tail) and at:sub(1, -#tail - 1)
+    end
+    if not start then
+      return false
+    elseif group == 'lua' and lua_dir(root, file) then
+      return basename(start) == 'lua'
+    elseif path:find('[./]') then
+      return true
+    end
+    -- one word may be a library as well (`import json`)
+    packages = packages or group == 'python' and python_packages(root, idx.files, mapper({})) or {}
+    return (start == root .. '/src' or inside(start, from)) and not packages[start]
+  end
+
+  --- Whether `path` certainly leads to `file`, and whether to all of it, not to a name in there.
+  local function leads(from, path)
+    local files, rest = index.resolve_path(idx, from, path)
+    if not files[file] then
+      return false, false
+    elseif group == 'go' then
+      return path:find('/') ~= nil or go_mod, true
+    elseif group == 'java' then -- (the files of a folder that use a name are not the ones that define it)
+      return #rest == 0 or ('.' .. path .. '.'):find('.' .. name .. '.', 1, true) ~= nil, #rest == 0
+    elseif group == 'ecma' then
+      local package = path:match('^@[^/]+/[^/]+') or path:match('^[^/]+')
+      return guess(idx, from, path)[file] or index.package_of(idx, dirname(from), package) ~= nil, true
+    elseif group == 'rust' then
+      local first, _, parts = path:match('^[%w_]+'), path:gsub('[%w_]+', '')
+      local function below(start) -- (else it is the module `start` that was found)
+        local found, left = index.resolve_path(idx, from, start .. '::' .. path)
+        return found[file] and #left < parts
+      end
+      -- `use log::info` is the crate, for a log.rs that is not a module of this one
+      local rooted = first == 'crate' or first == 'self' or first == 'super'
+      return rooted or below('self') or not below('super') and not below('crate'), #rest == 0
+    end
+    return guess(idx, from, path)[file] and (path:find('^%.') ~= nil or starts_right(from, path)), true
+  end
+
+  --- Whether the package `init` has a `name` of its own, that is not the module `file`.
+  local function hidden(init, name_)
+    return vim.iter(index.at(idx, init, name_) or {}):any(function(sym)
+      return sym.vis ~= 'member' and not sym.scope and vim.iter(sym.defs):any(function(def)
+        local import = idx.files[init].imports[def.imp]
+        local item = import and item_of(import)
+        return not import or not (leads(init, item and join(import.path, item) or import.path))
+      end)
+    end)
+  end
+
+  --- `leads`, asked once for all files of a folder.
+  local function leads_from_dir(from, path)
+    local key = dirname(from) .. '\0' .. path
+    if by_dir[key] == nil then
+      by_dir[key] = leads(from, path) or false
+    end
+    return by_dir[key]
+  end
+
+  --- Whether a path is worth a look: to resolve all of a large project takes long.
+  local function may_lead(from, path, item)
+    if path:find(name, 1, true) or path:find(stem(base), 1, true) or item == name then
+      return true
+    elseif group == 'rust' then
+      -- what starts in another module does not lead to the root of the crate
+      local start = path:match('^[%w_]+::[%w_]+') or path
+      return path:find('super', 1, true) ~= nil or CRATE[base] and (CRATE[basename(from)] or leads_from_dir(from, start))
+    elseif group == 'ecma' then
+      return not path:find('^%.') or path:find('[^./]') == nil
+    end
+    return path:find('^%.+$') ~= nil or go_mod or path:find(basename(dir), 1, true) ~= nil
+  end
+
+  for from, entry in pairs(idx.files) do
+    for _, import in ipairs(from ~= file and langs.group(entry.lang) == group and entry.imports or {}) do
+      local pos, path, item = import.path_pos, import.path, item_of(import)
+      if DIR_FILE[group] then
+        path = M.written(group, import)
+      end
+      local found, at = false, pos
+      if not pos or not path then -- nothing
+      elseif DIR_FILE[group] == '' then
+        found = vim.endswith(path, base) and M.target(idx, from, path) == file
+      elseif may_lead(from, path, item) then
+        if group == 'rust' then
+          local whole
+          found, whole = leads(from, item and path .. '::' .. item or path)
+          at = item and whole and import.pos or pos
+        elseif path:find(name, 1, true) or path:find('^%.') then
+          found = leads(from, path)
+        else
+          found = leads_from_dir(from, path)
+        end
+        if not found and group == 'python' and item == name and leads(from, join(path, item)) then
+          found, at = not vim.iter(pairs(index.resolve(idx, from, path))):any(function(init)
+            return hidden(init, item)
+          end), import.pos
+        end
+      end
+      -- the index does not tell `package a.b;` and `a.b.C` in the code from imports
+      if found and group == 'java' then
+        local line = symbols.read_lines(from, nil, pos[1], pos[1])[1] or ''
+        found = line:sub(1, pos[2]):find('%f[%w]import%s+%l*%s*$') ~= nil
+      end
+      if found then
+        out[#out + 1] = { file = from, row = at[1], col = at[2], end_col = at[3], name = name, kind = 'import', vis = 'extern' }
+      end
+    end
+  end
+  return out
+end
+
 --- Whether an import that is not edited means a moved file only since the move, or something that a
 --- moved file hid: `import aid.x` finds no aid/x.py once there is an aid.py.
 ---@param mv tsl.Mover

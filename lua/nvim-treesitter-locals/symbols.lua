@@ -1710,12 +1710,13 @@ end
 ---@param analysis tsl.Analysis?
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
-local function imported_file(bufnr, analysis, pos, cb)
+---@param look? fun(idx: tsl.Index, file: string, i: integer, module: true): tsl.Location[] gives what to list instead
+local function imported_file(bufnr, analysis, pos, cb, look)
   for i, import in ipairs(analysis and analysis.imports or {}) do
     local at = import.path_pos
     if at and at[1] == pos[1] and at[2] <= pos[2] and pos[2] <= at[3] then
       return with_index(bufnr, analysis, function(idx)
-        cb(follow(idx, index.path(bufnr), i, true))
+        cb((look or follow)(idx, index.path(bufnr), i, true))
       end)
     end
   end
@@ -2131,12 +2132,48 @@ local function with_aliases(locs, idx, links, far)
   return locs, lost
 end
 
---- Every occurrence of the symbol under `pos`, definitions included (`loc.def`).
+--- The imports in the project of the file that import number `i` of `file` certainly leads to.
+local function imports_like(idx, file, i)
+  local import = idx.files[file].imports[i]
+  -- (the files of a package in Go have the same importers, but for its tests, which have none)
+  local files = vim.tbl_filter(function(path)
+    return not path:find('_test%.go$')
+  end, vim.tbl_keys(index.resolve(idx, file, import.path)))
+  local target = (#files == 1 or pack_of(idx, file).dir_package) and files[1]
+  local locs = target and require('nvim-treesitter-locals.move').importers(idx, target) or {}
+  local certain = vim.iter(locs):any(function(loc)
+    return loc.file == file and loc.row == import.path_pos[1] and loc.col == import.path_pos[2]
+  end)
+  return certain and sorted(locs, file) or {}
+end
+
+--- The imports of the buffer's file in the project, or why they cannot be told.
+---@param bufnr integer
+---@param cb fun(locs?: tsl.Location[], err?: string)
+function M.importers(bufnr, cb)
+  local root, file = index.root(bufnr), index.path(bufnr)
+  if not root then
+    return cb(nil, 'listing importers needs `cross_file` and a project')
+  end
+  index.update(root, function(idx)
+    local entry = idx.files[file]
+    if not entry or not langs.get(entry.lang).imports then
+      return cb(nil, 'not known what imports a file like this one')
+    end
+    cb(sorted(require('nvim-treesitter-locals.move').importers(idx, file), file))
+  end)
+end
+
+--- Every occurrence of the symbol under `pos`, definitions included (`loc.def`). On the path of an
+--- import, the imports of that file.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.references(bufnr, pos, cb)
-  linked(bufnr, pos, function(occ, _, locs, idx, links)
+  linked(bufnr, pos, function(occ, analysis, locs, idx, links)
+    if not occ then
+      return imported_file(bufnr, analysis, pos, cb, imports_like)
+    end
     local file = index.path(bufnr)
     locs = with_aliases(locs or {}, idx, links, true)
     -- the name of an import, or one exported again: also what it stands for, and the other uses of that

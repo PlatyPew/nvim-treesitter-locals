@@ -32,9 +32,10 @@ end
 --- Jump to the only location, or list several in Snacks.picker (when installed) or quickfix.
 ---@param locs tsl.Location[]
 ---@param title string
-function M.show(locs, title)
+---@param none? string what to say when there is none
+function M.show(locs, title, none)
   if #locs == 0 then
-    return vim.notify('nvim-treesitter-locals: nothing found', vim.log.levels.INFO)
+    return vim.notify('nvim-treesitter-locals: ' .. (none or 'nothing found'), vim.log.levels.INFO)
   elseif #locs == 1 then
     return M.jump(locs[1], true)
   end
