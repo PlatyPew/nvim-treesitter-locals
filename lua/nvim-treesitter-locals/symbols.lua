@@ -2187,7 +2187,20 @@ local function captures(analysis, locs, sym, new_name)
       end
     end
   end
+  local bare = analysis.lang == 'zig' or analysis.lang == 'cpp' -- a container's names hide or clash with those around it
   for _, other in ipairs(analysis.symbols) do
+    for _, def in ipairs(bare and other.name == new_name and other.vis == 'member' and not scope and other.defs or {}) do
+      for _, owner in ipairs((analysis.lang ~= 'zig' or (def.kind or other.kind) ~= 'field') and analysis.symbols or {}) do
+        for _, at in ipairs(owner.name == def.recv and owner.defs or {}) do
+          local body = at.range and at.cols and { scope = { at.range[1], at.cols[1], at.range[2], at.cols[2] } }
+          if body and in_scope(body, def.row, def.col) and vim.iter(locs):any(function(loc)
+            return not loc.def and in_scope(body, loc.row, loc.col)
+          end) then
+            return true
+          end
+        end
+      end
+    end
     if other.name == new_name and (not other.ns or other.ns == (sym and sym.ns)) then
       local inner = other.scope and not (scope and scope[1] == other.scope[1] and scope[2] == other.scope[2])
         and in_scope(sym or {}, other.scope[1], other.scope[2])

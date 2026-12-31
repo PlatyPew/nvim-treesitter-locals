@@ -2617,6 +2617,26 @@ describe('imports', function()
     end
   end)
 
+  it('refuses a name that a container with uses in it declares (Zig, C++)', function()
+    project({
+      ['l.zig'] = 'pub const Node = u8;\n',
+      ['m.zig'] = 'const l = @import("l.zig");\nconst Node = l.Node;\nconst T = struct { pub const item = u8; root: Node, field: u8 };\nconst item2 = T.item;\n',
+      ['a.cpp'] = 'struct Node {};\nstruct T { int item; Node *n; };\nstruct U { int other; };\nNode *g;\n',
+    })
+    for _, case in ipairs({
+      { 'l.zig', 0, 10, 'item', '"item" is already used in the same scope in ' },
+      { 'm.zig', 1, 6, 'item', '"item" is already used in the same scope' },
+      { 'm.zig', 1, 6, 'field' }, -- only reached through an object
+      { 'm.zig', 2, 6, 'item' }, -- not used in there
+      { 'a.cpp', 0, 7, 'item', '"item" is already used in the same scope' },
+      { 'a.cpp', 0, 7, 'other' },
+    }) do
+      local file, row, col, name, expected = unpack(case)
+      local err = await(symbols.rename, open(file), { row, col }, name)
+      assert.equals(expected, err and err:sub(1, #(expected or err)), vim.inspect(case))
+    end
+  end)
+
   it('gives no name of Go that other packages use one they cannot see', function()
     project({
       ['go.mod'] = 'module ex.com/m\n',
