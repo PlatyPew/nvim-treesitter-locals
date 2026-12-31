@@ -72,9 +72,10 @@ end
 ---@param lang string
 function M.wanted(lang)
   local config = require('nvim-treesitter-locals').get_config()
-  return config.parsers or vim.iter(config.ensure_installed):any(function(name)
-    return language.get_lang(name) == lang
-  end)
+  return config.parsers
+    or vim.iter(config.ensure_installed):any(function(name)
+      return language.get_lang(name) == lang
+    end)
 end
 
 --- Whether the lock file has the language and no parser is installed or loaded.
@@ -94,7 +95,12 @@ local function stored(lang)
   local target = platform()
   local hash = target and vim.tbl_get(lock, 'sha256', target, lang)
   if hash then
-    return ('%s/nvim-treesitter-locals/parsers/%s-%s.so'):format(vim.fn.stdpath('data'), hash:sub(1, 12), lang), hash
+    return ('%s/nvim-treesitter-locals/parsers/%s-%s.so'):format(
+      vim.fn.stdpath('data'),
+      hash:sub(1, 12),
+      lang
+    ),
+      hash
   end
 end
 
@@ -146,7 +152,10 @@ local function get(lang, file, hash, done)
   local function fail(reason)
     uv.fs_unlink(part)
     waiting[lang] = false
-    vim.notify(('nvim-treesitter-locals: no %s parser: %s'):format(lang, reason), vim.log.levels.WARN)
+    vim.notify(
+      ('nvim-treesitter-locals: no %s parser: %s'):format(lang, reason),
+      vim.log.levels.WARN
+    )
   end
 
   local function load()
@@ -169,10 +178,21 @@ local function get(lang, file, hash, done)
 
   local function download()
     run({
-      'curl', '--disable', -- no .curlrc
-      '--silent', '--show-error', '--fail', '--location', '--proto', '=https',
-      '--connect-timeout', '15', '--max-time', '300',
-      '--create-dirs', '--output', part,
+      'curl',
+      '--disable', -- no .curlrc
+      '--silent',
+      '--show-error',
+      '--fail',
+      '--location',
+      '--proto',
+      '=https',
+      '--connect-timeout',
+      '15',
+      '--max-time',
+      '300',
+      '--create-dirs',
+      '--output',
+      part,
       URL:format(lock.release, lang, platform()),
     }, function(res)
       if res.code ~= 0 then

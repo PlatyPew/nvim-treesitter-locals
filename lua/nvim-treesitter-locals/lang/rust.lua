@@ -2,19 +2,40 @@ local langs = require('nvim-treesitter-locals.lang')
 local is_field = langs.is_field
 local text = vim.treesitter.get_node_text
 
-local KEYWORDS = 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield'
+local KEYWORDS =
+  'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield'
 
 -- what a name is climbed out of to find the attribute or `use` list it sits in
-local UP = { token_tree = true, scoped_identifier = true, use_as_clause = true, use_wildcard = true, scoped_use_list = true }
+local UP = {
+  token_tree = true,
+  scoped_identifier = true,
+  use_as_clause = true,
+  use_wildcard = true,
+  scoped_use_list = true,
+}
 -- ponytail: `None` / `MAX` in these parse like a binding; where a pattern may fail to match, upper
 -- case is taken as a constant or unit variant, lower case as a binding
-local CONST_PATTERN = { tuple_pattern = true, tuple_struct_pattern = true, slice_pattern = true, reference_pattern = true, field_pattern = true, match_pattern = true, or_pattern = true }
+local CONST_PATTERN = {
+  tuple_pattern = true,
+  tuple_struct_pattern = true,
+  slice_pattern = true,
+  reference_pattern = true,
+  field_pattern = true,
+  match_pattern = true,
+  or_pattern = true,
+}
 
 -- the attributes that name lints: `#[allow(clippy::pedantic)]`
 local LINTS = langs.set('allow deny expect forbid warn')
 
 -- what `Self` stands for: the field with the name, by item
-local SELF = { impl_item = 'type', trait_item = 'name', struct_item = 'name', enum_item = 'name', union_item = 'name' }
+local SELF = {
+  impl_item = 'type',
+  trait_item = 'name',
+  struct_item = 'name',
+  enum_item = 'name',
+  union_item = 'name',
+}
 
 --- Name of the type, trait or inline module whose body `list` (a declaration_list) is; the whole
 --- type when it does not end in a name (`[i32]`, `(A, B)`).
@@ -91,7 +112,11 @@ end
 
 --- Whether `path` names no item, only modules relative to this one: `crate`, `self`, `super::super`.
 local function only_keywords(path)
-  return path:find('%w') ~= nil and not path:gsub('^%$crate', 'crate'):gsub('%w+', { crate = '', self = '', super = '' }):find('[^:%s]')
+  return path:find('%w') ~= nil
+    and not path
+      :gsub('^%$crate', 'crate')
+      :gsub('%w+', { crate = '', self = '', super = '' })
+      :find('[^:%s]')
 end
 
 --- Modules have their own namespace: the start of a path is a module before anything else of that
@@ -101,8 +126,15 @@ local function in_path(node, source, rule)
   local parent = langs.parent(node)
   local ptype = parent:type()
   local last = ptype == 'scoped_identifier'
-    and (is_field(parent, 'path') or parent:parent():type() == 'use_wildcard') and parent or node
-  if last == parent or is_field(node, 'path') or ptype == 'use_declaration' or ptype == 'use_wildcard' then
+      and (is_field(parent, 'path') or parent:parent():type() == 'use_wildcard')
+      and parent
+    or node
+  if
+    last == parent
+    or is_field(node, 'path')
+    or ptype == 'use_declaration'
+    or ptype == 'use_wildcard'
+  then
     rule = rule or {}
     local item = last:parent():type() == 'use_as_clause' -- `a::b as c`: `b` may be anything
     rule.ns, rule.fallback = 'mod', not rule.member or item or not text(node, source):find('^%l')
@@ -113,10 +145,22 @@ end
 -- Macros that take a format string, and how many arguments stand in front of it at least.
 -- ponytail: known by name; a string given to another macro is left, and a rename does not count it
 local FORMAT = {
-  assert = 1, assert_eq = 2, assert_ne = 2, debug_assert = 1, debug_assert_eq = 2, debug_assert_ne = 2, ensure = 1,
-  log = 1, write = 1, writeln = 1,
+  assert = 1,
+  assert_eq = 2,
+  assert_ne = 2,
+  debug_assert = 1,
+  debug_assert_eq = 2,
+  debug_assert_ne = 2,
+  ensure = 1,
+  log = 1,
+  write = 1,
+  writeln = 1,
 }
-for name in ('anyhow bail debug eprint eprintln error format format_args info panic print println todo trace unimplemented unreachable warn'):gmatch('%S+') do
+for name in
+  ('anyhow bail debug eprint eprintln error format format_args info panic print println todo trace unimplemented unreachable warn'):gmatch(
+    '%S+'
+  )
+do
   FORMAT[name] = 0
 end
 
@@ -170,17 +214,28 @@ end
 local function literal_field(node, tree, source)
   local before, after = node:prev_sibling(), node:next_sibling()
   before, after = before and before:type(), after and after:type()
-  if tree:child(0):type() ~= '{' or before ~= '{' and before ~= ',' or after ~= ':' and after ~= ',' and after ~= '}' then
+  if
+    tree:child(0):type() ~= '{'
+    or before ~= '{' and before ~= ','
+    or after ~= ':' and after ~= ',' and after ~= '}'
+  then
     return nil
   end
   local path, at = '', tree:prev_sibling()
-  while at and (at:type() == '::' or path:find('^:') or path == '') and text(at, source):find('^[%w_:]+$') do
+  while
+    at
+    and (at:type() == '::' or path:find('^:') or path == '')
+    and text(at, source):find('^[%w_:]+$')
+  do
     path, at = text(at, source) .. path, at:prev_sibling()
   end
   if after ~= ':' then
     local name = path:match('%f[%w_]%u%w*$')
     local literal = name and (#name == 1 or name:find('%l')) and text(node, source):find('^[%l_]') -- not `MAX { x }`, `enum E { A }`
-    return literal and not opens_block(at, source) and { short = true, key = literal_type(tree, source, path) } or nil
+    return literal
+        and not opens_block(at, source)
+        and { short = true, key = literal_type(tree, source, path) }
+      or nil
   end
   local recv = literal_type(tree, source, path)
   return { member = true, recv = recv or '', loose = not recv, ns = 'field' } -- `json!({ x: 1 })`, `S<T> { x: 1 }`
@@ -220,9 +275,11 @@ local function captured(node, str, source)
     return (' '):rep(#s)
   end
   if node:type() == 'string_literal' then
-    str = str:gsub('\\.', function(escape)
-      return escape == '\\u' and escape or blank(escape)
-    end):gsub('\\u%b{}', blank)
+    str = str
+      :gsub('\\.', function(escape)
+        return escape == '\\u' and escape or blank(escape)
+      end)
+      :gsub('\\u%b{}', blank)
   end
   local out, size = {}, 0
   local function add(at, name)
@@ -306,10 +363,13 @@ local function readable(node)
 end
 
 local function only_items(code)
-  return vim.iter(vim.treesitter.get_string_parser(code, 'rust'):parse()[1]:root():iter_children()):all(function(node)
-    local call = node:type() == 'expression_statement' and node:child(0):type() == 'macro_invocation' -- `m!(x);`
-    return (call or ITEMS[node:type()] ~= nil) and readable(node)
-  end)
+  return vim
+    .iter(vim.treesitter.get_string_parser(code, 'rust'):parse()[1]:root():iter_children())
+    :all(function(node)
+      local call = node:type() == 'expression_statement'
+        and node:child(0):type() == 'macro_invocation' -- `m!(x);`
+      return (call or ITEMS[node:type()] ~= nil) and readable(node)
+    end)
 end
 
 local last = { sound = {} } -- the last answer of `open_calls`: most files are asked for several times, and while typing
@@ -333,12 +393,24 @@ local function open_calls(own, text)
       local close = code:find('^[ \t]', from) and from + 1 or code:match('^%s-()[ \t]', from + 2)
       local inside = code:sub(from + 2, to - 1)
       if sound[inside] == nil then
-        sound[inside] = last.sound[inside] == nil and only_items(inside) or last.sound[inside] or false
+        sound[inside] = last.sound[inside] == nil and only_items(inside)
+          or last.sound[inside]
+          or false
       end
       if close and sound[inside] then
         local lead = close == from + 1 and 1 or 0
         local open = from + 1 - lead
-        vim.list_extend(parts, { code:sub(done + 1, open - 1), '{', code:sub(open + 1, close - 1), '}', code:sub(close + 1, to - 1), ' ' })
+        vim.list_extend(
+          parts,
+          {
+            code:sub(done + 1, open - 1),
+            '{',
+            code:sub(open + 1, close - 1),
+            '}',
+            code:sub(close + 1, to - 1),
+            ' ',
+          }
+        )
         done, more = to, more or inside:find('!%s*{') ~= nil
         tree = tree:edit(from - lead, to, to, row, col - lead, end_row, end_col, end_row, end_col)
       end
@@ -432,20 +504,22 @@ return {
   qualified = true,
   -- methods of what is in most programs: Option, Result, Vec, slices, strings, iterators, maps, numbers, cells, atomics,
   -- paths, durations. Left out: what types of a project often have as well (`next`, `poll`, `lock`, `send`, `insert`, `remove`)
-  builtin_methods = langs.set('abs all and_then any append as_bytes as_deref as_deref_mut as_millis as_mut as_mut_ptr as_mut_slice as_nanos as_ptr as_ref'
-    .. ' as_secs as_slice as_str binary_search borrow borrow_mut capacity ceil chain chars checked_add checked_div checked_mul'
-    .. ' checked_sub chunks clear clone cloned cmp collect compare_exchange compare_exchange_weak components concat contains contains_key'
-    .. ' copied copy_from_slice count dedup downcast downcast_mut downcast_ref drain elapsed ends_with entry enumerate eq err exists'
-    .. ' expect expect_err extend extend_from_slice fetch_add fetch_and fetch_or fetch_sub file_name filter filter_map find find_map'
-    .. ' first flat_map flatten floor fold for_each get get_or_init get_or_insert_with hash inspect into into_boxed_slice into_iter'
-    .. ' into_owned into_string is_dir is_empty is_err is_file is_none is_none_or is_ok is_ok_and is_some is_some_and iter iter_mut join'
-    .. ' keys last len lines load map map_err map_or map_or_else map_while max max_by_key min min_by_key ok ok_or ok_or_else or_default'
-    .. ' or_else or_insert or_insert_with parse partial_cmp partition path peekable pop pop_front position product push push_back'
-    .. ' push_front push_str reduce repeat replace resize retain rev rposition saturating_add saturating_mul saturating_sub scan skip'
-    .. ' skip_while sort sort_by sort_by_key sort_unstable splice split_at split_once split_whitespace starts_with step_by store'
-    .. ' strip_prefix strip_suffix sum swap swap_remove take take_while then_some to_owned to_path_buf to_string to_vec transpose trim'
-    .. ' trim_end trim_start truncate try_from try_into unwrap unwrap_err unwrap_or unwrap_or_default unwrap_or_else unzip values'
-    .. ' values_mut wake_by_ref will_wake windows with_capacity wrapping_add wrapping_sub zip'),
+  builtin_methods = langs.set(
+    'abs all and_then any append as_bytes as_deref as_deref_mut as_millis as_mut as_mut_ptr as_mut_slice as_nanos as_ptr as_ref'
+      .. ' as_secs as_slice as_str binary_search borrow borrow_mut capacity ceil chain chars checked_add checked_div checked_mul'
+      .. ' checked_sub chunks clear clone cloned cmp collect compare_exchange compare_exchange_weak components concat contains contains_key'
+      .. ' copied copy_from_slice count dedup downcast downcast_mut downcast_ref drain elapsed ends_with entry enumerate eq err exists'
+      .. ' expect expect_err extend extend_from_slice fetch_add fetch_and fetch_or fetch_sub file_name filter filter_map find find_map'
+      .. ' first flat_map flatten floor fold for_each get get_or_init get_or_insert_with hash inspect into into_boxed_slice into_iter'
+      .. ' into_owned into_string is_dir is_empty is_err is_file is_none is_none_or is_ok is_ok_and is_some is_some_and iter iter_mut join'
+      .. ' keys last len lines load map map_err map_or map_or_else map_while max max_by_key min min_by_key ok ok_or ok_or_else or_default'
+      .. ' or_else or_insert or_insert_with parse partial_cmp partition path peekable pop pop_front position product push push_back'
+      .. ' push_front push_str reduce repeat replace resize retain rev rposition saturating_add saturating_mul saturating_sub scan skip'
+      .. ' skip_while sort sort_by sort_by_key sort_unstable splice split_at split_once split_whitespace starts_with step_by store'
+      .. ' strip_prefix strip_suffix sum swap swap_remove take take_while then_some to_owned to_path_buf to_string to_vec transpose trim'
+      .. ' trim_end trim_start truncate try_from try_into unwrap unwrap_err unwrap_or unwrap_or_default unwrap_or_else unzip values'
+      .. ' values_mut wake_by_ref will_wake windows with_capacity wrapping_add wrapping_sub zip'
+  ),
   keywords = KEYWORDS,
 
   -- the type or trait around `Self`
@@ -457,7 +531,8 @@ return {
     local name = item and item:field(SELF[item:type()])[1]
     local inner = name
     while inner do -- `A` of `m::A<T>`, `&A`
-      name, inner = inner, inner:field('name')[1] or inner:field('type')[1] or inner:field('trait')[1]
+      name, inner =
+        inner, inner:field('name')[1] or inner:field('type')[1] or inner:field('trait')[1]
     end
     return name and { name:start() }
   end,
@@ -478,7 +553,10 @@ return {
     if
       ptype == 'tuple_struct_pattern' and is_field(node, 'type')
       or ptype == 'match_pattern' and is_field(node, 'condition') -- `_ if ok => 1`
-      or kind == 'var' and (ptype == 'scoped_identifier' or CONST_PATTERN[ptype] and not irrefutable and name:find('^%u'))
+      or kind == 'var'
+        and (ptype == 'scoped_identifier' or CONST_PATTERN[ptype] and not irrefutable and name:find(
+          '^%u'
+        ))
     then
       return false -- `Some(x)`, `if let a::B = x`, `(None, x)`: the queries take these for bindings
     elseif ptype == 'label' or ptype == 'lifetime' then
@@ -497,7 +575,11 @@ return {
       end
       rule.ns = 'mod'
     elseif kind == 'import' then
-      if ptype == 'extern_crate_declaration' and is_field(node, 'name') and parent:field('alias')[1] then
+      if
+        ptype == 'extern_crate_declaration'
+        and is_field(node, 'name')
+        and parent:field('alias')[1]
+      then
         return false -- `extern crate a as b` binds `b`
       end
       -- `use super::x;` in an inline module: the item of this file itself, visible there anyway
@@ -509,16 +591,25 @@ return {
       end
       return { member = false } -- inside an inline `mod`: visible there, not an item of it
     elseif kind == 'var' then
-      local key = node:type() == 'shorthand_field_identifier' and literal_type(parent:parent(), source) or nil -- `S { x }`
+      local key = node:type() == 'shorthand_field_identifier'
+          and literal_type(parent:parent(), source)
+        or nil -- `S { x }`
       if btype == 'let_condition' and binder:parent():type() == 'if_expression' then
         -- plain `if let`: bound in the block, so neither the scrutinee nor `else` sees it
-        return { scope = binder:parent():field('consequence')[1], ordered = false, private = true, key = key }
+        return {
+          scope = binder:parent():field('consequence')[1],
+          ordered = false,
+          private = true,
+          key = key,
+        }
       end
       -- parameters, match arms and items are visible in their whole scope; a `for` pattern from
       -- the loop body on, a `let` after itself
       local body = btype == 'for_expression' and binder:field('body')[1]
       rule = {
-        ordered = btype == 'let_declaration' or btype == 'let_condition' or btype == 'for_expression',
+        ordered = btype == 'let_declaration'
+          or btype == 'let_condition'
+          or btype == 'for_expression',
         from = body and select(3, body:start()) or nil,
         private = btype ~= 'const_item' and btype ~= 'static_item',
         key = key,
@@ -557,22 +648,38 @@ return {
     while UP[top:type()] do
       top = top:parent()
     end
-    if top:type() == 'attribute' and not (ptype == 'token_tree' and in_a_path(node) and not LINTS[text(top:child(0), source)]) then
+    if
+      top:type() == 'attribute'
+      and not (ptype == 'token_tree' and in_a_path(node) and not LINTS[text(top:child(0), source)])
+    then
       return false -- `#[cfg(test)]`, `#[test]` never name an item of the file, unlike `#[serde(with = a::b)]`
     elseif ptype == 'scoped_identifier' or ptype == 'scoped_type_identifier' then
       if is_field(node, 'name') then
         local path = parent:field('path')[1]
         path = path and text(path, source) or ''
         if parent:parent():type() == 'macro_invocation' then -- `crate::m!()`, `other_crate::m!()`
-          return only_keywords(path) and { ns = 'macro' } or { ns = 'macro', member = true, recv = path:match('[%w_]+$') }
+          return only_keywords(path) and { ns = 'macro' }
+            or { ns = 'macro', member = true, recv = path:match('[%w_]+$') }
         end
-        return in_path(node, source, relative(node, path, source) or { member = true, recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$') })
+        return in_path(
+          node,
+          source,
+          relative(node, path, source)
+            or {
+              member = true,
+              recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$'),
+            }
+        )
       end
     elseif ptype == 'field_expression' and is_field(node, 'field') then
       local value = parent:field('value')[1]
       local around = parent:parent()
-      local called = around:type() == 'call_expression' and is_field(parent, 'function') or around:type() == 'generic_function'
-      return dot_member(called, value:type() == 'self' and self_type(node, source) or dot_receiver(value, source))
+      local called = around:type() == 'call_expression' and is_field(parent, 'function')
+        or around:type() == 'generic_function'
+      return dot_member(
+        called,
+        value:type() == 'self' and self_type(node, source) or dot_receiver(value, source)
+      )
     elseif ptype == 'field_initializer' and is_field(node, 'field') then
       return { member = true, recv = literal_type(parent:parent():parent(), source), ns = 'field' }
     elseif ptype == 'shorthand_field_initializer' then
@@ -594,7 +701,10 @@ return {
         -- `println!("{}", v.len())`
         local recv = prev:prev_sibling()
         local called = after == 'token_tree' and next:child(0):type() == '(' or after == '::'
-        return dot_member(called, recv and recv:type() == 'self' and self_type(node, source) or dot_receiver(recv, source))
+        return dot_member(
+          called,
+          recv and recv:type() == 'self' and self_type(node, source) or dot_receiver(recv, source)
+        )
       elseif sep == '::' then
         local recv, path = prev:prev_sibling(), ''
         while prev and (prev:type() == '::' or only_keywords(text(prev, source))) do
@@ -604,7 +714,10 @@ return {
           return { ns = 'macro' }
         end
         local rule = relative(node, path, source)
-          or { member = true, recv = recv and text(recv, source) == 'Self' and self_type(node, source) or nil }
+          or {
+            member = true,
+            recv = recv and text(recv, source) == 'Self' and self_type(node, source) or nil,
+          }
         rule.ns = after == '!' and 'macro' or nil
         local beyond = after == '::' and next:next_sibling()
         if beyond and beyond:type() ~= '<' then -- (`L::go::<u8>()`)
@@ -627,7 +740,11 @@ return {
     local prefix = top:type() == 'use_list' and top:parent():field('path')[1]
     if prefix then
       prefix = text(prefix, source)
-      return in_path(node, source, relative(node, prefix, source) or { member = true, recv = prefix:match('[%w_]+$') })
+      return in_path(
+        node,
+        source,
+        relative(node, prefix, source) or { member = true, recv = prefix:match('[%w_]+$') }
+      )
     end
     return in_path(node, source)
   end,

@@ -69,7 +69,9 @@ local function context(bufnr, pos, lang)
   end
   local required = head:match('%f[%w_]require%s*%(?%s*["\']([^"\']+)["\']%s*%)?$')
   local first = head:match('[%w_.:\128-\255]*$'):match('^[%w_\128-\255]+')
-  required = required or lang == 'python' and head:find('%f[%w_.]super%s*%([^()]*%)$') and 'super()' or nil
+  required = required
+    or lang == 'python' and head:find('%f[%w_.]super%s*%([^()]*%)$') and 'super()'
+    or nil
   return prefix, sep, required or recv ~= '' and recv or nil, first
 end
 
@@ -87,7 +89,11 @@ local function importing(bufnr, pos, prefix, lang)
   local head, tail = line:sub(1, pos[2] - #prefix), line:sub(pos[2] + 1)
   -- ponytail: a list of more lines than this is not known for one
   local function lines(first, last, comment)
-    return (table.concat(api.nvim_buf_get_lines(bufnr, math.max(first, 0), last, false), '\n'):gsub(comment .. '[^\n]*', ''))
+    return (
+      table
+        .concat(api.nvim_buf_get_lines(bufnr, math.max(first, 0), last, false), '\n')
+        :gsub(comment .. '[^\n]*', '')
+    )
   end
   if lang == 'python' then
     module, names = head:match('^%s*from%s+(%S+)%s+import%s*%(?([^()]*)$')
@@ -95,11 +101,15 @@ local function importing(bufnr, pos, prefix, lang)
       local text = '\n' .. lines(row - 100, row, '#') .. '\n' .. head
       module, names = text:match('^.*\n%s*from%s+(%S+)%s+import%s*%(([%w_,%s\128-\255]*)$')
     end
-  elseif langs.group(lang) == 'ecma' and ('}/'):find(tail:match('^[%w_$,%s\128-\255]*(.?)'), 1, true) then
+  elseif
+    langs.group(lang) == 'ecma' and ('}/'):find(tail:match('^[%w_$,%s\128-\255]*(.?)'), 1, true)
+  then
     local text = tail:gsub('//.*', '') .. '\n' .. lines(row + 1, row + 101, '//')
     module = text:match('^[%w_$,%s\128-\255]*}%s*from%s*["\']([^"\']+)["\']')
     if module then
-      text, names = ('\n' .. lines(row - 100, row, '//') .. '\n' .. head):match('^(.*){([%w_$,%s\128-\255]*)$')
+      text, names = ('\n' .. lines(row - 100, row, '//') .. '\n' .. head):match(
+        '^(.*){([%w_$,%s\128-\255]*)$'
+      )
       local keyword = text and text:match('%f[%w_$]([ie][mx]port)%f[^%w_$][%w_$%s,]*$')
       if not keyword then
         return nil
@@ -118,8 +128,12 @@ local function package(bufnr, pos, prefix, lang)
   if lang ~= 'python' then
     return nil
   end
-  local head = (api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''):sub(1, pos[2] - #prefix)
-  local path = head:match('^%s*from%s+([%w_.\128-\255]*%.)$') or head:match('^%s*import%s+[%w_.,%s\128-\255]-([%w_.\128-\255]+%.)$')
+  local head = (api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''):sub(
+    1,
+    pos[2] - #prefix
+  )
+  local path = head:match('^%s*from%s+([%w_.\128-\255]*%.)$')
+    or head:match('^%s*import%s+[%w_.,%s\128-\255]-([%w_.\128-\255]+%.)$')
   return path and path:gsub('([^.])%.$', '%1') or nil
 end
 
@@ -127,9 +141,16 @@ end
 -- ponytail: nothing behind a `-` or `.` in a name (`./my-f|`): only the word at the cursor is replaced
 ---@return string?, integer? col of the quote
 local function folder_at(bufnr, pos, lang)
-  local line = langs.group(lang) == 'ecma' and api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''
+  local line = langs.group(lang) == 'ecma'
+      and api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1]
+    or ''
   local head, path = line:sub(1, pos[2]):match('^(.*)["\'](%.%.?/[^"\']*)$')
-  local import = head and (head:find('%f[%w_$]from%s*$') or head:find('%f[%w_$]import%s*%(?%s*$') or head:find('%f[%w_$]require%s*%(%s*$'))
+  local import = head
+    and (
+      head:find('%f[%w_$]from%s*$')
+      or head:find('%f[%w_$]import%s*%(?%s*$')
+      or head:find('%f[%w_$]require%s*%(%s*$')
+    )
   return import and path:match('^(.*/)[%w_\128-\255]*$') or nil, head and #head
 end
 
@@ -139,7 +160,12 @@ local function files_in(file, folder, prefix)
   local items, seen = {}, {}
   for name, kind in vim.fs.dir(vim.fs.normalize(vim.fs.dirname(file) .. '/' .. folder)) do
     local label = kind == 'directory' and name or name:gsub('%.d%.ts$', ''):gsub('%.[jt]sx?$', '')
-    if vim.startswith(label, prefix) and not label:find('^%.') and not seen[label] and name ~= vim.fs.basename(file) then
+    if
+      vim.startswith(label, prefix)
+      and not label:find('^%.')
+      and not seen[label]
+      and name ~= vim.fs.basename(file)
+    then
       seen[label] = true
       items[#items + 1] = { label = label, kind = 'namespace', sort = 1, detail = name }
     end
@@ -174,7 +200,11 @@ local last ---@type tsl.Typing? of the last word that stands nowhere else in its
 local function repeated(text, word, at)
   local from, to = text:find(word, 1, true)
   while from do
-    if from ~= at and not text:find('^[%w_\128-\255]', to + 1) and not text:sub(from - 1, from - 1):find('[%w_\128-\255]') then
+    if
+      from ~= at
+      and not text:find('^[%w_\128-\255]', to + 1)
+      and not text:sub(from - 1, from - 1):find('[%w_\128-\255]')
+    then
       return true
     end
     from, to = text:find(word, from + 1, true)
@@ -224,23 +254,43 @@ local function analyze(bufnr, pos, parser, prefix, sep)
     after = text:sub(at + 1),
   }
   local start = at - #prefix + 1
-  local alone = prefix ~= '' and prefix ~= 'require' and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
-  if alone and last and last.bufnr == bufnr and last.lang == typing.lang and last.before == typing.before and last.after == typing.after
-    and partial.same(last.own, typing.own, pos[1]) then
+  local alone = prefix ~= ''
+    and prefix ~= 'require'
+    and not repeated(text, text:match('^[%w_\128-\255]+', start), start)
+  if
+    alone
+    and last
+    and last.bufnr == bufnr
+    and last.lang == typing.lang
+    and last.before == typing.before
+    and last.after == typing.after
+    and partial.same(last.own, typing.own, pos[1])
+  then
     return last
   end
   local nameless = sep and prefix == ''
-  local line = CLOSED[typing.lang] and sep and sep ~= '::' and api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or nil
-  local close = line and not line:find('%S', pos[2] + 1) and closing(line:sub(1, pos[2]), typing.lang) or ''
+  local line = CLOSED[typing.lang]
+      and sep
+      and sep ~= '::'
+      and api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1]
+    or nil
+  local close = line
+      and not line:find('%S', pos[2] + 1)
+      and closing(line:sub(1, pos[2]), typing.lang)
+    or ''
   if nameless or close ~= '' then
     local here = { pos[1], pos[2], at }
-    typing.text, typing.root = partial.replace(tree, text, here, here, (nameless and 'x' or '') .. close, typing.lang)
+    typing.text, typing.root =
+      partial.replace(tree, text, here, here, (nameless and 'x' or '') .. close, typing.lang)
   end
   typing.root = locals.tree(typing.root, typing.text, typing.lang)
-  typing.analysis = partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
+  typing.analysis =
+    partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
   if not typing.analysis then
     local own = typing.text == text
-    typing.analysis = not own and locals.analyze(typing.root, typing.text, typing.lang) or own and locals.get(bufnr) or nil
+    typing.analysis = not own and locals.analyze(typing.root, typing.text, typing.lang)
+      or own and locals.get(bufnr)
+      or nil
     if own or typing.lang ~= 'java' then -- (it does not help there, and asks for another analysis of the buffer)
       partial.keep(bufnr, typing.root, typing.text, typing.analysis)
     end
@@ -251,7 +301,8 @@ end
 
 --- Whether the text before `pos` is prose: a comment or a string.
 local function in_text(bufnr, pos)
-  local ok, node = pcall(vim.treesitter.get_node, { bufnr = bufnr, pos = { pos[1], math.max(pos[2] - 1, 0) } })
+  local ok, node =
+    pcall(vim.treesitter.get_node, { bufnr = bufnr, pos = { pos[1], math.max(pos[2] - 1, 0) } })
   local t = ok and node and node:type() or ''
   return t:find('comment') ~= nil or t:find('string') ~= nil or t:find('char') ~= nil
 end
@@ -322,9 +373,20 @@ function M.complete(bufnr, pos, cb, dropped)
 
   local function add(label, kind, sort, detail, occ)
     local new = sep and group == 'ecma' and label == 'constructor' -- (nobody writes `a.constructor(`)
-    if not seen[label] and not new and vim.startswith(label, prefix) and not langs.is_operator(label) then
+    if
+      not seen[label]
+      and not new
+      and vim.startswith(label, prefix)
+      and not langs.is_operator(label)
+    then
       seen[label] = true
-      items[#items + 1] = { label = label, kind = kind, sort = sort, detail = detail, at = occ and { occ.row, occ.col } }
+      items[#items + 1] = {
+        label = label,
+        kind = kind,
+        sort = sort,
+        detail = detail,
+        at = occ and { occ.row, occ.col },
+      }
     end
   end
 
@@ -346,9 +408,12 @@ function M.complete(bufnr, pos, cb, dropped)
 
   --- Where a member is defined on `owner`. `here`: a symbol of the buffer; `public`: others can reach it.
   local function owned(sym, owner, here, public)
-    return sym.vis == 'member' and vim.iter(sym.defs):find(function(def)
-      return def.recv == owner and not (here and typed(def)) and not (public and (def.private or sym.name:find('^#')))
-    end)
+    return sym.vis == 'member'
+      and vim.iter(sym.defs):find(function(def)
+        return def.recv == owner
+          and not (here and typed(def))
+          and not (public and (def.private or sym.name:find('^#')))
+      end)
   end
 
   --- Whether `a` is defined further up than `b`: of two symbols with one name only one is offered.
@@ -374,8 +439,16 @@ function M.complete(bufnr, pos, cb, dropped)
     end
     for _, sym in ipairs(syms) do
       local def, sort = nil, nil
-      local apart = values and sym.defs[1] and (not values[sym.defs[1].kind or sym.kind] or sym.name:find('^%u'))
-      if sym.defs[1] and not apart and not seen[sym.name] and vim.startswith(sym.name, prefix) and not langs.is_operator(sym.name) then
+      local apart = values
+        and sym.defs[1]
+        and (not values[sym.defs[1].kind or sym.kind] or sym.name:find('^%u'))
+      if
+        sym.defs[1]
+        and not apart
+        and not seen[sym.name]
+        and vim.startswith(sym.name, prefix)
+        and not langs.is_operator(sym.name)
+      then
         def, sort = rank(sym)
       end
       if def then
@@ -384,7 +457,13 @@ function M.complete(bufnr, pos, cb, dropped)
           return false
         end
         taken = taken + (path and 1 or 0)
-        add(sym.name, sym.defs[1].kind or sym.kind, sort, path and path:sub(#root + 2), def == true and sym.defs[1] or def)
+        add(
+          sym.name,
+          sym.defs[1].kind or sym.kind,
+          sort,
+          path and path:sub(#root + 2),
+          def == true and sym.defs[1] or def
+        )
       end
     end
     return true
@@ -420,13 +499,18 @@ function M.complete(bufnr, pos, cb, dropped)
   local function bare(def)
     local node = tree:named_descendant_for_range(def.row, def.col, def.row, def.end_col)
     while node do
-      if (pack.scope and pack.scope(node, source) or (pack.member_scopes or {})[node:type()]) == 'both' then
+      if
+        (pack.scope and pack.scope(node, source) or (pack.member_scopes or {})[node:type()])
+        == 'both'
+      then
         local named = node
         while named and not named:field('name')[1] do
           named = named:parent()
         end
         local owner = named and vim.treesitter.get_node_text(named:field('name')[1], source)
-        return owner ~= nil and owner:match('[^.:]*$') == def.recv and vim.treesitter.is_in_node_range(node, row, col)
+        return owner ~= nil
+          and owner:match('[^.:]*$') == def.recv
+          and vim.treesitter.is_in_node_range(node, row, col)
       end
       node = node:parent()
     end
@@ -437,7 +521,10 @@ function M.complete(bufnr, pos, cb, dropped)
   local function enclosing()
     local owners = {}
     for _, occ in ipairs(analysis.occs) do
-      local kind = occ.range and occ.range[1] <= row and row <= occ.range[2] and (occ.def and (occ.kind or occ.sym.kind) or 'class')
+      local kind = occ.range
+        and occ.range[1] <= row
+        and row <= occ.range[2]
+        and (occ.def and (occ.kind or occ.sym.kind) or 'class')
       local owner = (kind == 'method' or kind == 'function') and occ.recv
         or (kind == 'class' or kind == 'type' or kind == 'enum') and occ.sym.name
       if owner and owner ~= owners[1] then
@@ -465,10 +552,17 @@ function M.complete(bufnr, pos, cb, dropped)
     local known = #places > 1 and not (super == 'own' and open)
     for i, place in ipairs(places) do
       local here = place.file == file
-      known = known and (i == 1 or (here and analysis.bases or idx.files[place.file].bases)[place.name] ~= nil)
-      offer(not (super == 'own' and i == 1) and (here and analysis.symbols or starting(idx, place.file)) or {}, function(sym)
-        return owned(sym, place.name, here, super or place.name ~= owner), sort
-      end, not here and place.file or nil, idx and idx.root)
+      known = known
+        and (i == 1 or (here and analysis.bases or idx.files[place.file].bases)[place.name] ~= nil)
+      offer(
+        not (super == 'own' and i == 1) and (here and analysis.symbols or starting(idx, place.file))
+          or {},
+        function(sym)
+          return owned(sym, place.name, here, super or place.name ~= owner), sort
+        end,
+        not here and place.file or nil,
+        idx and idx.root
+      )
     end
     return known
   end
@@ -483,7 +577,9 @@ function M.complete(bufnr, pos, cb, dropped)
     local function fits(def, kind, place, here)
       if written then
         return kind == 'field'
-      elseif values and not values[kind] or place.enum and (kind == 'field' or kind == 'constant') then
+      elseif
+        values and not values[kind] or place.enum and (kind == 'field' or kind == 'constant')
+      then
         return false
       elseif here and typed(def) or def.private and not here and around ~= place.name then
         return false
@@ -496,20 +592,34 @@ function M.complete(bufnr, pos, cb, dropped)
       any = any or place.enum or not here and (idx.owners[place.name] or {})[place.file] ~= nil
       -- (an embedded type is a field too: only the index holds all uses of a name)
       local indexed = idx and idx.files[place.file] and not (here and place.range)
-      for _, syms in ipairs({ here and analysis.symbols or {}, indexed and starting(idx, place.file) or {} }) do
+      for _, syms in ipairs({
+        here and analysis.symbols or {},
+        indexed and starting(idx, place.file) or {},
+      }) do
         for _, sym in ipairs(syms) do
           local function meant(def)
             return def.recv == place.name and fits(def, def.kind or sym.kind, place, here)
           end
           any = any or here and sym.vis == 'member' and vim.iter(sym.defs):any(meant)
-          local open = vim.startswith(sym.name, prefix) and not (written or {})[sym.name] and not (hidden and not sym.name:find('^%u'))
+          local open = vim.startswith(sym.name, prefix)
+            and not (written or {})[sym.name]
+            and not (hidden and not sym.name:find('^%u'))
           local def = open and sym.vis == 'member' and vim.iter(sym.defs):find(meant)
-          local occ = def or open and (written or group == 'go') and vim.iter(sym.refs):find(function(ref)
-            return ref.embed == place.name
-          end)
+          local occ = def
+            or open
+              and (written or group == 'go')
+              and vim.iter(sym.refs):find(function(ref)
+                return ref.embed == place.name
+              end)
           if occ then
             local kind = not written and def and (def.kind or sym.kind) or 'field'
-            add(sym.name, kind, written and 0 or place.loose and 2 or 1, not here and place.file:sub(#idx.root + 2) or nil, (not here or syms == analysis.symbols) and occ or nil)
+            add(
+              sym.name,
+              kind,
+              written and 0 or place.loose and 2 or 1,
+              not here and place.file:sub(#idx.root + 2) or nil,
+              (not here or syms == analysis.symbols) and occ or nil
+            )
           end
         end
       end
@@ -541,14 +651,22 @@ function M.complete(bufnr, pos, cb, dropped)
     end
     local ordered = pack.ordered ~= nil
     local visible = {}
-    for _, sym in ipairs(vim.tbl_filter(function(sym)
-      return sym.vis ~= 'member' and vim.startswith(sym.name, prefix)
-    end, analysis.symbols)) do
+    for _, sym in
+      ipairs(vim.tbl_filter(function(sym)
+        return sym.vis ~= 'member' and vim.startswith(sym.name, prefix)
+      end, analysis.symbols))
+    do
       local sc = sym.scope
       local inside = not sc
-        or (sc[1] < row or sc[1] == row and sc[2] <= col) and (row < sc[3] or row == sc[3] and col <= sc[4])
+        or (sc[1] < row or sc[1] == row and sc[2] <= col)
+          and (row < sc[3] or row == sc[3] and col <= sc[4])
       -- declare-before-use: a variable counts from its definition on
-      local declared = not (ordered and (sym.kind == 'var' or sym.kind == 'constant') and sym.defs[1] and (sc or pack.ordered_root))
+      local declared = not (
+          ordered
+          and (sym.kind == 'var' or sym.kind == 'constant')
+          and sym.defs[1]
+          and (sc or pack.ordered_root)
+        )
         or vim.iter(sym.defs):any(function(def)
           return def.row < row or def.row == row and def.end_col < start
         end)
@@ -618,16 +736,20 @@ function M.complete(bufnr, pos, cb, dropped)
     local files, rest = index.resolve_path(idx, file, import.path)
     local last = import.path:match('[^./:]*$')
     -- `import store` is the module even when it holds a `store`
-    local whole = not item or not import.item and (MODULES[analysis.lang]
-      or not ITEMS[group] and last == item and #rest == 0)
+    local whole = not item
+      or not import.item
+        and (MODULES[analysis.lang] or not ITEMS[group] and last == item and #rest == 0)
     local function has(path, name)
       return vim.iter(index.at(idx, path, name) or {}):any(function(sym)
         return sym.vis ~= 'extern' and #sym.defs > 0
       end)
     end
-    if not whole and not vim.iter(vim.tbl_keys(files)):any(function(path)
-      return has(path, item)
-    end) then
+    if
+      not whole
+      and not vim.iter(vim.tbl_keys(files)):any(function(path)
+        return has(path, item)
+      end)
+    then
       local module, left = index.resolve_path(idx, file, import.path .. '/' .. item) -- `from package import module`
       if next(module) and #left == 0 then
         files, whole = module, true
@@ -659,9 +781,13 @@ function M.complete(bufnr, pos, cb, dropped)
         local unknown = entry.lang == 'lua' and #owners == 1
         offer(syms, function(sym)
           if sym.vis == 'member' then
-            return unknown or vim.iter(owners):map(function(owner)
-              return owned(sym, owner) or nil
-            end):next(), 1
+            return unknown or vim
+              .iter(owners)
+              :map(function(owner)
+                return owned(sym, owner) or nil
+              end)
+              :next(),
+              1
           end
           local hidden = entry.lang == 'go' and not sym.name:find('^%u') or exports[sym.name]
           return pack.qualified and sym.vis == 'export' and not hidden, 1
@@ -686,11 +812,14 @@ function M.complete(bufnr, pos, cb, dropped)
       members_of(idx, owner)
       lineage(idx, owner, 1)
       -- (`util.inherits(A, B)` gives a function that makes objects more than is seen here)
-      local class = group == 'ecma' and idx and vim.iter(analysis.symbols):any(function(sym)
-        return sym.name == owner and vim.iter(sym.defs):any(function(def)
-          return (def.kind or sym.kind) == 'class'
+      local class = group == 'ecma'
+        and idx
+        and vim.iter(analysis.symbols):any(function(sym)
+          return sym.name == owner
+            and vim.iter(sym.defs):any(function(def)
+              return (def.kind or sym.kind) == 'class'
+            end)
         end)
-      end)
       if class and not select(2, places_of(idx, owner)) then
         return
       end
@@ -710,7 +839,8 @@ function M.complete(bufnr, pos, cb, dropped)
             local known = not idx or imported(idx, import)
             members_of(nil, name)
             -- what `super` reaches there is not known: it may be what a method of this file overrides
-            unknown = (own or base) and (not idx or not next((index.resolve_path(idx, file, import.path))))
+            unknown = (own or base)
+              and (not idx or not next((index.resolve_path(idx, file, import.path))))
             if known and not unknown then
               return
             end
@@ -720,9 +850,13 @@ function M.complete(bufnr, pos, cb, dropped)
           return
         end
       end
-      if vim.iter(analysis.imports):any(function(import)
-        return import.name == first and first ~= recv and (not idx or not next(index.resolve(idx, file, import.path)))
-      end) then
+      if
+        vim.iter(analysis.imports):any(function(import)
+          return import.name == first
+            and first ~= recv
+            and (not idx or not next(index.resolve(idx, file, import.path)))
+        end)
+      then
         return -- `os.path.`: nothing of the project
       end
       -- a module by its name, unless the name is something else here
@@ -739,7 +873,8 @@ function M.complete(bufnr, pos, cb, dropped)
     end
     offer(analysis.symbols, function(sym)
       -- a field or method bound in its class body (C++) is a member as well
-      local member = sym.vis == 'member' or sym.vis == 'local' and (sym.kind == 'field' or sym.kind == 'method')
+      local member = sym.vis == 'member'
+        or sym.vis == 'local' and (sym.kind == 'field' or sym.kind == 'method')
       return member and elsewhere(sym), 2
     end)
     if idx and not SELF[recv] then
@@ -764,7 +899,10 @@ function M.complete(bufnr, pos, cb, dropped)
   --- __init__.py: without one it stands for all files in it.
   local function folder_of(at, path)
     local init = vim.fs.basename(at):find('^__init__%.') ~= nil
-    return analysis.lang == 'python' and (init or index.module_name(at) ~= path:match('[^.]*$')) and vim.fs.dirname(at) .. '/', init
+    return analysis.lang == 'python'
+      and (init or index.module_name(at) ~= path:match('[^.]*$'))
+      and vim.fs.dirname(at) .. '/',
+      init
   end
 
   --- Offer the modules and packages in a folder.
@@ -782,9 +920,10 @@ function M.complete(bufnr, pos, cb, dropped)
   -- ponytail: read from the text, a comment or string may look the same
   local function has_default(at)
     local text = '\n' .. table.concat(symbols.read_lines(at, nil, 0, 1e7), '\n')
-    return text:find('\n%s*export%s+default%f[^%w_$]') ~= nil or vim.iter(text:gmatch('\n%s*export%s*(%b{})')):any(function(list)
-      return list:find('%f[%w_$]default%s*[,}]') ~= nil
-    end)
+    return text:find('\n%s*export%s+default%f[^%w_$]') ~= nil
+      or vim.iter(text:gmatch('\n%s*export%s*(%b{})')):any(function(list)
+        return list:find('%f[%w_$]default%s*[,}]') ~= nil
+      end)
   end
 
   --- Offer what can be imported by name from the module `path`, as written in `from`. False when the project does
@@ -809,19 +948,30 @@ function M.complete(bufnr, pos, cb, dropped)
             return sym.vis == 'export' or init and sym.imports ~= nil, 1
           elseif sym.vis == 'member' then
             return owned(sym, 'exports'), 1
-          elseif (entry.exports or {})[sym.name] and (exported(sym.defs[1].row) or 'default') == 'default' then
+          elseif
+            (entry.exports or {})[sym.name]
+            and (exported(sym.defs[1].row) or 'default') == 'default'
+          then
             return nil
           end
           return sym.vis == 'export' and (sym.module or sym.ns == 'module') and true, 1
         end, at, idx.root)
         for _, sym in ipairs(syms) do -- `export { a } from './m'`
-          if sym.ns == 'module' and vim.iter(sym.imports or {}):any(function(i)
-            return not entry.imports[i].as
-          end) then
+          if
+            sym.ns == 'module'
+            and vim.iter(sym.imports or {}):any(function(i)
+              return not entry.imports[i].as
+            end)
+          then
             add(sym.name, sym.kind, 1, detail, sym.defs[1] or sym.refs[1])
           end
         end
-        if group == 'ecma' and from == file and vim.startswith('default', prefix) and has_default(at) then
+        if
+          group == 'ecma'
+          and from == file
+          and vim.startswith('default', prefix)
+          and has_default(at)
+        then
           add('default', 'keyword', 4, detail)
         end
         for _, import in ipairs(entry.imports) do
@@ -855,9 +1005,13 @@ function M.complete(bufnr, pos, cb, dropped)
       end
     elseif module == '' then
       for _, sym in ipairs(analysis.symbols) do
-        if sym.vis == 'extern' and not sym.defs[1] and vim.iter(sym.refs):any(function(ref)
-          return not ref.imp
-        end) then
+        if
+          sym.vis == 'extern'
+          and not sym.defs[1]
+          and vim.iter(sym.refs):any(function(ref)
+            return not ref.imp
+          end)
+        then
           add(sym.name, sym.kind, 1)
         end
       end
@@ -890,11 +1044,18 @@ function M.complete(bufnr, pos, cb, dropped)
         files[path] = idx.files[path]
       end
     end
-    answer = { id = (answer and answer.id or 0) + 1, typing = typing, root = idx and idx.root, files = files }
+    answer = {
+      id = (answer and answer.id or 0) + 1,
+      typing = typing,
+      root = idx and idx.root,
+      files = files,
+    }
     cb(items, incomplete)
   end
 
-  local root = module ~= '' and (sep or module or pkg or struct or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
+  local root = module ~= ''
+    and (sep or module or pkg or struct or prefix ~= '' or BARE[analysis.lang])
+    and index.root(bufnr)
   if root then
     -- (a partial analysis defines the same for others as the full one before it)
     local typed = not partial.behind and bufnr or nil
@@ -914,7 +1075,9 @@ local function unchanged(typing)
   end
   local text = table.concat(api.nvim_buf_get_lines(typing.bufnr, 0, -1, false), '\n') .. '\n'
   local before, after = #typing.before, #typing.after
-  return #text >= before + after and vim.startswith(text, typing.before) and vim.endswith(text, typing.after)
+  return #text >= before + after
+    and vim.startswith(text, typing.before)
+    and vim.endswith(text, typing.after)
     and not text:sub(before + 1, #text - after):find('\n', 1, true)
 end
 
@@ -929,19 +1092,39 @@ local function document(item, cb)
   end
   local typing, file = from.typing, item.detail and from.root .. '/' .. item.detail
   local known = setmetatable({ typed = true }, { __index = typing.analysis })
-  symbols.hover(typing.bufnr, { row, col, name = item.label, file = file, entry = from.files[file] }, function(hover)
-    cb(hover and unchanged(typing) and ui.markdown(hover) or nil)
-  end, known)
+  symbols.hover(
+    typing.bufnr,
+    { row, col, name = item.label, file = file, entry = from.files[file] },
+    function(hover)
+      cb(hover and unchanged(typing) and ui.markdown(hover) or nil)
+    end,
+    known
+  )
 end
 
 -- capture kind -> LSP CompletionItemKind
 local KINDS = {
-  method = 2, ['function'] = 3, field = 5, var = 6, parameter = 6, class = 7, type = 7, interface = 8, import = 9,
-  namespace = 9, enum = 13, keyword = 14, constant = 21, macro = 21, typeparam = 25,
+  method = 2,
+  ['function'] = 3,
+  field = 5,
+  var = 6,
+  parameter = 6,
+  class = 7,
+  type = 7,
+  interface = 8,
+  import = 9,
+  namespace = 9,
+  enum = 13,
+  keyword = 14,
+  constant = 21,
+  macro = 21,
+  typeparam = 25,
 }
 
 M.lsp = {
-  capabilities = { completionProvider = { triggerCharacters = { '.', ':', '>', '/' }, resolveProvider = true } },
+  capabilities = {
+    completionProvider = { triggerCharacters = { '.', ':', '>', '/' }, resolveProvider = true },
+  },
   handlers = {
     ['textDocument/completion'] = function(bufnr, params, reply, dropped)
       local pos = { params.position.line, params.position.character }
@@ -949,7 +1132,17 @@ M.lsp = {
       local triggered = params.context and params.context.triggerKind == 2
       local parser = triggered and locals.parser(bufnr)
       local lang = parser and parser:lang()
-      if triggered and not (lang and (select(2, context(bufnr, pos, lang)) or folder_at(bufnr, pos, lang) or package(bufnr, pos, '', lang))) then
+      if
+        triggered
+        and not (
+          lang
+          and (
+            select(2, context(bufnr, pos, lang))
+            or folder_at(bufnr, pos, lang)
+            or package(bufnr, pos, '', lang)
+          )
+        )
+      then
         return reply(nil)
       end
       M.complete(bufnr, pos, function(items, incomplete)
@@ -957,7 +1150,13 @@ M.lsp = {
           isIncomplete = incomplete,
           items = vim.tbl_map(function(item)
             local data = item.at and { answer.id, item.at[1], item.at[2] }
-            return { label = item.label, kind = KINDS[item.kind] or 6, detail = item.detail, sortText = item.sort .. item.label, data = data }
+            return {
+              label = item.label,
+              kind = KINDS[item.kind] or 6,
+              detail = item.detail,
+              sortText = item.sort .. item.label,
+              data = data,
+            }
           end, items),
         })
       end, dropped)

@@ -2,7 +2,8 @@ local js = require('nvim-treesitter-locals.lang.javascript')
 
 -- Types and values share one namespace here: a class is both, and `type T` next to `const T` is rare.
 return vim.tbl_extend('force', js, {
-  query = js.ecma .. [[
+  query = js.ecma
+    .. [[
     (abstract_class_declaration) @local.scope
     (interface_declaration) @local.scope
     (type_alias_declaration) @local.scope
@@ -50,7 +51,8 @@ return vim.tbl_extend('force', js, {
     (enum_body name: (property_identifier) @local.definition.field)
     (enum_assignment name: (property_identifier) @local.definition.field)
   ]],
-  imports = js.imports .. [[
+  imports = js.imports
+    .. [[
     (import_statement (import_require_clause (identifier) @import.alias source: (string) @import.path))
   ]],
 })

@@ -23,8 +23,17 @@ local CALLABLE = { ['function'] = true, method = true, macro = true }
 -- Fields leading from a call to the name of what is called (`function` of a call, `field` of
 -- `a.b`, `name` of `a::b`, `operand` of `f[T]`), tried in this order at every level.
 local NAME_FIELDS = {
-  'function', 'constructor', 'macro', 'name', 'field', 'property', 'attribute', 'method', 'member',
-  'operand', 'type',
+  'function',
+  'constructor',
+  'macro',
+  'name',
+  'field',
+  'property',
+  'attribute',
+  'method',
+  'member',
+  'operand',
+  'type',
 }
 
 --- The name node of a callee: `f` of `f`, `m` of `o.m`, `f` of `pkg::f<T>`.
@@ -61,7 +70,8 @@ end
 local function count(node, source)
   local name, callee = node, nil
   while node and not callee do
-    callee = node:field('function')[1] or node:type() == 'function_declarator' and node:field('declarator')[1]
+    callee = node:field('function')[1]
+      or node:type() == 'function_declarator' and node:field('declarator')[1]
     if not callee then
       node = node:parent()
     end
@@ -82,7 +92,8 @@ local function count(node, source)
       out.total = out.total + 1
       out.required = out.required + (ctype == 'optional_parameter_declaration' and 0 or 1)
       -- `f(ARGS)`: a macro may stand for several
-      out.variadic = out.variadic or out.call and ts.get_node_text(child, source):find('^%u[%u%d_]*%f[(%z]') ~= nil
+      out.variadic = out.variadic
+        or out.call and ts.get_node_text(child, source):find('^%u[%u%d_]*%f[(%z]') ~= nil
     end
   end
   return out
@@ -109,7 +120,10 @@ function M.count_of(loc)
   local last = math.min(loc.range and loc.range[2] or loc.row, loc.row + MAX_LINES)
   local lines = symbols.read_lines(loc.file, loc.bufnr, loc.row, last)
   local text = 'void ' .. table.concat(lines, '\n'):sub(loc.col + 1)
-  return count(ts.get_string_parser(text, 'cpp'):parse()[1]:root():named_descendant_for_range(0, 5, 0, 6), text)
+  return count(
+    ts.get_string_parser(text, 'cpp'):parse()[1]:root():named_descendant_for_range(0, 5, 0, 6),
+    text
+  )
 end
 
 --- The type a C++ variable is constructed from, for the list in `T name(1, 2)`.
@@ -120,8 +134,14 @@ local function constructed(list)
   local kind = declarator and declarator:type()
   local declaration = declarator and declarator:parent()
   -- `T name(a)` in a function parses as the prototype of a function, which nobody writes there
-  if declaration and declaration:type() == 'declaration'
-    and (kind == 'init_declarator' or kind == 'function_declarator' and declaration:parent():type() == 'compound_statement') then
+  if
+    declaration
+    and declaration:type() == 'declaration'
+    and (
+      kind == 'init_declarator'
+      or kind == 'function_declarator' and declaration:parent():type() == 'compound_statement'
+    )
+  then
     return declaration:field('type')[1]
   end
 end
@@ -306,7 +326,15 @@ local function describe(loc, call, bufnr, constructor)
   -- what precedes the declaration on its line (`class K {`, `impl S {`) is not part of it
   local head = collapse(own_head(text:sub(1, loc.col)):gsub('^%s+', ''))
   local record = head:find('%f[%w]record%s*$') -- its header declares the constructor
-  if not close or not (constructor or record or CALLABLE[loc.kind] or holds_function(text:sub(loc.end_col + 1))) then
+  if
+    not close
+    or not (
+      constructor
+      or record
+      or CALLABLE[loc.kind]
+      or holds_function(text:sub(loc.end_col + 1))
+    )
+  then
     return nil
   end
   -- a return type follows on the same line and ends where the body starts
@@ -323,7 +351,11 @@ local function describe(loc, call, bufnr, constructor)
   local self = params[1] and label:sub(params[1][1], params[1][2])
   -- `K.scale(k, 2)` passes the object itself
   local through_type = ft ~= 'lua' and (call.recv == loc.recv or call.imports[call.recv])
-  if self and is_self(self) and (constructor or call.recv and (not through_type or self:find('^cls'))) then
+  if
+    self
+    and is_self(self)
+    and (constructor or call.recv and (not through_type or self:find('^cls')))
+  then
     table.remove(params, 1)
   end
   local named, variadic
@@ -365,10 +397,15 @@ local function constructors(loc, lang)
   local body = name and name:parent():field('body')[1]
   local function visit(node)
     for child in node:iter_children() do
-      local named = child:field('parameters')[1] and (child:field('name')[1] or child:field('declarator')[1])
+      local named = child:field('parameters')[1]
+        and (child:field('name')[1] or child:field('declarator')[1])
       if named and names[ts.get_node_text(named, text)] then
         local row, col, _, end_col = named:range()
-        found[#found + 1] = vim.tbl_extend('force', loc, { row = row, col = col, end_col = end_col, range = { row, (child:end_()) } })
+        found[#found + 1] = vim.tbl_extend(
+          'force',
+          loc,
+          { row = row, col = col, end_col = end_col, range = { row, (child:end_()) } }
+        )
       elseif not child:field('body')[1] or child:type():find('template') then -- not into nested classes and methods
         visit(child)
       end
@@ -400,7 +437,9 @@ function M.signature(bufnr, pos, cb)
       local sig, variadic = describe(loc, call, bufnr, constructor)
       if sig then
         -- the overload with this many parameters, else one with room for the arguments, else the first
-        local fits = #sig.parameters == call.count and 3 or (#sig.parameters > call.count or variadic) and 2 or 1
+        local fits = #sig.parameters == call.count and 3
+          or (#sig.parameters > call.count or variadic) and 2
+          or 1
         if not best or fits > score then
           best, score = sig, fits
         end

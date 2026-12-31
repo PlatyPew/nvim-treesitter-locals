@@ -97,7 +97,14 @@ local function read_entry(file, entry)
     while up and (up.range[3] < range[1] or up.range[3] == range[1] and up.range[4] <= range[2]) do
       up = up.up
     end
-    local at = { range = range, up = up, raw = up and up.raw or '', name = '', class = range[6], hidden = up and up.hidden or range[5] == '' }
+    local at = {
+      range = range,
+      up = up,
+      raw = up and up.raw or '',
+      name = '',
+      class = range[6],
+      hidden = up and up.hidden or range[5] == '',
+    }
     for mark, name in range[5]:gmatch('(=?)([%w_]+)') do
       local outer = at.raw
       at.raw, at.name = join(outer, name), name
@@ -112,16 +119,26 @@ local function read_entry(file, entry)
   local id, imports = {}, {}
   for _, import in ipairs(entry.imports) do
     imports[#imports + 1] = import.path .. ' ' .. (import.name or '')
-    local by = import.alias and 'aliases' or import.name and 'usings' or import.star and 'directives'
+    local by = import.alias and 'aliases'
+      or import.name and 'usings'
+      or import.star and 'directives'
     local pos = import.pos or import.path_pos
     if by and pos then
       local around = innermost(own.list, pos[1], pos[2])
-      own.usings[#own.usings + 1] = { by, {
-        file = file, row = pos[1], col = pos[2], raw = around and around.space or '', name = import.name,
-        text = by ~= 'usings' and import.path or nil,
-      } }
+      own.usings[#own.usings + 1] = {
+        by,
+        {
+          file = file,
+          row = pos[1],
+          col = pos[2],
+          raw = around and around.space or '',
+          name = import.name,
+          text = by ~= 'usings' and import.path or nil,
+        },
+      }
       own.rows[#own.rows + 1] = pos[1]
-      id[#id + 1] = table.concat({ pos[1], pos[2], around and around.space or '', by, import.name }, ' ')
+      id[#id + 1] =
+        table.concat({ pos[1], pos[2], around and around.space or '', by, import.name }, ' ')
     end
   end
   for _, name in ipairs(vim.list_extend(vim.list_extend({}, own.names), own.classes)) do
@@ -140,7 +157,18 @@ function M.of(idx)
   if idx.links.spaces then
     return idx.links.spaces
   end
-  local all = { files = {}, names = {}, classes = {}, last = {}, directives = {}, aliases = {}, usings = {}, funcs = {}, includes = {}, seen = {} } ---@type tsl.Spaces
+  local all = {
+    files = {},
+    names = {},
+    classes = {},
+    last = {},
+    directives = {},
+    aliases = {},
+    usings = {},
+    funcs = {},
+    includes = {},
+    seen = {},
+  } ---@type tsl.Spaces
   local last, same, linked, count = idx.spaces, true, true, 0 ---@type tsl.Spaces?, boolean, boolean, integer
   for file, entry in pairs(idx.files) do
     if entry.lang == 'cpp' or entry.lang == 'c' then
@@ -187,7 +215,8 @@ function M.of(idx)
       all.classes[key][file] = true
     end
     for _, item in ipairs(own.usings) do
-      local by, using = all[item[1]], setmetatable({ space = all.path(item[2].raw) }, { __index = item[2] })
+      local by, using =
+        all[item[1]], setmetatable({ space = all.path(item[2].raw) }, { __index = item[2] })
       local key = using.name or using.space
       by[key] = by[key] or {}
       table.insert(by[key], using)
@@ -263,8 +292,13 @@ local function function_at(idx, file, row, col)
   all.funcs[file] = all.funcs[file] or index.funcs_of(idx.files[file])
   for _, other in ipairs(all.funcs[file]) do
     local range = other.range
-    if range and range[1] <= row and row <= range[2] and (other.row < row or other.row == row and other.col < col)
-      and not (fn and (fn.row > other.row or fn.row == other.row and fn.col > other.col)) then
+    if
+      range
+      and range[1] <= row
+      and row <= range[2]
+      and (other.row < row or other.row == row and other.col < col)
+      and not (fn and (fn.row > other.row or fn.row == other.row and fn.col > other.col))
+    then
       fn = other
     end
   end
@@ -279,7 +313,9 @@ end
 ---@return boolean? inside a function
 local function holds(idx, using, file, row)
   local own = using.file == file
-  if own and row and row < using.row or not own and not visible(idx, file, { [using.file] = true }) then
+  if
+    own and row and row < using.row or not own and not visible(idx, file, { [using.file] = true })
+  then
     return false
   end
   local fn = function_at(idx, using.file, using.row, using.col)
@@ -331,9 +367,11 @@ function M.within(idx, file, path, has)
       vim.list_extend(hits, valid(idx, file, nil, has(to)))
     end)
   end
-  local near = #hits > 1 and vim.tbl_filter(function(hit)
-    return visible(idx, file, hit.files)
-  end, hits) or {}
+  local near = #hits > 1
+      and vim.tbl_filter(function(hit)
+        return visible(idx, file, hit.files)
+      end, hits)
+    or {}
   return near[1] and near or hits
 end
 
@@ -411,7 +449,12 @@ function M.resolve(idx, file, row, space, names, top)
       for _, alias in ipairs(all.aliases[name] or {}) do
         if alias.space == at then
           local to, why = M.target(idx, alias)
-          hits[#hits + 1] = { to = to, why = not to and (why == 'doubt' and why or 'other') or nil, files = { [alias.file] = true }, using = alias }
+          hits[#hits + 1] = {
+            to = to,
+            why = not to and (why == 'doubt' and why or 'other') or nil,
+            files = { [alias.file] = true },
+            using = alias,
+          }
         end
       end
       return hits
@@ -460,7 +503,10 @@ local function qualifier(idx, file, name, occ)
     local last
     for _, left in pairs(ends[file .. '\0' .. word]) do
       local o, best = left[1], last and last[1]
-      if (o.row == row and o.col < col or o.row == row - 1) and not (best and (best.row > o.row or best.row == o.row and best.col > o.col)) then
+      if
+        (o.row == row and o.col < col or o.row == row - 1)
+        and not (best and (best.row > o.row or best.row == o.row and best.col > o.col))
+      then
         last = left
       end
     end
@@ -496,7 +542,8 @@ function M.target(idx, using)
     using.to, using.why = false, 'doubt' -- for one that leads to itself
     local names, top = {}, nil
     if using.text then
-      names, top = vim.split(using.text:gsub('%s', ''):gsub('^::', ''), '::'), using.text:find('^::') ~= nil
+      names, top =
+        vim.split(using.text:gsub('%s', ''):gsub('^::', ''), '::'), using.text:find('^::') ~= nil
     else
       for _, sym in ipairs(index.at(idx, using.file, using.name) or {}) do
         for _, o in ipairs(sym.refs) do
@@ -600,7 +647,8 @@ function M.way(idx, file, name, occ, vis)
       names, top = qualifier(idx, file, name, occ)
     end
     if not names then
-      local how = not occ.dot and occ.at ~= 'val' and all.last[occ.recv or ''] and 'doubt' or 'other'
+      local how = not occ.dot and occ.at ~= 'val' and all.last[occ.recv or ''] and 'doubt'
+        or 'other'
       return { how = how, key = how, space = '', inside = {} }
     end
   end
@@ -631,7 +679,10 @@ function M.way(idx, file, name, occ, vis)
     above = above + (row <= occ.row and 1 or 0)
     within = fn and fn.range[1] <= row and row <= occ.row and fn.row or within -- it may hold in this function only
   end
-  local key = table.concat({ space, names and table.concat(names, '::') or '', tostring(top), above, within }, '\1')
+  local key = table.concat(
+    { space, names and table.concat(names, '::') or '', tostring(top), above, within },
+    '\1'
+  )
   return { key = key, space = space, inside = inside, names = names, top = top }
 end
 

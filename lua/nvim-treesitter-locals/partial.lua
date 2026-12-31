@@ -97,7 +97,11 @@ end
 function M.same(a, b, row)
   if a:id() == b:id() then
     return true
-  elseif a:type() ~= b:type() or a:child_count() ~= b:child_count() or a:missing() ~= b:missing() then
+  elseif
+    a:type() ~= b:type()
+    or a:child_count() ~= b:child_count()
+    or a:missing() ~= b:missing()
+  then
     return false
   elseif not row or b:end_() < row or b:start() > row then
     if a:byte_length() ~= b:byte_length() then
@@ -144,7 +148,10 @@ local function defines(analysis, first, last)
     for _, def in ipairs((sym.vis ~= 'local' or LOCAL[sym.kind]) and sym.defs or {}) do
       if first <= def.row and def.row <= last then
         local recv = (def.recv or ''):gsub('([@:])%d+', '%1') -- owners without a name are told by their position
-        out[#out + 1] = table.concat({ sym.name, sym.ns or '', sym.vis == 'local' and '' or 'top', def.kind or sym.kind, recv }, ' ')
+        out[#out + 1] = table.concat(
+          { sym.name, sym.ns or '', sym.vis == 'local' and '' or 'top', def.kind or sym.kind, recv },
+          ' '
+        )
       end
     end
   end
@@ -169,7 +176,8 @@ local function rest_of(first, last, was, start)
   if not nodes then
     return nil
   end
-  local rest = { first = first, last = last, was = was, nodes = nodes, symbols = {}, from = {}, names = {} }
+  local rest =
+    { first = first, last = last, was = was, nodes = nodes, symbols = {}, from = {}, names = {} }
   rest.defines = defines(whole.analysis, first, was)
   local move = last - was
 
@@ -309,7 +317,9 @@ function M.analyze(bufnr, root, text, lang, row, col)
     return nil -- it would take as long
   end
   -- the text around these rows is the same
-  local after = text:sub((stop > 0 and text:sub(stop, stop) == '\n' and stop or text:find('\n', stop + 1, true)) + 1)
+  local after = text:sub(
+    (stop > 0 and text:sub(stop, stop) == '\n' and stop or text:find('\n', stop + 1, true)) + 1
+  )
   local old = whole.text:sub(start + 1, #whole.text - #after)
   if whole.text ~= text:sub(1, start) .. old .. after or old ~= '' and old:sub(-1) ~= '\n' then
     return nil
@@ -335,7 +345,10 @@ function M.analyze(bufnr, root, text, lang, row, col)
     local function copy(sym)
       local new = copies[sym]
       if not new then
-        new = setmetatable({ defs = vim.list_slice(sym.defs), refs = vim.list_slice(sym.refs) }, { __index = sym })
+        new = setmetatable(
+          { defs = vim.list_slice(sym.defs), refs = vim.list_slice(sym.refs) },
+          { __index = sym }
+        )
         copies[sym], into[#into + 1] = new, new
       end
       return new
@@ -382,7 +395,12 @@ function M.analyze(bufnr, root, text, lang, row, col)
         if at and first <= at and at <= was then
           n = n + 1
           local new = own[n]
-          if not new or new.path ~= import.path or new.name ~= import.name or new.item ~= import.item then
+          if
+            not new
+            or new.path ~= import.path
+            or new.name ~= import.name
+            or new.item ~= import.item
+          then
             return nil
           end
           import, by_number[i] = new, new
@@ -466,7 +484,17 @@ function M.replace(tree, text, from, to, new, lang)
   local col = #new:match('[^\n]*$') + (lines == 0 and from[2] or 0)
   -- Neovim parses only what changed in a buffer, but has no public function to do so in a string
   local ok, root = pcall(function()
-    tree = tree:edit(from[3], to[3], from[3] + #new, from[1], from[2], to[1], to[2], from[1] + lines, col)
+    tree = tree:edit(
+      from[3],
+      to[3],
+      from[3] + #new,
+      from[1],
+      from[2],
+      to[1],
+      to[2],
+      from[1] + lines,
+      col
+    )
     return (vim._create_ts_parser(lang):parse(tree, text, true))
   end)
   return text, (ok and root or vim.treesitter.get_string_parser(text, lang):parse()[1]):root()
@@ -495,9 +523,12 @@ local function unclosed(root, row, last)
     return out[1] and out[1]:type() == 'ERROR' and vim.list_extend(around(out[1]), out, 2) or out
   end
   local nodes, open = around(root), {}
-  if root:type() ~= 'ERROR' and not vim.iter(nodes):any(function(node)
-    return node:has_error() or node:parent():type() == 'ERROR'
-  end) then
+  if
+    root:type() ~= 'ERROR'
+    and not vim.iter(nodes):any(function(node)
+      return node:has_error() or node:parent():type() == 'ERROR'
+    end)
+  then
     return nil
   end
   local function visit(node)
@@ -537,10 +568,15 @@ local function closed(bufnr, tree, lang, from, pos)
   end
   local c = lang == 'c' or lang == 'cpp'
   -- (in C, what starts at the left edge is no call but a function that is being defined, or a macro)
-  if own == 0 or c and vim.api.nvim_buf_get_lines(bufnr, from[1], from[1] + 1, false)[1]:find('^%S') then
+  if
+    own == 0
+    or c and vim.api.nvim_buf_get_lines(bufnr, from[1], from[1] + 1, false)[1]:find('^%S')
+  then
     return text, root, false
   end
-  local line, start = vim.api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1], vim.api.nvim_buf_get_offset(bufnr, pos[1])
+  local line, start =
+    vim.api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1],
+    vim.api.nvim_buf_get_offset(bufnr, pos[1])
   local cursor, stop = { pos[1], pos[2], start + pos[2] }, { pos[1], #line, start + #line }
   -- what is around the call may be closed further down, and what is behind the cursor belong to its arguments
   for _, to in ipairs(pos[2] < #line and { cursor, stop } or { cursor }) do
@@ -570,12 +606,22 @@ end
 ---@return tsl.Analysis?
 function M.get(bufnr, name, from, pos)
   local parser = locals.parser(bufnr)
-  if not parser or parser:language_for_range({ name[1], name[2], name[1], name[2] + 1 }):lang() ~= parser:lang() then
+  if
+    not parser
+    or parser:language_for_range({ name[1], name[2], name[1], name[2] + 1 }):lang()
+      ~= parser:lang()
+  then
     return locals.get(bufnr, name)
   end
   local lang = parser:lang()
   local text, root, changed = closed(bufnr, parser:trees()[1], lang, from, pos)
-  if changed and typed and typed.bufnr == bufnr and typed.text == text and typed.analysis.lang == lang then
+  if
+    changed
+    and typed
+    and typed.bufnr == bufnr
+    and typed.text == text
+    and typed.analysis.lang == lang
+  then
     return typed.analysis
   end
   root = locals.tree(root, text, lang)

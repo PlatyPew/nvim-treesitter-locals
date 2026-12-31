@@ -19,7 +19,9 @@ if job.parsers then
 end
 
 if job.unused then
-  return io.write(vim.mpack.encode(require('nvim-treesitter-locals.unused').scan(unpack(job.unused))))
+  return io.write(
+    vim.mpack.encode(require('nvim-treesitter-locals.unused').scan(unpack(job.unused)))
+  )
 end
 
 for n, file in pairs(job.files) do

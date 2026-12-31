@@ -6,7 +6,8 @@ local function installed(lang)
   return vim.api.nvim_get_runtime_file('parser/' .. lang .. '.*', false)[1]
 end
 local fixture, stored = installed('javascript'), installed('typescript')
-local python, rust, tsx, zig = installed('python'), installed('rust'), installed('tsx'), installed('zig')
+local python, rust, tsx, zig =
+  installed('python'), installed('rust'), installed('tsx'), installed('zig')
 local data = vim.fn.tempname()
 local requests, messages = {}, {}
 
@@ -87,7 +88,11 @@ describe('parsers option', function()
     vim.fn.writefile({ 'int x;' }, root .. '/b.c')
     vim.fn.writefile({ 'export function f() {}' }, root .. '/c.ts')
     local index = require('nvim-treesitter-locals.index')
-    require('nvim-treesitter-locals').setup({ parsers = true, cross_file = true, keymaps = { goto_definition = 'gd' } })
+    require('nvim-treesitter-locals').setup({
+      parsers = true,
+      cross_file = true,
+      keymaps = { goto_definition = 'gd' },
+    })
 
     -- indexing alone loads what is stored, but downloads nothing
     open(root .. '/b.c', 'c')
@@ -113,12 +118,17 @@ describe('parsers option', function()
     assert.equals(1, unread)
 
     -- two buffers wait for one download; .jsx uses the same parser
-    local js, jsx = open(root .. '/new.js', 'javascript'), open(root .. '/new.jsx', 'javascriptreact')
+    local js, jsx =
+      open(root .. '/new.js', 'javascript'), open(root .. '/new.jsx', 'javascriptreact')
     assert.is_true(vim.wait(5000, function()
       return has_map(js) and has_map(jsx)
     end))
     assert.equals(1, #requests)
-    assert.truthy(requests[1]:find('^https://github.com/PlatyPew/nvim%-treesitter%-locals/releases/download/v0/javascript%-[%w_-]+%.so$'))
+    assert.truthy(
+      requests[1]:find(
+        '^https://github.com/PlatyPew/nvim%-treesitter%-locals/releases/download/v0/javascript%-[%w_-]+%.so$'
+      )
+    )
     assert.equals(2, #downloaded())
     idx = nil
     index.update(vim.uv.fs_realpath(root), function(i)

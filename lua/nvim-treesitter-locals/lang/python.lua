@@ -28,7 +28,13 @@ end
 
 --- Whether `name` is one of the words in the text of `node`.
 local function mentions(node, name, source)
-  return node ~= nil and (' ' .. ts.get_node_text(node, source):gsub('[^%w_\128-\255]+', ' ') .. ' '):find(' ' .. name .. ' ', 1, true) ~= nil
+  return node ~= nil
+    and (' ' .. ts.get_node_text(node, source):gsub('[^%w_\128-\255]+', ' ') .. ' '):find(
+        ' ' .. name .. ' ',
+        1,
+        true
+      )
+      ~= nil
 end
 
 ---@class tsl.python.Class
@@ -95,7 +101,10 @@ local function class_of(object, facts, source)
   local direct = true
   while scope do
     -- names of a class body are seen from that body only
-    if scope:type() == 'function_definition' or (direct and scope:type() == 'class_definition' and child:type() == 'block') then
+    if
+      scope:type() == 'function_definition'
+      or (direct and scope:type() == 'class_definition' and child:type() == 'block')
+    then
       local class = facts.named[path_of(scope, source) .. '.' .. text]
       if class then
         return class
@@ -127,7 +136,10 @@ local function facts_of(node, source)
   if last and last.root:equal(root) then
     return last
   end
-  query = query or ts.query.parse('python', [[
+  query = query
+    or ts.query.parse(
+      'python',
+      [[
     (global_statement (identifier) @global)
     (nonlocal_statement (identifier) @nonlocal)
     (import_statement name: (dotted_name (identifier) . (identifier)) @module)
@@ -142,8 +154,21 @@ local function facts_of(node, source)
     (import_from_statement module_name: (dotted_name) @_from name: [
       (dotted_name) @replace (aliased_import name: (dotted_name) @replace)]
       (#any-of? @_from "dataclasses" "copy") (#eq? @replace "replace"))
-  ]])
-  local facts = { root = root, governed = {}, ruled = {}, bound = {}, functions = {}, classes = {}, named = {}, count = {}, modules = {}, parsed = {}, replace = {} }
+  ]]
+    )
+  local facts = {
+    root = root,
+    governed = {},
+    ruled = {},
+    bound = {},
+    functions = {},
+    classes = {},
+    named = {},
+    count = {},
+    modules = {},
+    parsed = {},
+    replace = {},
+  }
   for id, n in query:iter_captures(root, source) do
     local cap = query.captures[id]
     if cap == '_from' or cap == '_call' then -- only there for its predicate
@@ -155,12 +180,14 @@ local function facts_of(node, source)
       facts.modules[ts.get_node_text(n, source)] = true
     elseif cap == 'class' then
       local name = ts.get_node_text(n:field('name')[1], source)
-      local class = { id = n:id(), name = name, path = path_of(n, source), body = {}, fields = {}, bases = {} }
+      local class =
+        { id = n:id(), name = name, path = path_of(n, source), body = {}, fields = {}, bases = {} }
       for base in (n:field('superclasses')[1] or n:field('name')[1]):iter_children() do
         base = base:type() == 'subscript' and base:field('value')[1] or base -- `Generic[T]`
         local last_name = base:type() == 'attribute' and base:field('attribute')[1] or base
         if last_name:type() == 'identifier' then
-          class.bases[#class.bases + 1] = { name = ts.get_node_text(base, source), class = class_of(base, facts, source) }
+          class.bases[#class.bases + 1] =
+            { name = ts.get_node_text(base, source), class = class_of(base, facts, source) }
         end
       end
       facts.classes[n:id()] = class
@@ -354,7 +381,13 @@ local function called(node, name, source)
     local object = callee:field('object')[1]
     local super = super_of(object, facts, source)
     class = super or class_of(object, facts, source)
-    fn = class and method_of(class, ts.get_node_text(callee:field('attribute')[1], source), facts, super ~= nil)
+    fn = class
+      and method_of(
+        class,
+        ts.get_node_text(callee:field('attribute')[1], source),
+        facts,
+        super ~= nil
+      )
   end
   local param = fn and parameter(fn, name, source)
   -- `f(kwargs=1)` is an entry of `**kwargs`
@@ -370,7 +403,8 @@ end
 local function keyword(node, name, source)
   local call = node:parent():parent():parent()
   local callee = call and call:type() == 'call' and call:field('function')[1]
-  local last_name = callee and callee:type() == 'attribute' and callee:field('attribute')[1] or callee
+  local last_name = callee and callee:type() == 'attribute' and callee:field('attribute')[1]
+    or callee
   if not last_name or last_name:type() ~= 'identifier' then
     return false
   end
@@ -380,7 +414,10 @@ local function keyword(node, name, source)
   local copied
   if text == '_replace' then
     copied = object
-  elseif not object and facts.replace[text] or text == 'replace' and (from == 'dataclasses' or from == 'copy') then
+  elseif
+    not object and facts.replace[text]
+    or text == 'replace' and (from == 'dataclasses' or from == 'copy')
+  then
     copied = node:parent():parent():named_child(0)
   end
   if copied then
@@ -388,10 +425,17 @@ local function keyword(node, name, source)
   end
   local class = class_of(callee, facts, source)
   if class then
-    return not defining(class, '__init__', facts) and not defining(class, '__new__', facts) and { member = true, recv = owner_of(callee, name, facts, source) }
+    return not defining(class, '__init__', facts)
+      and not defining(class, '__new__', facts)
+      and { member = true, recv = owner_of(callee, name, facts, source) }
   end
   local class_like = text:find('^_*%u')
-  return { member = true, recv = text, ns = not class_like and 'argument' or nil, kind = class_like and 'argument' or nil }
+  return {
+    member = true,
+    recv = text,
+    ns = not class_like and 'argument' or nil,
+    kind = class_like and 'argument' or nil,
+  }
 end
 
 local TYPEPARAM = [[(type_parameter (type [
@@ -470,13 +514,15 @@ return {
   member_scopes = { class_definition = 'member' },
   globals = false, -- a name nothing in the file binds is a builtin
   -- methods of strings, bytes, lists, dicts, sets and files
-  builtin_methods = langs.set('add append capitalize casefold center clear close copy count decode difference difference_update discard'
-    .. ' encode endswith expandtabs extend find fileno flush format format_map fromhex fromkeys get hex index insert intersection'
-    .. ' intersection_update isalnum isalpha isascii isdecimal isdigit isdisjoint isidentifier islower isnumeric isprintable isspace'
-    .. ' issubset issuperset istitle isupper items join keys ljust lower lstrip maketrans partition pop popitem read readable readline'
-    .. ' readlines remove removeprefix removesuffix replace reverse rfind rindex rjust rpartition rsplit rstrip seek seekable'
-    .. ' setdefault sort split splitlines startswith strip swapcase symmetric_difference symmetric_difference_update tell title'
-    .. ' translate truncate union update upper values writable write writelines zfill'),
+  builtin_methods = langs.set(
+    'add append capitalize casefold center clear close copy count decode difference difference_update discard'
+      .. ' encode endswith expandtabs extend find fileno flush format format_map fromhex fromkeys get hex index insert intersection'
+      .. ' intersection_update isalnum isalpha isascii isdecimal isdigit isdisjoint isidentifier islower isnumeric isprintable isspace'
+      .. ' issubset issuperset istitle isupper items join keys ljust lower lstrip maketrans partition pop popitem read readable readline'
+      .. ' readlines remove removeprefix removesuffix replace reverse rfind rindex rjust rpartition rsplit rstrip seek seekable'
+      .. ' setdefault sort split splitlines startswith strip swapcase symmetric_difference symmetric_difference_update tell title'
+      .. ' translate truncate union update upper values writable write writelines zfill'
+  ),
   empty_bases = langs.set('object ABC Generic Protocol'),
   qualified = true, -- `mod.name` reaches the top-level `name` of mod.py
   keywords = 'False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield',
@@ -494,9 +540,20 @@ return {
       -- `self.x = 1` defines a member of the class; the receiver is a plain reference
       local owner = owner_of(parent:field('object')[1], name, facts_of(node, source), source)
       return is_field(node, 'attribute') and { member = true, recv = owner, loose = not owner }
-    elseif (ptype == 'default_parameter' or ptype == 'typed_default_parameter' or ptype == 'named_expression') and not is_field(node, 'name') then
+    elseif
+      (
+        ptype == 'default_parameter'
+        or ptype == 'typed_default_parameter'
+        or ptype == 'named_expression'
+      ) and not is_field(node, 'name')
+    then
       return false -- stock also captures the value of `a=b` / `(a := b)`
-    elseif kind == 'import' and ptype == 'dotted_name' and node:prev_sibling() and parent:parent():type() == 'import_statement' then
+    elseif
+      kind == 'import'
+      and ptype == 'dotted_name'
+      and node:prev_sibling()
+      and parent:parent():type() == 'import_statement'
+    then
       return false -- `import os.path` binds only `os`
     elseif kind == 'parameter' then
       local facts, scope = facts_of(node, source), around(node)
@@ -566,7 +623,8 @@ return {
         local facts, object = facts_of(node, source), parent:field('object')[1]
         local path = object:type() == 'attribute' and ts.get_node_text(object, source)
         local owner = path and facts.modules[path] and path or owner_of(object, name, facts, source)
-        local parsed = object:type() == 'identifier' and facts.parsed[ts.get_node_text(object, source)]
+        local parsed = object:type() == 'identifier'
+          and facts.parsed[ts.get_node_text(object, source)]
         return { member = true, recv = owner, loose = parsed and not owner or nil }
       end
     elseif ptype == 'keyword_argument' then
@@ -580,7 +638,12 @@ return {
       local last_name = class and class:named_child(class:named_child_count() - 1)
       return {
         member = true,
-        recv = last_name and (owner_of(last_name, name, facts_of(node, source), source) or ts.get_node_text(last_name, source)) or nil,
+        recv = last_name
+            and (owner_of(last_name, name, facts_of(node, source), source) or ts.get_node_text(
+              last_name,
+              source
+            ))
+          or nil,
       }
     elseif ptype == 'global_statement' then
       return { scope = 'global' }

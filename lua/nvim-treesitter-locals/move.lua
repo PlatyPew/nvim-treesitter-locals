@@ -154,7 +154,9 @@ local function python_packages(root, files, map)
     local old, new = module_path(path), module_path(map(path))
     while langs.group(entry.lang) == 'python' and inside(root, old) do
       local up, to, there = dirname(old), map(dirname(old)), dirname(new)
-      local was, is = pairs_of[basename(up) .. '.' .. basename(old)], pairs_of[basename(there) .. '.' .. basename(new)]
+      local was, is =
+        pairs_of[basename(up) .. '.' .. basename(old)],
+        pairs_of[basename(there) .. '.' .. basename(new)]
       if was or is and to == there then
         out[up], out[to] = true, true
       end
@@ -182,20 +184,22 @@ local function view(root, files, syms_of, rename, at)
     end
   end
   -- worked out when asked for: that is a few names of all in the project
-  out.names = setmetatable({}, { __index = function(names, name)
-    local by_path = {}
-    for path, syms in pairs(syms_of(name)) do
-      local to = rename(path)
-      for _, sym in ipairs(to and syms or {}) do
-        if sym.ns ~= 'argument' then -- `f(name=1)` in Python is no use of a module
-          by_path[to] = by_path[to] or {}
-          table.insert(by_path[to], sym)
+  out.names = setmetatable({}, {
+    __index = function(names, name)
+      local by_path = {}
+      for path, syms in pairs(syms_of(name)) do
+        local to = rename(path)
+        for _, sym in ipairs(to and syms or {}) do
+          if sym.ns ~= 'argument' then -- `f(name=1)` in Python is no use of a module
+            by_path[to] = by_path[to] or {}
+            table.insert(by_path[to], sym)
+          end
         end
       end
-    end
-    names[name] = by_path
-    return by_path
-  end })
+      names[name] = by_path
+      return by_path
+    end,
+  })
   out.dirs = python_dirs(root, out.files)
   return out
 end
@@ -210,9 +214,14 @@ local function out_of_sight(idx, done, known)
   local out, now = {}, mapper(done)
   for old in pairs(vim.tbl_extend('keep', done, known)) do
     local new = now(old)
-    local lang = new ~= old and not idx.files[old] and not idx.files[new] and uv.fs_lstat(new) and language(old)
+    local lang = new ~= old
+      and not idx.files[old]
+      and not idx.files[new]
+      and uv.fs_lstat(new)
+      and language(old)
     if lang and DIR_FILE[langs.group(lang)] then
-      local ok, analysis = pcall(index.analyze_text, table.concat(symbols.read_lines(new, nil, 0, 1e7), '\n'), lang)
+      local ok, analysis =
+        pcall(index.analyze_text, table.concat(symbols.read_lines(new, nil, 0, 1e7), '\n'), lang)
       out[old] = known[old] and ok and analysis and index.entry(analysis, old)
         or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
     end
@@ -348,7 +357,8 @@ end
 local function on_disk(mv, at)
   return vim.iter({ at, (mv.map(at)) }):any(function(path)
     return vim.iter(vim.fs.dir(dirname(path))):any(function(name)
-      return name == basename(path) or vim.startswith(name, basename(path) .. '.')
+      return name == basename(path)
+        or vim.startswith(name, basename(path) .. '.')
         or vim.startswith(name, basename(path):gsub('%.[cm]?jsx?$', '') .. '.d.') -- `./a.js` for a.d.ts
     end)
   end)
@@ -426,7 +436,12 @@ local function find(project, from, path)
     end
     at = at .. '/' .. name
   end
-  return { at = at, module = module_at(project, at) or project.dirs[at] and at or nil, start = start, sure = sure }
+  return {
+    at = at,
+    module = module_at(project, at) or project.dirs[at] and at or nil,
+    start = start,
+    sure = sure,
+  }
 end
 
 --- Add the folders that become packages by the edits: `import c` of a c.py that goes to x/ is `import x.c`
@@ -545,15 +560,19 @@ local function binding(mv, at, init)
     for _, def in ipairs(sym.vis ~= 'member' and not sym.scope and sym.defs or {}) do
       local import = def.imp and entry.imports[def.imp]
       local item = import and item_of(import)
-      if not import or find(mv.before, init, item and join(import.path, item) or import.path).at ~= at then
+      if
+        not import
+        or find(mv.before, init, item and join(import.path, item) or import.path).at ~= at
+      then
         return 'own'
       end
       bound = 'module'
     end
   end
-  local star = entry and vim.iter(entry.imports):any(function(import)
-    return not import.name
-  end)
+  local star = entry
+    and vim.iter(entry.imports):any(function(import)
+      return not import.name
+    end)
   return star and 'star' or bound
 end
 
@@ -586,7 +605,10 @@ end
 local function respell_from(mv, from, to, path, imports)
   local before = mv.before
   local found = find(before, from, path)
-  local package = found.at and found.module and (found.module == found.at or basename(found.module) == '__init__.py') and found.at
+  local package = found.at
+    and found.module
+    and (found.module == found.at or basename(found.module) == '__init__.py')
+    and found.at
   local targets, others, names, modules, foreign = {}, false, {}, {}, false
   for i, import in pairs(imports) do
     local name = item_of(import) --[[@as string]]
@@ -605,13 +627,22 @@ local function respell_from(mv, from, to, path, imports)
       modules[basename(new)] = mv.map(module)
     else
       others = true
-      if at and bound ~= 'own' and itself(mv, at) or not package and may_move(mv, from, join(path, name)) then
+      if
+        at and bound ~= 'own' and itself(mv, at)
+        or not package and may_move(mv, from, join(path, name))
+      then
         return nil
       end
       -- a name the module does not have: an installed one of the same name may be meant
-      local place = found.at and path:find('^[^.]') and before.files[found.module or ''] and found.at .. '/' .. name
-      foreign = foreign or place and not binding(mv, place, found.module) and not on_disk(mv, place)
-        and not binding(mv, found.at .. '/__getattr__', found.module)
+      local place = found.at
+        and path:find('^[^.]')
+        and before.files[found.module or '']
+        and found.at .. '/' .. name
+      foreign = foreign
+        or place
+          and not binding(mv, place, found.module)
+          and not on_disk(mv, place)
+          and not binding(mv, found.at .. '/__getattr__', found.module)
     end
   end
   local target = only(targets)
@@ -638,7 +669,8 @@ end
 ---@return string?
 local function restyle(group, at, file, new)
   local js = group == 'ecma' and at:match('%.[cm]?jsx?$')
-  local stem = group == 'ecma' and (at:find('%.d$') or js and at:find('%.d%.[cm]?js$')) and bare or stem -- `./types.d`
+  local stem = group == 'ecma' and (at:find('%.d$') or js and at:find('%.d%.[cm]?js$')) and bare
+    or stem -- `./types.d`
   if at == file then
     return js and new:gsub('%.([cm]?)ts(x?)$', '.%1js%2') or new
   end
@@ -678,22 +710,27 @@ local function path_ways(mv, from, to, group, path)
     return open == '' or basename(dir) == 'include' or dir == mv.before.root and text:find('/')
   end
   local out = {}
-  for i, dir in ipairs(file and {
-    dirname(from),
-    mv.before.root,
-    vim.endswith(file, '/' .. name) and file:sub(1, -#name - 2) or nil,
-  } or {}) do
-    out[#out + 1] = (open == '' or i > 1) and certain(dir, name) and {
-      at = index.absolute(dir, name),
-      write = function(at)
-        local text = inside(dir, at) and at:sub(#dir + 2) or nil
-        if i == 1 then
-          text = index.absolute(there, name) == at and name or relative(there, at)
-          text = name:find('^%./') and text or text:gsub('^%./', '')
-        end
-        return text and certain(dir, text) and open .. text or nil
-      end,
-    } or nil
+  for i, dir in
+    ipairs(file and {
+      dirname(from),
+      mv.before.root,
+      vim.endswith(file, '/' .. name) and file:sub(1, -#name - 2) or nil,
+    } or {})
+  do
+    out[#out + 1] = (open == '' or i > 1)
+        and certain(dir, name)
+        and {
+          at = index.absolute(dir, name),
+          write = function(at)
+            local text = inside(dir, at) and at:sub(#dir + 2) or nil
+            if i == 1 then
+              text = index.absolute(there, name) == at and name or relative(there, at)
+              text = name:find('^%./') and text or text:gsub('^%./', '')
+            end
+            return text and certain(dir, text) and open .. text or nil
+          end,
+        }
+      or nil
   end
   return out
 end
@@ -711,12 +748,14 @@ local function ways(mv, from, to, group, path)
     return path_ways(mv, from, to, group, path)
   end
   if path:find('^%.') then
-    return { {
-      at = index.absolute(here, path),
-      write = function(at)
-        return index.absolute(there, path) == at and path or relative(there, at)
-      end,
-    } }
+    return {
+      {
+        at = index.absolute(here, path),
+        write = function(at)
+          return index.absolute(there, path) == at and path or relative(there, at)
+        end,
+      },
+    }
   end
 
   local out = {}
@@ -770,14 +809,19 @@ local function respell(mv, from, to, group, path)
   end
   -- a stylesheet or the like has no entry in the index
   local unknown = next(files) == nil
-  local lost = unknown and (group == 'c' and unlisted(mv, path) or vim.iter(list):any(function(way)
-    return itself(mv, way.at)
-  end)) or file and vim.iter(list):any(function(way) -- a.css moves, but not its a.css.d.ts
-    return file == way.at .. '.d.ts' and mv.moves[way.at] and mv.map(file) == file
-  end)
-  local touched = lost or may_move(mv, from, path, group) or not file and vim.iter(list):any(function(way)
-    return mv.map(way.at) ~= way.at
-  end)
+  local lost = unknown
+      and (group == 'c' and unlisted(mv, path) or vim.iter(list):any(function(way)
+        return itself(mv, way.at)
+      end))
+    or file
+      and vim.iter(list):any(function(way) -- a.css moves, but not its a.css.d.ts
+        return file == way.at .. '.d.ts' and mv.moves[way.at] and mv.map(file) == file
+      end)
+  local touched = lost
+    or may_move(mv, from, path, group)
+    or not file and vim.iter(list):any(function(way)
+      return mv.map(way.at) ~= way.at
+    end)
   if not touched and dirname(from) == dirname(to) then
     return path
   elseif lost or path:find('${', 1, true) then
@@ -826,14 +870,19 @@ function M.target(idx, from, path)
       dirs = python_dirs(idx.root, idx.files),
       packages = python_packages(idx.root, idx.files, mapper({})),
     }, from, path)
-    local certain = found.at and idx.files[found.module or ''] and not doubtful(idx, from, path, found.module)
+    local certain = found.at
+      and idx.files[found.module or '']
+      and not doubtful(idx, from, path, found.module)
     return certain and found.module or nil
   end
   local file = only(lookup(idx, from, group, path))
-  local certain = idx.files[file or ''] and vim.iter(ways({ before = idx, after = idx, moves = {} }, from, from, group, path)):any(function(way)
-    return restyle(group, way.at, file, file) ~= nil
-      and not (file == way.at .. '.d.ts' and vim.fn.filereadable(way.at) == 1) -- a.css.d.ts goes with a.css
-  end)
+  local certain = idx.files[file or '']
+    and vim
+      .iter(ways({ before = idx, after = idx, moves = {} }, from, from, group, path))
+      :any(function(way)
+        return restyle(group, way.at, file, file) ~= nil
+          and not (file == way.at .. '.d.ts' and vim.fn.filereadable(way.at) == 1) -- a.css.d.ts goes with a.css
+      end)
   return certain and file or nil
 end
 
@@ -857,7 +906,10 @@ function M.importers(idx, file)
     local start
     for _, at in ipairs({ stem(file), dir }) do
       local tail = '/' .. path:gsub('%.', '/')
-      start = start or (at == stem(file) or basename(stem(file)) == DIR_FILE[group]) and vim.endswith(at, tail) and at:sub(1, -#tail - 1)
+      start = start
+        or (at == stem(file) or basename(stem(file)) == DIR_FILE[group])
+          and vim.endswith(at, tail)
+          and at:sub(1, -#tail - 1)
     end
     if not start then
       return false
@@ -882,7 +934,8 @@ function M.importers(idx, file)
       return #rest == 0 or ('.' .. path .. '.'):find('.' .. name .. '.', 1, true) ~= nil, #rest == 0
     elseif group == 'ecma' then
       local package = path:match('^@[^/]+/[^/]+') or path:match('^[^/]+')
-      return guess(idx, from, path)[file] or index.package_of(idx, dirname(from), package) ~= nil, true
+      return guess(idx, from, path)[file] or index.package_of(idx, dirname(from), package) ~= nil,
+        true
     elseif group == 'rust' then
       local first, _, parts = path:match('^[%w_]+'), path:gsub('[%w_]+', '')
       local function below(start) -- (else it is the module `start` that was found)
@@ -893,17 +946,20 @@ function M.importers(idx, file)
       local rooted = first == 'crate' or first == 'self' or first == 'super'
       return rooted or below('self') or not below('super') and not below('crate'), #rest == 0
     end
-    return guess(idx, from, path)[file] and (path:find('^%.') ~= nil or starts_right(from, path)), true
+    return guess(idx, from, path)[file] and (path:find('^%.') ~= nil or starts_right(from, path)),
+      true
   end
 
   --- Whether the package `init` has a `name` of its own, that is not the module `file`.
   local function hidden(init, name_)
     return vim.iter(index.at(idx, init, name_) or {}):any(function(sym)
-      return sym.vis ~= 'member' and not sym.scope and vim.iter(sym.defs):any(function(def)
-        local import = idx.files[init].imports[def.imp]
-        local item = import and item_of(import)
-        return not import or not (leads(init, item and join(import.path, item) or import.path))
-      end)
+      return sym.vis ~= 'member'
+        and not sym.scope
+        and vim.iter(sym.defs):any(function(def)
+          local import = idx.files[init].imports[def.imp]
+          local item = import and item_of(import)
+          return not import or not (leads(init, item and join(import.path, item) or import.path))
+        end)
     end)
   end
 
@@ -923,7 +979,8 @@ function M.importers(idx, file)
     elseif group == 'rust' then
       -- what starts in another module does not lead to the root of the crate
       local start = path:match('^[%w_]+::[%w_]+') or path
-      return path:find('super', 1, true) ~= nil or CRATE[base] and (CRATE[basename(from)] or leads_from_dir(from, start))
+      return path:find('super', 1, true) ~= nil
+        or CRATE[base] and (CRATE[basename(from)] or leads_from_dir(from, start))
     elseif group == 'ecma' then
       return not path:find('^%.') or path:find('[^./]') == nil
     end
@@ -931,7 +988,9 @@ function M.importers(idx, file)
   end
 
   for from, entry in pairs(idx.files) do
-    for _, import in ipairs(from ~= file and langs.group(entry.lang) == group and entry.imports or {}) do
+    for _, import in
+      ipairs(from ~= file and langs.group(entry.lang) == group and entry.imports or {})
+    do
       local pos, path, item = import.path_pos, import.path, item_of(import)
       if DIR_FILE[group] then
         path = M.written(group, import)
@@ -951,9 +1010,10 @@ function M.importers(idx, file)
           found = leads_from_dir(from, path)
         end
         if not found and group == 'python' and item == name and leads(from, join(path, item)) then
-          found, at = not vim.iter(pairs(index.resolve(idx, from, path))):any(function(init)
-            return hidden(init, item)
-          end), import.pos
+          found, at =
+            not vim.iter(pairs(index.resolve(idx, from, path))):any(function(init)
+              return hidden(init, item)
+            end), import.pos
         end
       end
       -- the index does not tell `package a.b;` and `a.b.C` in the code from imports
@@ -962,7 +1022,15 @@ function M.importers(idx, file)
         found = line:sub(1, pos[2]):find('%f[%w]import%s+%l*%s*$') ~= nil
       end
       if found then
-        out[#out + 1] = { file = from, row = at[1], col = at[2], end_col = at[3], name = name, kind = 'import', vis = 'extern' }
+        out[#out + 1] = {
+          file = from,
+          row = at[1],
+          col = at[2],
+          end_col = at[3],
+          name = name,
+          kind = 'import',
+          vis = 'extern',
+        }
       end
     end
   end
@@ -992,9 +1060,10 @@ local function captured(mv, from, to, group, path, items)
     local was, now = find(mv.before, from, name).module, find(mv.after, to, name).module
     return mv.after.files[now or ''] and (was or new_too) and now ~= (was and mv.map(was))
   end
-  return changed(path, true) or vim.iter(pairs(items)):any(function(_, import)
-    return changed(join(path, item_of(import)), false)
-  end)
+  return changed(path, true)
+    or vim.iter(pairs(items)):any(function(_, import)
+      return changed(join(path, item_of(import)), false)
+    end)
 end
 
 ---@class tsl.MoveStatement
@@ -1049,9 +1118,14 @@ local function rebind(analysis, source, whole, froms, is_exported, edit, skip)
         return not def.imp
       end)
       or vim.iter(analysis.symbols):any(function(s)
-        return s ~= sym and s.name == name and (s.vis ~= 'member' or vim.iter(s.defs):any(function(def)
-          return lines[def.row + 1]:sub(def.col, def.col) ~= '.' -- `log = 1` in a class, not `self.log = 1`
-        end))
+        return s ~= sym
+          and s.name == name
+          and (
+            s.vis ~= 'member'
+            or vim.iter(s.defs):any(function(def)
+              return lines[def.row + 1]:sub(def.col, def.col) ~= '.' -- `log = 1` in a class, not `self.log = 1`
+            end)
+          )
       end)
     claimed[name] = claimed[name] or not other and what or nil
     return other
@@ -1066,14 +1140,18 @@ local function rebind(analysis, source, whole, froms, is_exported, edit, skip)
     local todo, sure = {}, true
     for i, name in pairs(from.names) do
       local import = analysis.imports[i]
-      local occ = import.item and vim.iter(analysis.occs):find(function(occ) -- `from a import b as c`
-        return occ.imp == i and occ.sym.name == import.item
-      end) or not import.item and analysis:at(import.pos[1], import.pos[2])
+      local occ = import.item
+          and vim.iter(analysis.occs):find(function(occ) -- `from a import b as c`
+            return occ.imp == i and occ.sym.name == import.item
+          end)
+        or not import.item and analysis:at(import.pos[1], import.pos[2])
       if not occ then
         sure = false
       elseif import.item then
         todo[#todo + 1] = { occ, name }
-      elseif #(occ.sym.imports or {}) > 1 or keeps(occ.sym, name, from.statement.text .. '.' .. name) then
+      elseif
+        #(occ.sym.imports or {}) > 1 or keeps(occ.sym, name, from.statement.text .. '.' .. name)
+      then
         todo[#todo + 1] = { occ, name .. ' as ' .. occ.sym.name }
       else
         for _, use in ipairs(analysis.occs) do
@@ -1131,7 +1209,9 @@ local function rebind(analysis, source, whole, froms, is_exported, edit, skip)
       local first = s.text:match('^[^.]+')
       if first ~= sym.name then
         -- (`global helper` has no room for `pkg.helper`)
-        blocked = keeps(sym, first, s.text == first and first or first .. '.') or blocked or s.path == sym.name and s.text ~= first
+        blocked = keeps(sym, first, s.text == first and first or first .. '.')
+          or blocked
+          or s.path == sym.name and s.text ~= first
       end
     end
     for _, i in ipairs(leaves and sym.imports or {}) do -- the name has to go everywhere
@@ -1181,10 +1261,13 @@ local function through_package(mv, found)
   --- Whether `ref` is a name of `package`, taken out of what `import` brings into `file`.
   local function reaches(file, ref, import, package)
     local item = item_of(import)
-    return vim.iter(pairs(guess(before, file, item and join(import.path, item) or import.path))):any(function(thing)
-      local start = module_path(thing)
-      return start == package or ref.deep and ref.recv == basename(package) and inside(start, package)
-    end)
+    return vim
+      .iter(pairs(guess(before, file, item and join(import.path, item) or import.path)))
+      :any(function(thing)
+        local start = module_path(thing)
+        return start == package
+          or ref.deep and ref.recv == basename(package) and inside(start, package)
+      end)
   end
 
   for at in pairs(modules) do
@@ -1199,7 +1282,9 @@ local function through_package(mv, found)
         for _, ref in ipairs((free or sym.vis == 'member') and sym.refs or {}) do
           local imports = {}
           for _, i in ipairs(ref.at == 'imp' and not ref.imp and ref.via or {}) do
-            imports[#imports + 1] = reaches(file, ref, entry.imports[i], package) and entry.imports[i] or nil
+            imports[#imports + 1] = reaches(file, ref, entry.imports[i], package)
+                and entry.imports[i]
+              or nil
           end
           if #imports > 0 or free and not ref.imp then
             found(file, ref, imports)
@@ -1222,7 +1307,8 @@ local function stale_configs(mv, from, found)
     local _, with = mv.map(rule.source)
     for _, target in ipairs(rule.targets) do
       local folder = target:match('^(.*)/[^/]*%*')
-      local named = folder and {} or vim.tbl_keys(index.resolve(mv.before, from, relative(dir, target)))
+      local named = folder and {}
+        or vim.tbl_keys(index.resolve(mv.before, from, relative(dir, target)))
       for _, path in ipairs(vim.list_extend(named, { folder or target })) do
         local _, moved = mv.map(path)
         found[rule.source] = found[rule.source] or moved and moved ~= with or nil

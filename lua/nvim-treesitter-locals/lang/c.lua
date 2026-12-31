@@ -2,7 +2,8 @@ local langs = require('nvim-treesitter-locals.lang')
 local is_field = langs.is_field
 
 -- `struct S`, `union U`, `enum E` (and `class C` for the C++ pack built on this one)
-local TAGS = { struct_specifier = true, union_specifier = true, enum_specifier = true, class_specifier = true }
+local TAGS =
+  { struct_specifier = true, union_specifier = true, enum_specifier = true, class_specifier = true }
 -- parents of a forward declaration `struct S;` (the last three for C++: `class A;`)
 local FORWARD = langs.set(
   'translation_unit compound_statement declaration_list template_declaration field_declaration_list'
@@ -27,7 +28,13 @@ local function around(node)
     local out = ended(node, inner)
     node = out or node
     local ntype = node:type()
-  until not (out or ntype:find('^preproc_if') or ntype:find('^preproc_el') or ntype == 'labeled_statement' or ntype == 'case_statement')
+  until not (
+      out
+      or ntype:find('^preproc_if')
+      or ntype:find('^preproc_el')
+      or ntype == 'labeled_statement'
+      or ntype == 'case_statement'
+    )
   return node
 end
 
@@ -35,7 +42,8 @@ end
 local function forward(spec)
   local holder = around(spec)
   -- in a class body `struct S;` is a field without a declarator
-  return FORWARD[holder:type()] or holder:type() == 'field_declaration' and #holder:field('declarator') == 0
+  return FORWARD[holder:type()]
+    or holder:type() == 'field_declaration' and #holder:field('declarator') == 0
 end
 
 --- The function a label belongs to: the outermost definition, because a block after a macro call
@@ -114,7 +122,12 @@ end
 
 --- Whether a word is spelled like a macro: `PACKED`, `__unused`, `_Nonnull`, `absl_nullable`.
 local function is_macro(text)
-  return (text:find('^[%u%d_]+$') or text:find('^_[%u_]') or text:find('_nullab') or text:find('_nonnull$')) ~= nil
+  return (
+    text:find('^[%u%d_]+$')
+    or text:find('^_[%u_]')
+    or text:find('_nullab')
+    or text:find('_nonnull$')
+  ) ~= nil
 end
 
 --- The name behind the macro `node`: in `struct { ... } PACKED name;` and `int *RESTRICT name` the
@@ -134,7 +147,11 @@ local function behind(node, source)
     return name
   end
   local ftype = node:parent():type() ~= 'pointer_declarator' and declaration(node):field('type')[1]
-  if ftype and ftype:type() == 'type_identifier' and is_macro(vim.treesitter.get_node_text(ftype, source)) then
+  if
+    ftype
+    and ftype:type() == 'type_identifier'
+    and is_macro(vim.treesitter.get_node_text(ftype, source))
+  then
     return not is_macro(vim.treesitter.get_node_text(name, source)) and name or nil
   end
 end
@@ -147,10 +164,15 @@ local function defines(node, pack, source)
   end
   local ftype, head = node:field('type')[1], node:field('declarator')[1]
   local name = innermost(node)
-  if head and head:type() == 'parenthesized_declarator' or not ftype and name:type() ~= 'qualified_identifier' then -- (`A::A() {}`)
+  if
+    head and head:type() == 'parenthesized_declarator'
+    or not ftype and name:type() ~= 'qualified_identifier'
+  then -- (`A::A() {}`)
     return false
   end
-  local word = ftype and ftype:type() == 'type_identifier' and vim.treesitter.get_node_text(ftype, source)
+  local word = ftype
+    and ftype:type() == 'type_identifier'
+    and vim.treesitter.get_node_text(ftype, source)
   return not (word and langs.is_keyword(pack, word))
     and not langs.is_keyword(pack, vim.treesitter.get_node_text(name, source))
 end
@@ -239,18 +261,35 @@ local PRIMITIVE = langs.set(
   'void char short int long float double signed unsigned bool size_t ssize_t int8_t uint8_t int16_t uint16_t int32_t uint32_t int64_t uint64_t'
 )
 -- words in front of a name that give it no type
-local PREFIX = langs.set('static extern const volatile inline constexpr mutable thread_local register struct union enum class typename override final noexcept')
+local PREFIX = langs.set(
+  'static extern const volatile inline constexpr mutable thread_local register struct union enum class typename override final noexcept'
+)
 -- words that begin no declaration
-local STATEMENT = langs.set('return else case goto typedef using throw new delete do co_return co_yield template friend operator')
+local STATEMENT = langs.set(
+  'return else case goto typedef using throw new delete do co_return co_yield template friend operator'
+)
 
 -- words that begin a declaration behind a macro on a line of its own
-local BEGINS = langs.set('namespace class struct union enum template using typedef extern static inline constexpr const')
+local BEGINS = langs.set(
+  'namespace class struct union enum template using typedef extern static inline constexpr const'
+)
 
 --- Whether `head`, the text behind the last statement, is a declaration that ends in the name it declares.
 local function declares(head)
-  head = head:gsub('/%*.-%*/', ' '):gsub('//[^\n]*', ' '):gsub('%f[^\n%z]%s*#[^\n]*', ' '):gsub('%f[%w_][%w_]+:%f[^:]', ' '):gsub('%b[]', '')
+  head = head
+    :gsub('/%*.-%*/', ' ')
+    :gsub('//[^\n]*', ' ')
+    :gsub('%f[^\n%z]%s*#[^\n]*', ' ')
+    :gsub('%f[%w_][%w_]+:%f[^:]', ' ')
+    :gsub('%b[]', '')
   local before, name = head:match('^(.*[^%w_])([%a_][%w_]*)%s*$')
-  if not name or not name:find('%l') or PRIMITIVE[name] or PREFIX[name] or before:find('[="\']') then
+  if
+    not name
+    or not name:find('%l')
+    or PRIMITIVE[name]
+    or PREFIX[name]
+    or before:find('[="\']')
+  then
     return false
   end
   local typed = before:find('[*&>]%s*$') ~= nil
@@ -273,7 +312,8 @@ local function repair(text, shift, put)
     s = s and at - #gap - 1
     local blank = s and gap:find('[ \t][^ \t]*$')
     local value = text:match('^%(%s*()=%s*[^{%s]', args)
-    local list = sign == '=' and text:find('^%s*[={]', stop + 1) or not value and text:find('^%(%s*=', args)
+    local list = sign == '=' and text:find('^%s*[={]', stop + 1)
+      or not value and text:find('^%(%s*=', args)
     local from = s and s > 300 and text:find('\n', s - 300, true) or 1
     if blank and not list and declares((text:sub(from, s):gsub('^.*[;{}]', ''))) then
       put[shift + at - #gap + blank - 1] = '='
@@ -285,10 +325,15 @@ local function repair(text, shift, put)
     end
   end
   for e in text:gmatch('()%(%*%s*[%w_]+%s*%)%s*%(') do
-    local s, words = text:sub(math.max(e - 60, 1), e - 1):match('%f[%w_]%u[%u%d_]+%s+()(%l[%w_ ]*)$')
-    if s and #words > 3 and vim.iter(words:gmatch('%S+')):all(function(word)
-      return PRIMITIVE[word]
-    end) then
+    local s, words =
+      text:sub(math.max(e - 60, 1), e - 1):match('%f[%w_]%u[%u%d_]+%s+()(%l[%w_ ]*)$')
+    if
+      s
+      and #words > 3
+      and vim.iter(words:gmatch('%S+')):all(function(word)
+        return PRIMITIVE[word]
+      end)
+    then
       for i = 1, #words do
         put[shift + e - #words + i - 1] = i < 5 and ('long'):sub(i, i) or ' '
       end
@@ -300,7 +345,14 @@ local function repair(text, shift, put)
       local start = at
       at = text:match('^%s*//[^\n]*()', at) or text:match('^%s*/%*.-%*/()', at) or at
     until at == start
-    if BEGINS[text:match('^%s*(%l+)', at)] and (before:find('[;{}]%s*$') or not before:find('%S') or before:find('%f[^\n%z]%s*#[^\n]*%s*$')) then
+    if
+      BEGINS[text:match('^%s*(%l+)', at)]
+      and (
+        before:find('[;{}]%s*$')
+        or not before:find('%S')
+        or before:find('%f[^\n%z]%s*#[^\n]*%s*$')
+      )
+    then
       put[shift + stop] = ';' .. text:sub(stop, stop)
     end
   end
@@ -356,7 +408,8 @@ local function readable(root, text, lang)
     end
     local old, col = #put[at] == 1 and 1 or 0, at - start
     local byte = at - 1 + #added
-    tree = few and tree:edit(byte, byte + old, byte + 1, row, col, row, col + old, row, col + 1) or nil
+    tree = few and tree:edit(byte, byte + old, byte + 1, row, col, row, col + old, row, col + 1)
+      or nil
     added[#added + 1] = old == 0 and { byte, row, col } or nil
   end
   local parser = vim._create_ts_parser(lang)
@@ -385,7 +438,8 @@ vim.treesitter.query.add_predicate('tsl-after-include?', function(match, _, sour
         return false
       end
     end
-    local before = type(source) == 'string' and source:sub(math.max(byte - 200, 0) + 1, byte):match('[^\n]*$')
+    local before = type(source) == 'string'
+        and source:sub(math.max(byte - 200, 0) + 1, byte):match('[^\n]*$')
       or type(source) == 'number' and vim.api.nvim_buf_get_text(source, row, 0, row, col, {})[1]
       or ''
     if not before:find('^%s*#%s*include%s*$') then
@@ -431,7 +485,11 @@ return {
     if ntype == 'function_definition' or ntype == 'compound_statement' then
       -- the `namespace n {` of a header for C and C++ is a function to the parser
       local at = select(3, node:start())
-      if ntype == 'compound_statement' and type(source) == 'string' and source:sub(at - 1, at):find(')', 1, true) then
+      if
+        ntype == 'compound_statement'
+        and type(source) == 'string'
+        and source:sub(at - 1, at):find(')', 1, true)
+      then
         return nil -- (nearly all blocks: `if (x) {`)
       end
       local fn = ntype == 'compound_statement' and node:parent() or node

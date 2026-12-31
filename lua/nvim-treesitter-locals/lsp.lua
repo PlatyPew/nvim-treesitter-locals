@@ -15,8 +15,21 @@ M.name = 'ts-locals'
 
 -- capture kind -> LSP SymbolKind
 local KINDS = {
-  file = 1, import = 2, namespace = 3, class = 5, type = 5, method = 6, field = 8, enum = 10, interface = 11,
-  constructor = 9, ['function'] = 12, var = 13, parameter = 13, label = 13, macro = 14,
+  file = 1,
+  import = 2,
+  namespace = 3,
+  class = 5,
+  type = 5,
+  method = 6,
+  field = 8,
+  enum = 10,
+  interface = 11,
+  constructor = 9,
+  ['function'] = 12,
+  var = 13,
+  parameter = 13,
+  label = 13,
+  macro = 14,
   constant = 22, -- (of an enum)
 }
 
@@ -49,7 +62,10 @@ end
 -- Positions are byte columns: the server negotiates the utf-8 position encoding.
 ---@param loc tsl.Location
 local function range_of(loc)
-  return { start = { line = loc.row, character = loc.col }, ['end'] = { line = loc.row, character = loc.end_col } }
+  return {
+    start = { line = loc.row, character = loc.col },
+    ['end'] = { line = loc.row, character = loc.end_col },
+  }
 end
 
 --- A location as the protocol has it.
@@ -100,8 +116,16 @@ local function document_symbols(bufnr)
   end
   local decls = {} ---@type { loc: tsl.Location, name: number, first: number, last: number }[]
   for i, loc in ipairs(symbols.document(bufnr)) do
-    local name, range, cols = at(loc.row, loc.col), loc.range or { loc.row, loc.row }, loc.occ.cols or { loc.col, loc.end_col }
-    decls[i] = { loc = loc, name = name, first = math.min(at(range[1], cols[1]), name), last = math.max(at(range[2], cols[2]), name) }
+    local name, range, cols =
+      at(loc.row, loc.col),
+      loc.range or { loc.row, loc.row },
+      loc.occ.cols or { loc.col, loc.end_col }
+    decls[i] = {
+      loc = loc,
+      name = name,
+      first = math.min(at(range[1], cols[1]), name),
+      last = math.max(at(range[2], cols[2]), name),
+    }
   end
   table.sort(decls, function(a, b)
     if a.first ~= b.first then
@@ -117,12 +141,17 @@ local function document_symbols(bufnr)
   local stack = {} ---@type { first: number, last: number, [integer]: { name: number, item: table } }[]
   for _, decl in ipairs(decls) do
     local loc = decl.loc
-    local first, last = math.min(loc.range and loc.range[1] or loc.row, loc.row), math.max(loc.range and loc.range[2] or loc.row, loc.row)
+    local first, last =
+      math.min(loc.range and loc.range[1] or loc.row, loc.row),
+      math.max(loc.range and loc.range[2] or loc.row, loc.row)
     local last_line = api.nvim_buf_get_lines(bufnr, last, last + 1, false)[1] or ''
     local item = {
       name = loc.name,
       kind = KINDS[loc.kind] or 13,
-      range = { start = { line = first, character = 0 }, ['end'] = { line = last, character = math.max(#last_line, loc.end_col) } },
+      range = {
+        start = { line = first, character = 0 },
+        ['end'] = { line = last, character = math.max(#last_line, loc.end_col) },
+      },
       selectionRange = range_of(loc),
       children = {},
     }
@@ -200,13 +229,27 @@ handlers['textDocument/rename'] = function(bufnr, params, reply)
         reply(not err and {} or nil, err)
       end)
     end
-    symbols.rename(bufnr, pos, params.newName, function(err, locs, skipped, unread, overrides, file, macros)
-      local edit = locs and M.workspace_edit(locs, params.newName) or nil
-      if edit then
-        ui.renamed(#locs, vim.tbl_count(edit.changes), skipped, unread, overrides, file, params.newName, macros)
+    symbols.rename(
+      bufnr,
+      pos,
+      params.newName,
+      function(err, locs, skipped, unread, overrides, file, macros)
+        local edit = locs and M.workspace_edit(locs, params.newName) or nil
+        if edit then
+          ui.renamed(
+            #locs,
+            vim.tbl_count(edit.changes),
+            skipped,
+            unread,
+            overrides,
+            file,
+            params.newName,
+            macros
+          )
+        end
+        reply(edit, err)
       end
-      reply(edit, err)
-    end)
+    )
   end)
 end
 
@@ -280,7 +323,13 @@ end
 ---@param loc tsl.Location
 ---@return lsp.TypeHierarchyItem
 local function type_item(loc)
-  return { name = loc.name, kind = KINDS[loc.kind] or 5, uri = uri_of(loc), range = range_of(loc), selectionRange = range_of(loc) }
+  return {
+    name = loc.name,
+    kind = KINDS[loc.kind] or 5,
+    uri = uri_of(loc),
+    range = range_of(loc),
+    selectionRange = range_of(loc),
+  }
 end
 
 handlers['textDocument/prepareTypeHierarchy'] = function(bufnr, params, reply)
@@ -304,7 +353,8 @@ end
 local function path_of(uri)
   local function real(path)
     local dir = vim.fs.dirname(path)
-    return dir == path and path or vim.fs.joinpath(uv.fs_realpath(dir) or real(dir), vim.fs.basename(path))
+    return dir == path and path
+      or vim.fs.joinpath(uv.fs_realpath(dir) or real(dir), vim.fs.basename(path))
   end
   return real(index.absolute('/', vim.uri_to_fname(uri)))
 end
@@ -331,7 +381,8 @@ local function handled(old, new)
   local path = old:lower() -- a filter may ignore the case: when in doubt, the file is theirs
   for _, client in ipairs(vim.lsp.get_clients()) do
     local dir = client.name ~= M.name and folder_of(client, old)
-    local ops = dir and vim.tbl_get(client, 'server_capabilities', 'workspace', 'fileOperations') or {}
+    local ops = dir and vim.tbl_get(client, 'server_capabilities', 'workspace', 'fileOperations')
+      or {}
     for _, op in ipairs({ ops.willRename or {}, ops.didRename or {} }) do
       for _, filter in ipairs(op.filters or {}) do
         local ok, glob = pcall(vim.glob.to_lpeg, filter.pattern.glob:lower())
@@ -384,7 +435,8 @@ end
 local function move_file(todo, old, new)
   local own = todo.edits[old]
   local buf = own and vim.fn.bufadd(old)
-  local lines, modified = buf and api.nvim_buf_get_lines(buf, 0, -1, false), buf and vim.bo[buf].modified
+  local lines, modified =
+    buf and api.nvim_buf_get_lines(buf, 0, -1, false), buf and vim.bo[buf].modified
   local ok, err = pcall(function()
     apply({ [old] = own }) -- first: the rename saves the file, and a hook may move its text then
     vim.lsp.util.rename(old, new)
@@ -401,13 +453,20 @@ local function move_file(todo, old, new)
   -- the file has moved, whatever a hook did then: its importers have to follow
   if err then
     vim.bo[vim.fn.bufadd(old)].buflisted = false -- `:saveas` left the old name behind
-    ui.warn((vim.bo[vim.fn.bufadd(new)].modified and ui.short(new) .. ' is not saved, use :w!: ' or '') .. err)
+    ui.warn(
+      (vim.bo[vim.fn.bufadd(new)].modified and ui.short(new) .. ' is not saved, use :w!: ' or '')
+        .. err
+    )
   end
   todo.edits[old] = nil
   apply(todo.edits)
   local files = vim.tbl_keys(todo.edits)
   vim.tbl_map(note_pending, files)
-  ui.moved(files, todo, ('Renamed %s to %s on disk, u does not undo that.'):format(ui.short(old), ui.short(new)))
+  ui.moved(
+    files,
+    todo,
+    ('Renamed %s to %s on disk, u does not undo that.'):format(ui.short(old), ui.short(new))
+  )
 end
 
 local BUDGET_NS = 10e6 -- time per event-loop turn
@@ -418,7 +477,8 @@ local BUDGET_NS = 10e6 -- time per event-loop turn
 ---@param cb fun(changed: boolean) whether one is not what it was when this was called
 local function load_files(paths, cb)
   local function version(path)
-    return vim.fn.bufloaded(path) == 1 and api.nvim_buf_get_changedtick(vim.fn.bufadd(path)) or index.stamp(path)
+    return vim.fn.bufloaded(path) == 1 and api.nvim_buf_get_changedtick(vim.fn.bufadd(path))
+      or index.stamp(path)
   end
   local was, i = {}, 0
   for _, path in ipairs(paths) do
@@ -454,7 +514,12 @@ function M.rename_module(bufnr, pos, new_name, cb)
     if not asked then
       return cb(err)
     end
-    if vim.fn.confirm(('Rename the file %s to %s?'):format(ui.short(old), ui.short(new)), '&Yes\n&No') ~= 1 then
+    if
+      vim.fn.confirm(
+        ('Rename the file %s to %s?'):format(ui.short(old), ui.short(new)),
+        '&Yes\n&No'
+      ) ~= 1
+    then
       return cb()
     end
     load_files(vim.tbl_keys(asked.edits), function()
@@ -537,7 +602,10 @@ local function restore(moves)
   for old, new in pairs(moved(pending, moves)) do
     local was, buf, can_edit = pending[old], vim.fn.bufadd(new), editable(new)
     local same = index.stamp(new) == was.stamp -- never saved, nor changed by others
-    if not vim.bo[buf].modified and not vim.deep_equal(was.lines, api.nvim_buf_get_lines(buf, 0, -1, false)) then
+    if
+      not vim.bo[buf].modified
+      and not vim.deep_equal(was.lines, api.nvim_buf_get_lines(buf, 0, -1, false))
+    then
       if was.lines and same and can_edit then
         api.nvim_buf_set_lines(buf, 0, -1, false, was.lines)
         vim.bo[buf].buflisted = true
@@ -592,7 +660,8 @@ end
 ---@param moves table<string, string>
 ---@param answer? tsl.Move
 local function follow(root, moves, answer)
-  local known = vim.tbl_extend('force', answer and answer.known or {}, moved(index.files(root), moves))
+  local known =
+    vim.tbl_extend('force', answer and answer.known or {}, moved(index.files(root), moves))
   local lost = restore(moves)
   local function text(path)
     return table.concat(symbols.read_lines(path, nil, 0, 1e7), '\n')
@@ -669,7 +738,11 @@ local function did_rename(params)
       local was, is = uv.fs_lstat(old), uv.fs_lstat(new)
       if not is or was and was.ino ~= is.ino then -- (the same file: only the letter case changed)
         moves[old] = nil
-        ui.warn(('imports of %s not updated: it was not renamed, or there is another file now'):format(ui.short(old)))
+        ui.warn(
+          ('imports of %s not updated: it was not renamed, or there is another file now'):format(
+            ui.short(old)
+          )
+        )
       end
     end
     if next(moves) then
@@ -715,7 +788,8 @@ local WHOLE = { ['textDocument/rename'] = true, ['workspace/willRenameFiles'] = 
 ---@return boolean
 local function unasked(method, params)
   local kind = params.context and params.context.triggerKind
-  return method == 'textDocument/documentHighlight' or method == 'textDocument/completion'
+  return method == 'textDocument/documentHighlight'
+    or method == 'textDocument/completion'
     or kind ~= nil and kind ~= 1 -- 1: `Invoked`, for signature help
 end
 
@@ -725,7 +799,9 @@ end
 ---@return boolean
 local function stands_down(bufnr, method)
   -- (whose turn it is with files does not depend on the buffer, see `handled`)
-  return handlers[method] ~= nil and method ~= 'workspace/willRenameFiles' and M.has_server(bufnr, ASK[method] or method)
+  return handlers[method] ~= nil
+    and method ~= 'workspace/willRenameFiles'
+    and M.has_server(bufnr, ASK[method] or method)
 end
 
 --- Have those who look for the servers of a buffer that support a method leave ours out where it stands
@@ -860,7 +936,10 @@ function M.start(bufnr)
   -- explorers only report files in a workspace folder
   local client, root = id and vim.lsp.get_client_by_id(id), index.root(bufnr)
   if client and root and not folder_of(client, root .. '/') then
-    client.workspace_folders = vim.list_extend(client.workspace_folders or {}, { { uri = vim.uri_from_fname(root), name = root } })
+    client.workspace_folders = vim.list_extend(
+      client.workspace_folders or {},
+      { { uri = vim.uri_from_fname(root), name = root } }
+    )
   end
 end
 

@@ -90,9 +90,12 @@ local function sliced(work, done)
       return done()
     end
   until uv.hrtime() - started >= BUDGET_NS
-  vim.defer_fn(function() -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
-    sliced(work, done)
-  end, 0)
+  vim.defer_fn(
+    function() -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
+      sliced(work, done)
+    end,
+    0
+  )
 end
 
 local function config()
@@ -219,13 +222,26 @@ function M.funcs(analysis)
       local fn, private = kind == 'function' or kind == 'method', s.vis == 'file' or nil
       if fn or private and TYPES[kind] then
         funcs[#funcs + 1] = {
-          name = s.name, kind = kind, row = o.row, col = o.col, end_col = o.end_col, range = fn and o.range or nil, private = private,
+          name = s.name,
+          kind = kind,
+          row = o.row,
+          col = o.col,
+          end_col = o.end_col,
+          range = fn and o.range or nil,
+          private = private,
         }
       end
     end
     for _, o in ipairs(s.refs) do
       if o.range then
-        funcs[#funcs + 1] = { name = s.name, kind = 'method', row = o.row, col = o.col, end_col = o.end_col, range = o.range }
+        funcs[#funcs + 1] = {
+          name = s.name,
+          kind = 'method',
+          row = o.row,
+          col = o.col,
+          end_col = o.end_col,
+          range = o.range,
+        }
       end
     end
   end
@@ -244,7 +260,30 @@ function M.shared(sym, path, lang)
 end
 
 local KEPT = {
-  'row', 'col', 'end_col', 'def', 'decl', 'range', 'kind', 'recv', 'own', 'at', 'via', 'deep', 'imp', 'self', 'lex', 'short', 'private', 'embed', 'ns', 'dot', 'loose', 'virtual', 'sets', 'top',
+  'row',
+  'col',
+  'end_col',
+  'def',
+  'decl',
+  'range',
+  'kind',
+  'recv',
+  'own',
+  'at',
+  'via',
+  'deep',
+  'imp',
+  'self',
+  'lex',
+  'short',
+  'private',
+  'embed',
+  'ns',
+  'dot',
+  'loose',
+  'virtual',
+  'sets',
+  'top',
 }
 
 --- The index entry for an analysis: its workspace-relevant part, detached from it.
@@ -269,9 +308,10 @@ function M.entry(analysis, path, attached)
   end
   local names, lists, owners, owns = {}, {}, {}, {}
   for _, s in ipairs(analysis.symbols) do
-    local aliased = s.imports and vim.iter(s.imports):any(function(i)
-      return analysis.imports[i].item ~= nil -- `local f = require('m').g`: a use of `f` is one of `g`
-    end)
+    local aliased = s.imports
+      and vim.iter(s.imports):any(function(i)
+        return analysis.imports[i].item ~= nil -- `local f = require('m').g`: a use of `f` is one of `g`
+      end)
     if aliased or M.shared(s, path, analysis.lang) then
       if not lists[s.name] then
         lists[s.name] = {}
@@ -412,7 +452,8 @@ end
 ---@return string
 local function stamp(path)
   local st = uv.fs_stat(path)
-  return st and st.type == 'file' and ('%d.%d.%d'):format(st.mtime.sec, st.mtime.nsec, st.size) or ''
+  return st and st.type == 'file' and ('%d.%d.%d'):format(st.mtime.sec, st.mtime.nsec, st.size)
+    or ''
 end
 M.stamp = stamp
 
@@ -423,9 +464,12 @@ M.stamp = stamp
 function M.current(index, path)
   local entry = index.files[path]
   if entry and entry.buf then
-    return api.nvim_buf_is_loaded(entry.buf) and api.nvim_buf_get_changedtick(entry.buf) == entry.tick
+    return api.nvim_buf_is_loaded(entry.buf)
+      and api.nvim_buf_get_changedtick(entry.buf) == entry.tick
   end
-  return entry ~= nil and entry.sec ~= nil and stamp(path) == ('%d.%d.%d'):format(entry.sec, entry.nsec, entry.size)
+  return entry ~= nil
+    and entry.sec ~= nil
+    and stamp(path) == ('%d.%d.%d'):format(entry.sec, entry.nsec, entry.size)
 end
 
 local function cache_file(root)
@@ -470,10 +514,37 @@ end
 local has_buffer, strbuf = pcall(require, 'string.buffer')
 
 -- Field names, stored as numbers. A change here needs a new VERSION, too.
-local CODEC = { dict = vim.list_extend({
-  'names', 'owners', 'pack', 'lang', 'funcs', 'imports', 'exports', 'bases', 'sec', 'nsec', 'size', 'name', 'vis', 'module', 'scope', 'defs', 'refs',
-  'path', 'item', 'alias', 'star', 'tail', 'as', 'pos', 'path_pos', 'angled', 'spaces',
-}, KEPT) }
+local CODEC = {
+  dict = vim.list_extend({
+    'names',
+    'owners',
+    'pack',
+    'lang',
+    'funcs',
+    'imports',
+    'exports',
+    'bases',
+    'sec',
+    'nsec',
+    'size',
+    'name',
+    'vis',
+    'module',
+    'scope',
+    'defs',
+    'refs',
+    'path',
+    'item',
+    'alias',
+    'star',
+    'tail',
+    'as',
+    'pos',
+    'path_pos',
+    'angled',
+    'spaces',
+  }, KEPT),
+}
 
 ---@return string
 function M.encode(value)
@@ -660,22 +731,34 @@ local function save(index)
         index.saving = false
         return
       end
-      uv.fs_write(fd, text, -1, vim.schedule_wrap(function(_, size)
-        uv.fs_close(fd)
-        local current = indexes[index.root] == index -- else it was cleared
-        index.stored = current and size == #text and uv.fs_rename(part, file) or false
-        if not index.stored then
-          uv.fs_unlink(part)
-        end
-        index.saving = false
-        if current and not index.updating then -- (else it is saved when that is done)
-          save(index)
-        end
-      end))
+      uv.fs_write(
+        fd,
+        text,
+        -1,
+        vim.schedule_wrap(function(_, size)
+          uv.fs_close(fd)
+          local current = indexes[index.root] == index -- else it was cleared
+          index.stored = current and size == #text and uv.fs_rename(part, file) or false
+          if not index.stored then
+            uv.fs_unlink(part)
+          end
+          index.saving = false
+          if current and not index.updating then -- (else it is saved when that is done)
+            save(index)
+          end
+        end)
+      )
     end
     for _, packer in ipairs(PACKERS) do
       if vim.fn.executable(packer[1]) == 1 then
-        if not pcall(vim.system, { packer[1], '-1', '-c' }, { stdin = plain, timeout = PACK_MS }, vim.schedule_wrap(packed)) then
+        if
+          not pcall(
+            vim.system,
+            { packer[1], '-1', '-c' },
+            { stdin = plain, timeout = PACK_MS },
+            vim.schedule_wrap(packed)
+          )
+        then
           packed({})
         end
         return
@@ -769,13 +852,18 @@ local function get(root)
   -- ponytail: before Neovim 0.13 a hanging program whose child holds the pipes is waited for until that ends.
   for _, packer in ipairs(text and PACKERS or {}) do
     if vim.startswith(text, packer[2]) then
-      local ok, job = pcall(vim.system, { packer[1], '-dc' }, { stdin = text, timeout = PACK_MS }, vim.schedule_wrap(function(res)
-        unpacked(index, res)
-        if index.unpacked then
-          index.unpacked()
-          index.unpacked = nil
-        end
-      end))
+      local ok, job = pcall(
+        vim.system,
+        { packer[1], '-dc' },
+        { stdin = text, timeout = PACK_MS },
+        vim.schedule_wrap(function(res)
+          unpacked(index, res)
+          if index.unpacked then
+            index.unpacked()
+            index.unpacked = nil
+          end
+        end)
+      )
       index.unpacking = ok and job or nil
       return index
     end
@@ -816,12 +904,17 @@ local function list_files(root, cb)
     if vim.fn.executable(cmd[1]) ~= 1 then
       return try(i + 1)
     end
-    local ok = pcall(vim.system, cmd, { cwd = root }, vim.schedule_wrap(function(res)
-      if res.code ~= 0 or res.stdout == '' then
-        return try(i + 1)
-      end
-      cb(vim.split(res.stdout, '\0', { plain = true, trimempty = true }))
-    end))
+    local ok = pcall(
+      vim.system,
+      cmd,
+      { cwd = root },
+      vim.schedule_wrap(function(res)
+        if res.code ~= 0 or res.stdout == '' then
+          return try(i + 1)
+        end
+        cb(vim.split(res.stdout, '\0', { plain = true, trimempty = true }))
+      end)
+    )
     if not ok then -- the folder is gone
       try(i + 1)
     end
@@ -833,7 +926,8 @@ end
 ---@param bufnr integer
 ---@return boolean
 function M.large(bufnr)
-  return api.nvim_buf_is_loaded(bufnr) and api.nvim_buf_get_offset(bufnr, api.nvim_buf_line_count(bufnr)) > MAX_UNASKED
+  return api.nvim_buf_is_loaded(bufnr)
+    and api.nvim_buf_get_offset(bufnr, api.nvim_buf_line_count(bufnr)) > MAX_UNASKED
 end
 
 --- Loaded file buffers by absolute path.
@@ -870,7 +964,13 @@ function M.release()
   for root, index in pairs(indexes) do
     if index.freed then
       -- nothing to free
-    elseif index.updating or index.dirty or not index.stored or uv.now() - index.used < IDLE_MS or needed(index) then
+    elseif
+      index.updating
+      or index.dirty
+      or not index.stored
+      or uv.now() - index.used < IDLE_MS
+      or needed(index)
+    then
       left = true
     else
       -- Remember which files there are, for when their folder is renamed: those read from a buffer are not
@@ -878,11 +978,21 @@ function M.release()
       local files, empty = {}, {}
       for path, entry in pairs(index.files) do
         local lang = entry.lang
-        empty[lang] = empty[lang] or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
+        empty[lang] = empty[lang]
+          or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
         files[path] = empty[lang]
       end
       -- (a new table: a request may still read the old one)
-      indexes[root] = { root = root, files = files, names = {}, owners = {}, unread = {}, waiters = {}, cpp = index.cpp, freed = true }
+      indexes[root] = {
+        root = root,
+        files = files,
+        names = {},
+        owners = {},
+        unread = {},
+        waiters = {},
+        cpp = index.cpp,
+        freed = true,
+      }
       freed = true
     end
   end
@@ -945,7 +1055,12 @@ local function overlay_buffers(index, buffers, typing, asked)
     if vim.startswith(path, index.root .. '/') and (asked or not M.large(buf)) then
       local tick = api.nvim_buf_get_changedtick(buf)
       local entry = index.files[path]
-      if not entry or entry.buf ~= buf or entry.tick ~= tick and buf ~= typing or entry.lang ~= (M.header_lang(buf) or entry.lang) then
+      if
+        not entry
+        or entry.buf ~= buf
+        or entry.tick ~= tick and buf ~= typing
+        or entry.lang ~= (M.header_lang(buf) or entry.lang)
+      then
         if some and uv.hrtime() - started >= BUDGET_NS then
           return true
         end
@@ -962,7 +1077,9 @@ local UTF8
 do
   local R = vim.lpeg.R
   local rest = R('\128\191')
-  UTF8 = (R('\0\127') + R('\194\223') * rest + R('\224\239') * rest * rest + R('\240\244') * rest * rest * rest) ^ 0 * -1
+  UTF8 = (R('\0\127') + R('\194\223') * rest + R('\224\239') * rest * rest + R('\240\244') * rest * rest * rest)
+      ^ 0
+    * -1
 end
 
 --- The text of a file as a buffer would hold it, without BOM and in UTF-8: positions in it become edits.
@@ -1032,9 +1149,14 @@ function M.work(job, cb)
     parsers = config.parsers and true or #config.ensure_installed > 0,
   })
   local script = api.nvim_get_runtime_file('lua/nvim-treesitter-locals/worker.lua', false)[1]
-  local ok, process = pcall(vim.system, { vim.v.progpath, '-l', script }, { stdin = strbuf.encode(job), timeout = WORKER_MS }, vim.schedule_wrap(function(res)
-    cb(res.stdout or '')
-  end))
+  local ok, process = pcall(
+    vim.system,
+    { vim.v.progpath, '-l', script },
+    { stdin = strbuf.encode(job), timeout = WORKER_MS },
+    vim.schedule_wrap(function(res)
+      cb(res.stdout or '')
+    end)
+  )
   return ok and process or nil
 end
 
@@ -1048,7 +1170,14 @@ local function delegate(queue, cb)
   for _, file in ipairs(queue) do
     size = size + file[3].size
   end
-  local count = has_buffer and math.min(MAX_WORKERS, #queue, uv.available_parallelism() - 1, math.floor(size / WORKER_SIZE)) or 0
+  local count = has_buffer
+      and math.min(
+        MAX_WORKERS,
+        #queue,
+        uv.available_parallelism() - 1,
+        math.floor(size / WORKER_SIZE)
+      )
+    or 0
   if count < 1 then
     return cb({})
   end
@@ -1083,7 +1212,12 @@ end
 ---  index that was up to date once at once
 function M.update(root, cb, fresh, typing, unasked)
   local index = get(root)
-  if unasked and not fresh and index.checked and (index.updating or uv.now() - index.checked >= RECHECK_MS) then
+  if
+    unasked
+    and not fresh
+    and index.checked
+    and (index.updating or uv.now() - index.checked >= RECHECK_MS)
+  then
     overlay_buffers(index, {}, typing)
     if not index.updating then
       vim.schedule(function()
@@ -1192,7 +1326,10 @@ function M.update(root, cb, fresh, typing, unasked)
     if not cpp and not c then -- a library of headers only: C++ once Neovim took one of them for it
       cpp = index.cpp or false
       for path, buf in pairs(loaded_buffers()) do
-        cpp = cpp or vim.bo[buf].filetype == 'cpp' and path:find('%.h$') ~= nil and vim.startswith(path, root .. '/')
+        cpp = cpp
+          or vim.bo[buf].filetype == 'cpp'
+            and path:find('%.h$') ~= nil
+            and vim.startswith(path, root .. '/')
       end
     end
     if not vim.deep_equal(manifests, index.manifests) then
@@ -1218,7 +1355,12 @@ function M.update(root, cb, fresh, typing, unasked)
         -- loading a parser and its query takes a while: only for files that have to be read
         local lang, without = lang_of(rel, cpp, e and e.lang)
         local st = lang and uv.fs_stat(path)
-        local fresh = st and e and e.lang == lang and e.sec == st.mtime.sec and e.nsec == st.mtime.nsec and e.size == st.size
+        local fresh = st
+          and e
+          and e.lang == lang
+          and e.sec == st.mtime.sec
+          and e.nsec == st.mtime.nsec
+          and e.size == st.size
         if e and not fresh then
           lang, without = lang_of(rel, cpp)
         end
@@ -1227,7 +1369,13 @@ function M.update(root, cb, fresh, typing, unasked)
         end
         if lang and st and st.type == 'file' and st.size <= MAX_SIZE then
           if count == MAX_FILES then
-            vim.notify_once(('nvim-treesitter-locals: only the first %d files of %s are indexed'):format(MAX_FILES, root), vim.log.levels.WARN)
+            vim.notify_once(
+              ('nvim-treesitter-locals: only the first %d files of %s are indexed'):format(
+                MAX_FILES,
+                root
+              ),
+              vim.log.levels.WARN
+            )
             return false
           end
           count = count + 1
@@ -1262,7 +1410,11 @@ function M.update(root, cb, fresh, typing, unasked)
         if file and not file.done then
           local path, lang = file[1], file[2]
           local ok, analysis = pcall(M.analyze_file, path, lang)
-          store(file, ok and analysis and M.entry(analysis, path) or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} })
+          store(
+            file,
+            ok and analysis and M.entry(analysis, path)
+              or { lang = lang, names = {}, owners = {}, funcs = {}, imports = {}, bases = {} }
+          )
         end
         return file ~= nil
       end
@@ -1464,7 +1616,10 @@ end
 ---@param path string relative to `dir`, or absolute
 ---@return string
 local function absolute(dir, path)
-  return vim.fs.normalize(path:sub(1, 1) == '/' and path or dir .. '/' .. path, { expand_env = false })
+  return vim.fs.normalize(
+    path:sub(1, 1) == '/' and path or dir .. '/' .. path,
+    { expand_env = false }
+  )
 end
 M.absolute = absolute
 
@@ -1547,7 +1702,15 @@ local function read_config(index, file)
       table.insert(config.rules, rule)
     end
     if config.base and not (config.paths and config.paths['*']) then
-      table.insert(config.rules, { pattern = '*', targets = { config.base .. '/*' }, config = file, source = config.base_file })
+      table.insert(
+        config.rules,
+        {
+          pattern = '*',
+          targets = { config.base .. '/*' },
+          config = file,
+          source = config.base_file,
+        }
+      )
     end
     local function rank(rule)
       return rule.pattern:find('*', 1, true) or math.huge
@@ -1596,7 +1759,12 @@ function M.star(pattern, text)
   local before, after = pattern:match('^(.*)%*(.*)$')
   if text == pattern then
     return ''
-  elseif before and #text >= #before + #after and vim.startswith(text, before) and vim.endswith(text, after) then
+  elseif
+    before
+    and #text >= #before + #after
+    and vim.startswith(text, before)
+    and vim.endswith(text, after)
+  then
     return text:sub(#before + 1, #text - #after)
   end
 end
@@ -1623,9 +1791,12 @@ function M.aliases(index, dir, import_path)
     local star = not matched[rule.config] and M.star(rule.pattern, import_path)
     if star then
       matched[rule.config] = true
-      out[#out + 1] = { rule = rule, paths = vim.tbl_map(function(target)
-        return absolute('/', M.fill(target, star))
-      end, rule.targets) }
+      out[#out + 1] = {
+        rule = rule,
+        paths = vim.tbl_map(function(target)
+          return absolute('/', M.fill(target, star))
+        end, rule.targets),
+      }
     end
   end
   return out
@@ -1760,9 +1931,18 @@ local function resolve(index, from, import_path, meant)
     local part = import_path:sub(#name + 2)
     local starts = { part, 'src/' .. part }
     if json and name == import_path then
-      starts = { json.source or 0, json.types or 0, json.module or 0, json.main or 0, 'index', 'src/index' }
+      starts = {
+        json.source or 0,
+        json.types or 0,
+        json.module or 0,
+        json.main or 0,
+        'index',
+        'src/index',
+      }
     end
-    starts = json and vim.list_extend(exported(json.exports, '.' .. import_path:sub(#name + 1)), starts) or starts
+    starts = json
+        and vim.list_extend(exported(json.exports, '.' .. import_path:sub(#name + 1)), starts)
+      or starts
     for _, start in ipairs(json and starts or {}) do
       local files = type(start) == 'string' and script(absolute(dir, './' .. start))
       if files then
@@ -1811,7 +1991,12 @@ local function resolve(index, from, import_path, meant)
       local start = import.name == first and import.path:match('^[%w_]+') ~= first and import.path
       if start then -- `rt::Builder` after `use tokio::runtime as rt`
         local item = import.item or not (import.tail or import.alias) and import.name
-        return resolve(index, from, start .. (item and '::' .. item or '') .. import_path:match('^[%w_]+(.*)'), true)
+        return resolve(
+          index,
+          from,
+          start .. (item and '::' .. item or '') .. import_path:match('^[%w_]+(.*)'),
+          true
+        )
       end
     end
     local starts = {}
@@ -1834,7 +2019,11 @@ local function resolve(index, from, import_path, meant)
       for _, lib in ipairs(m.base['lib.rs'] or {}) do
         local text, dir = manifest(index, vim.fs.dirname(lib), 'Cargo.toml', '.*')
         local section = text and (text:match('%[lib%](.*)') or ''):gsub('\n%[.*', '')
-        local crate = text and (section:match('\n%s*name%s*=%s*"([^"]+)"') or text:match('%[package%].-name%s*=%s*"([^"]+)"'))
+        local crate = text
+          and (
+            section:match('\n%s*name%s*=%s*"([^"]+)"')
+            or text:match('%[package%].-name%s*=%s*"([^"]+)"')
+          )
         if crate and (lib == dir .. '/src/lib.rs' or lib == dir .. '/lib.rs') then
           crate = crate:gsub('-', '_')
           m.crates[crate] = m.crates[crate] or vim.fs.dirname(lib)
@@ -1867,11 +2056,14 @@ local function resolve(index, from, import_path, meant)
     local here_too = wanted[1] and M.at(index, from, wanted[1]) -- (nothing is left of `super`)
     if rooted then
       return {}
-    elseif here_too and vim.iter(here_too):any(function(sym)
-      return vim.iter(sym.defs):any(function(def) -- (`std` itself is a name used in the file)
-        return not def.imp or index.files[from].imports[def.imp].path ~= import_path
+    elseif
+      here_too
+      and vim.iter(here_too):any(function(sym)
+        return vim.iter(sym.defs):any(function(def) -- (`std` itself is a name used in the file)
+          return not def.imp or index.files[from].imports[def.imp].path ~= import_path
+        end)
       end)
-    end) then
+    then
       return { [from] = true }, wanted -- `use Enum::*`
     elseif M.STD[first] then
       return {}
@@ -1911,10 +2103,16 @@ local function resolve(index, from, import_path, meant)
       end
     end
     return found
-  elseif group == 'zig' and not import_path:find('/') and not vim.list_contains({ 'root', 'std', 'builtin' }, import_path) then
+  elseif
+    group == 'zig'
+    and not import_path:find('/')
+    and not vim.list_contains({ 'root', 'std', 'builtin' }, import_path)
+  then
     -- (`createModule` gives no name: the file is called like it)
-    local name, root = vim.pesc(import_path), '%f[%w_]root_source_file%s*=%s*[%w_.]+%.path%(%s*"([^"]*'
-    local file, dir = manifest(index, here, 'build.zig', 'addModule%(%s*"' .. name .. '"[^;]-' .. root .. ')"')
+    local name, root =
+      vim.pesc(import_path), '%f[%w_]root_source_file%s*=%s*[%w_.]+%.path%(%s*"([^"]*'
+    local file, dir =
+      manifest(index, here, 'build.zig', 'addModule%(%s*"' .. name .. '"[^;]-' .. root .. ')"')
     file = file or manifest(index, here, 'build.zig', root .. '%f[^"/]' .. name .. '%.zig)"')
     local path = file and absolute(dir, file)
     return path and index.files[path] and { [path] = true } or {}
@@ -1926,7 +2124,9 @@ local function resolve(index, from, import_path, meant)
   local function in_reach(path)
     local _, mine = manifest(index, here, 'Cargo.toml', '')
     local name, dir = manifest(index, path, 'Cargo.toml', '%[package%].-name%s*=%s*"([^"]+)"')
-    return dir == mine or (name or ''):gsub('-', '_') == wanted[1] or vim.fs.basename(dir or ''):gsub('-', '_') == wanted[1]
+    return dir == mine
+      or (name or ''):gsub('-', '_') == wanted[1]
+      or vim.fs.basename(dir or ''):gsub('-', '_') == wanted[1]
   end
 
   --- Files whose module path, or whose directory, ends with the first `n` wanted parts.
@@ -1946,7 +2146,10 @@ local function resolve(index, from, import_path, meant)
         -- Lua looks a name up from `lua/`, whoever asks
         local rooted = group == 'lua' and cand.parts[#cand.parts - n] == 'lua'
         -- (`import json` in json.py means another one)
-        local ok = ends_with(cand.parts) and (cand.path ~= from or #wanted > 1 or rooted) and (cand.dir or same_group(cand.path)) and (group ~= 'rust' or in_reach(dir))
+        local ok = ends_with(cand.parts)
+          and (cand.path ~= from or #wanted > 1 or rooted)
+          and (cand.dir or same_group(cand.path))
+          and (group ~= 'rust' or in_reach(dir))
         if ok and #cand.parts > n then
           -- a file of a package is not found by its bare name, but for scripts next to it
           local prefix = index.root .. '/' .. table.concat(cand.parts, '/', 1, #cand.parts - n)

@@ -2,7 +2,8 @@ local langs = require('nvim-treesitter-locals.lang')
 local is_field = langs.is_field
 
 -- Literal types whose `key: value` keys are expressions, not field names.
-local EXPR_KEYS = { map_type = true, slice_type = true, array_type = true, implicit_length_array_type = true }
+local EXPR_KEYS =
+  { map_type = true, slice_type = true, array_type = true, implicit_length_array_type = true }
 
 local WRAPPERS = {
   pointer_type = true,
@@ -34,7 +35,10 @@ local function declared(node, name, source)
   local tree = node:tree()
   if types.tree ~= tree then
     types = { tree = tree, by_name = {}, embeds = {} }
-    local query = vim.treesitter.query.parse('go', '[(type_spec) (type_alias) (type_parameter_declaration)] @type')
+    local query = vim.treesitter.query.parse(
+      'go',
+      '[(type_spec) (type_alias) (type_parameter_declaration)] @type'
+    )
     for _, decl in query:iter_captures(tree:root(), source) do
       -- visible everywhere, or from its name to the end of the block, function or type around it;
       -- a type parameter in its whole list: `[S ~[]E, E any]`
@@ -86,7 +90,11 @@ local function declared_here(node, name, source)
     for _, decl in ipairs(BLOCKS[block:type()] and block:named_children() or {}) do
       for _, spec in ipairs(decl:type() == 'type_declaration' and decl:named_children() or {}) do
         local named = spec:field('name')[1]
-        if named and select(3, spec:start()) < pos and vim.treesitter.get_node_text(named, source) == name then
+        if
+          named
+          and select(3, spec:start()) < pos
+          and vim.treesitter.get_node_text(named, source) == name
+        then
           return spec
         end
       end
@@ -131,7 +139,9 @@ local function literal_type(value, source, find)
   if not outer then
     return
   end
-  local field = outer:type() ~= 'map_type' and 'element' or keyed and is_field(parent, 'key') and 'key' or 'value'
+  local field = outer:type() ~= 'map_type' and 'element'
+    or keyed and is_field(parent, 'key') and 'key'
+    or 'value'
   return resolve(outer:field(field)[1], source, find)
 end
 
@@ -160,14 +170,17 @@ local function embedded(struct, name, source)
     types.embeds[struct:id()] = embeds
     local list = struct:named_child(0)
     for _, field in ipairs(list and list:named_children() or {}) do
-      local base = field:type() == 'field_declaration' and not field:field('name')[1] and field:field('type')[1]
+      local base = field:type() == 'field_declaration'
+        and not field:field('name')[1]
+        and field:field('type')[1]
       if base and base:type() == 'generic_type' then
         base = base:field('type')[1]
       end
       if base then
         local pkg = base:field('package')[1]
         local last = base:field('name')[1] or base
-        embeds[vim.treesitter.get_node_text(last, source)] = { pkg = pkg and vim.treesitter.get_node_text(pkg, source) }
+        embeds[vim.treesitter.get_node_text(last, source)] =
+          { pkg = pkg and vim.treesitter.get_node_text(pkg, source) }
       end
     end
   end
@@ -279,7 +292,9 @@ return {
     elseif ptype == 'method_declaration' then
       local receiver = parent:field('receiver')[1]
       receiver = receiver and receiver:named_child(0)
-      local base = receiver and receiver:type() == 'parameter_declaration' and receiver:field('type')[1]
+      local base = receiver
+        and receiver:type() == 'parameter_declaration'
+        and receiver:field('type')[1]
       while base and WRAPPERS[base:type()] do
         base = base:named_child(0)
       end
@@ -307,7 +322,11 @@ return {
         -- `switch x := x.(type)`: the operand is the outer x
         local value = stmt:field('value')[1]
         return value and { from = select(6, value:range(true)) } or nil
-      elseif (stype == 'range_clause' or stype == 'receive_statement') and stmt:child(1) and stmt:child(1):type() ~= ':=' then
+      elseif
+        (stype == 'range_clause' or stype == 'receive_statement')
+        and stmt:child(1)
+        and stmt:child(1):type() ~= ':='
+      then
         return false -- `for k = range xs`, `case k = <-ch`: assignment
       end
     end
@@ -345,7 +364,10 @@ return {
         return { member = true, embed = embed, decl = decl }
       end
       return
-    elseif ntype == 'type_identifier' and (ptype == 'field_declaration' or ptype == 'generic_type' or ptype == 'type_elem') then
+    elseif
+      ntype == 'type_identifier'
+      and (ptype == 'field_declaration' or ptype == 'generic_type' or ptype == 'type_elem')
+    then
       local embed, decl = embedder(node, source)
       return { embed = embed, decl = decl }
     elseif ptype == 'literal_element' and is_field(parent, 'key') then

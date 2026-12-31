@@ -188,7 +188,8 @@ end
 ---@param name string
 ---@return string?
 local function own_text(name)
-  local path = vim.api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. name .. '.scm', false)[1]
+  local path =
+    vim.api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. name .. '.scm', false)[1]
   if not path then
     return nil
   end
@@ -224,7 +225,10 @@ function M.query(lang, field)
       local ok, q = pcall(vim.treesitter.query.parse, lang, text)
       queries[key] = ok and q or false
       if not ok then
-        vim.notify_once(('nvim-treesitter-locals: %s %s query ignored: %s'):format(lang, field, q), vim.log.levels.WARN)
+        vim.notify_once(
+          ('nvim-treesitter-locals: %s %s query ignored: %s'):format(lang, field, q),
+          vim.log.levels.WARN
+        )
       end
     end
   end
@@ -249,7 +253,10 @@ function M.locals(lang)
   -- an installed query written for another version of the grammar throws
   local ok, q = pcall(vim.treesitter.query.get, lang, 'locals')
   if not ok then
-    vim.notify_once(('nvim-treesitter-locals: installed %s locals query ignored: %s'):format(lang, q), vim.log.levels.WARN)
+    vim.notify_once(
+      ('nvim-treesitter-locals: installed %s locals query ignored: %s'):format(lang, q),
+      vim.log.levels.WARN
+    )
   end
   return ok and q or M.own_locals(lang)
 end

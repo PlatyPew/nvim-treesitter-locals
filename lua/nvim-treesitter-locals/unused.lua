@@ -31,12 +31,14 @@ local DECLARATION = set(
 )
 local WRAPPER = set('expression_statement var_declaration var_spec_list')
 -- What the statement has to stand in, so that it is not the head of an `if` or a loop.
-local BLOCK = set('block statement_block compound_statement statement_list chunk program source_file')
+local BLOCK =
+  set('block statement_block compound_statement statement_list chunk program source_file')
 local FUNCTION = set(
   'arrow_function function_expression generator_function class function_definition lambda func_literal closure_expression'
     .. ' lambda_expression struct_declaration enum_declaration union_declaration opaque_declaration'
 )
-local IMPORT = set('import_statement import_from_statement import_spec import_declaration use_declaration')
+local IMPORT =
+  set('import_statement import_from_statement import_spec import_declaration use_declaration')
 local CALL = set('call_expression try_expression await_expression macro_invocation')
 local C = set('c cpp')
 local ECMA = set('javascript typescript tsx')
@@ -125,7 +127,12 @@ local function declaration(node, lang, source)
   elseif C[lang] then
     local ctype = decl:field('type')[1]
     ctype = ctype and ctype:type() or ''
-    if lang == 'cpp' and not ctype:find('^primitive') and not ctype:find('^sized') and node:parent():type() ~= 'pointer_declarator' then
+    if
+      lang == 'cpp'
+      and not ctype:find('^primitive')
+      and not ctype:find('^sized')
+      and node:parent():type() ~= 'pointer_declarator'
+    then
       return nil
     end
     while around and around:type() ~= 'function_definition' do
@@ -160,14 +167,28 @@ local function import_statement(node, name, lang, source, path)
   end
   if lang == 'python' then
     local from = stmt:field('module_name')[1]
-    local top = around:type() == 'module' or around:type() == 'block' and around:parent():type() == 'function_definition'
+    local top = around:type() == 'module'
+      or around:type() == 'block' and around:parent():type() == 'function_definition'
     local module = from and get_text(from, source)
     local package = not from and inner:type() == 'dotted_name' and inner:named_child_count() > 1
     -- `from . import signals`: a file, which may be there for what it does; `from ._impl import api` makes it public
-    local file = module and (module:find('^%.+$') or module:find('%f[%w_]_') or path:find('/' .. module:gsub('%.', '/') .. '/', 1, true))
+    local file = module
+        and (module:find('^%.+$') or module:find('%f[%w_]_') or path:find(
+          '/' .. module:gsub('%.', '/') .. '/',
+          1,
+          true
+        ))
       or not module and vim.uv.fs_stat(vim.fs.dirname(path) .. '/' .. name .. '.py')
     -- (the tests of pytest see what conftest.py imports)
-    if not top or file or package or name == 'readline' or path:find('__init__%.py$') or path:find('conftest%.py$') or path:find('%.pyi$') then
+    if
+      not top
+      or file
+      or package
+      or name == 'readline'
+      or path:find('__init__%.py$')
+      or path:find('conftest%.py$')
+      or path:find('%.pyi$')
+    then
       return nil
     end
     return stmt, around:type() == 'module' and (module and 'item' or 'module') or nil
@@ -176,7 +197,11 @@ local function import_statement(node, name, lang, source, path)
   elseif lang == 'rust' then
     local whole = get_text(stmt, source)
     local module = whole:match('^use%s+std::([%w_]+)::')
-    if not whole:find('^use') or name:find('^%u.*%l') and not NO_TRAITS[module] or name:find('^%u$') then
+    if
+      not whole:find('^use')
+      or name:find('^%u.*%l') and not NO_TRAITS[module]
+      or name:find('^%u$')
+    then
       return nil
     end
   end
@@ -184,7 +209,8 @@ local function import_statement(node, name, lang, source, path)
 end
 
 local function within(row, col, range)
-  return (row > range[1] or row == range[1] and col >= range[2]) and (row < range[3] or row == range[3] and col < range[4])
+  return (row > range[1] or row == range[1] and col >= range[2])
+    and (row < range[3] or row == range[3] and col < range[4])
 end
 
 --- Names in a file that certainly nothing uses.
@@ -198,13 +224,22 @@ function M.find(analysis, root, lines, path)
   local source = table.concat(lines, '\n') .. '\n'
   local found, words = {}, {}
   local function add(name, def, stmt, sym, doubt, pattern)
-    if (lines[stmt:start() + 1] .. lines[def.row + 1] .. lines[stmt:end_() + 1]):lower():find('noqa') then
+    if
+      (lines[stmt:start() + 1] .. lines[def.row + 1] .. lines[stmt:end_() + 1]):lower():find('noqa')
+    then
       return
     end
     local import = not sym or sym.kind == 'import' or sym.imports ~= nil -- (`local m = require('m')`)
     found[#found + 1] = {
-      row = def.row, col = def.col, end_col = def.end_col, name = name, sym = sym, import = import, doubt = doubt,
-      own = import and { stmt:range() } or nil, pattern = pattern,
+      row = def.row,
+      col = def.col,
+      end_col = def.end_col,
+      name = name,
+      sym = sym,
+      import = import,
+      doubt = doubt,
+      own = import and { stmt:range() } or nil,
+      pattern = pattern,
       -- (a macro of Rust may use what is imported where it is called)
       range = sym and not (import and lang == 'rust') and sym.scope or { 0, 0, #lines, 0 },
     }
@@ -216,9 +251,16 @@ function M.find(analysis, root, lines, path)
     local def = #sym.defs == 1 and #sym.refs == 0 and sym.defs[1]
     local import = sym.kind == 'import'
     if
-      def and not def.decl and sym.name:find('^[%a\128-\255][%w_\128-\255]*$') and sym.kind ~= 'function'
+      def
+      and not def.decl
+      and sym.name:find('^[%a\128-\255][%w_\128-\255]*$')
+      and sym.kind ~= 'function'
       and not (C[lang] and sym.name:find('^[%u%d_]+$')) -- `struct { .. } PACKED;`
-      and (sym.vis == 'local' or import and sym.vis == 'extern' or lang == 'lua' and sym.vis == 'file')
+      and (
+        sym.vis == 'local'
+        or import and sym.vis == 'extern'
+        or lang == 'lua' and sym.vis == 'file'
+      )
     then
       local node = root:named_descendant_for_range(def.row, def.col, def.row, def.end_col)
       local stmt, doubt = node and declaration(node, lang, source), nil
@@ -226,7 +268,12 @@ function M.find(analysis, root, lines, path)
         stmt, doubt = import_statement(node, sym.name, lang, source, path)
       end
       local up = stmt
-      while up and not (import and IMPORT[stmt:type()]) and not up:type():find('^class') and not up:type():find('^declaration_list') do
+      while
+        up
+        and not (import and IMPORT[stmt:type()])
+        and not up:type():find('^class')
+        and not up:type():find('^declaration_list')
+      do
         if up:has_error() and (up:parent() or sym.vis ~= 'local') then
           stmt = nil
           break
@@ -240,7 +287,12 @@ function M.find(analysis, root, lines, path)
   end
   for _, import in ipairs(lang == 'go' and analysis.imports or {}) do
     local pos, name = import.pos, import.name
-    if pos and not import.alias and GO[import.path:match('^[^/]+')] and lines[pos[1] + 1]:sub(pos[2] + 1, pos[3]) == name then
+    if
+      pos
+      and not import.alias
+      and GO[import.path:match('^[^/]+')]
+      and lines[pos[1] + 1]:sub(pos[2] + 1, pos[3]) == name
+    then
       local node = root:named_descendant_for_range(pos[1], pos[2], pos[1], pos[3])
       add(name, { row = pos[1], col = pos[2], end_col = pos[3] }, node, nil)
     end
@@ -259,7 +311,12 @@ function M.find(analysis, root, lines, path)
   for i, line in ipairs(lines) do
     macro = cpp and (line:find('^%s*#') ~= nil or macro and lines[i - 1]:find('\\%s*$') ~= nil)
     for col, word, stop in line:gmatch('()([%a_\128-\255][%w_\128-\255]*)()') do
-      if lang == 'rust' and line:find('^!%s*[%(%[{]', stop) and not macros[word] and not STD_MACROS[word] then
+      if
+        lang == 'rust'
+        and line:find('^!%s*[%(%[{]', stop)
+        and not macros[word]
+        and not STD_MACROS[word]
+      then
         foreign = true -- a macro of another file: may name what is imported here
       end
       if cpp and word:find('^%u[%u%d_]+$') and not macros[word] and line:find('^%s*[(;]', stop) then
@@ -289,11 +346,18 @@ function M.find(analysis, root, lines, path)
     if other == 'local' and item.import and lang == 'python' then
       return true -- a parameter of a test may ask pytest for what is imported
     end
-    if other == 'member' and item.import and lang == 'java' and not lines[row + 1]:sub(1, col):find('%.%s*$') then
+    if
+      other == 'member'
+      and item.import
+      and lang == 'java'
+      and not lines[row + 1]:sub(1, col):find('%.%s*$')
+    then
       return true -- `make()` with `import static a.B.make;`
     end
     if other == 'member' or other == 'local' or other == 'file' and lang == 'lua' then
-      local node = (lang == 'rust' or item.import) and root:named_descendant_for_range(row, col, row, col + #item.name) or nil
+      local node = (lang == 'rust' or item.import)
+          and root:named_descendant_for_range(row, col, row, col + #item.name)
+        or nil
       while node do
         if node:type() == 'token_tree' or item.import and node:type() == 'ERROR' then
           return true
@@ -310,11 +374,13 @@ function M.find(analysis, root, lines, path)
   end
   local unused = {} ---@type table<string, table<string, true>> the names, by the pattern they stand in
   found = vim.tbl_filter(function(item)
-    local used = foreign and item.import or vim.iter(dynamic):any(function(at)
-      return within(at[1], at[2], item.range)
-    end) or vim.iter(words[item.name]):any(function(at)
-      return uses(item, at)
-    end)
+    local used = foreign and item.import
+      or vim.iter(dynamic):any(function(at)
+        return within(at[1], at[2], item.range)
+      end)
+      or vim.iter(words[item.name]):any(function(at)
+        return uses(item, at)
+      end)
     if not used and item.pattern then
       local id = item.pattern:id()
       unused[id] = unused[id] or { _ = true }
@@ -324,11 +390,22 @@ function M.find(analysis, root, lines, path)
   end, found)
   local out = {}
   for _, item in ipairs(found) do
-    local names = item.pattern and get_text(item.pattern, source):gmatch('[%a_\128-\255][%w_\128-\255]*')
-    if not names or vim.iter(names):all(function(name)
-      return unused[item.pattern:id()][name]
-    end) then
-      out[#out + 1] = { row = item.row, col = item.col, end_col = item.end_col, name = item.name, import = item.import, doubt = item.doubt }
+    local names = item.pattern
+      and get_text(item.pattern, source):gmatch('[%a_\128-\255][%w_\128-\255]*')
+    if
+      not names
+      or vim.iter(names):all(function(name)
+        return unused[item.pattern:id()][name]
+      end)
+    then
+      out[#out + 1] = {
+        row = item.row,
+        col = item.col,
+        end_col = item.end_col,
+        name = item.name,
+        import = item.import,
+        doubt = item.doubt,
+      }
     end
   end
   return out
@@ -349,7 +426,10 @@ local function reexported(idx, path, name)
   local module, package = index.module_name(path), vim.fs.basename(vim.fs.dirname(path))
   for other, entry in pairs(idx.files) do
     for _, import in ipairs(other ~= path and entry.lang == 'python' and entry.imports or {}) do
-      if import.path:match('[^.]*$') == module and (not import.name or (import.item or import.name) == name) then
+      if
+        import.path:match('[^.]*$') == module
+        and (not import.name or (import.item or import.name) == name)
+      then
         return true -- (`from m import *` has no name)
       end
     end
@@ -388,7 +468,8 @@ end
 
 local function draw(bufnr, found)
   clear(bufnr)
-  local own, at = state[bufnr], api.nvim_win_get_buf(0) == bufnr and api.nvim_win_get_cursor(0) or { 0, 0 }
+  local own, at =
+    state[bufnr], api.nvim_win_get_buf(0) == bufnr and api.nvim_win_get_cursor(0) or { 0, 0 }
   for _, item in ipairs(found) do
     if at[1] == item.row + 1 and at[2] >= item.col and at[2] <= item.end_col then
       own.tick = nil -- it may just have been written: when the cursor has left it
@@ -418,9 +499,12 @@ local function show(bufnr, tick, path, found)
     elseif inserting() then
       state[bufnr].tick = nil -- again, when that is over
     elseif api.nvim_buf_get_changedtick(bufnr) == tick then
-      draw(bufnr, vim.tbl_filter(function(item)
-        return not item.doubt or not used(item)
-      end, found))
+      draw(
+        bufnr,
+        vim.tbl_filter(function(item)
+          return not item.doubt or not used(item)
+        end, found)
+      )
     end
   end
   local root = vim.iter(found):any(function(item)
@@ -442,26 +526,46 @@ local function update(bufnr)
   local tick, own = api.nvim_buf_get_changedtick(bufnr), state[bufnr]
   own.tick = tick
   local parser = locals.supported(bufnr) and locals.parser(bufnr)
-  if not parser or index.large(bufnr) or lsp.has_server(bufnr, 'textDocument/diagnostic') or lsp.has_server(bufnr, 'textDocument/definition') then
+  if
+    not parser
+    or index.large(bufnr)
+    or lsp.has_server(bufnr, 'textDocument/diagnostic')
+    or lsp.has_server(bufnr, 'textDocument/definition')
+  then
     return clear(bufnr)
   end
   local lines, path = api.nvim_buf_get_lines(bufnr, 0, -1, false), index.path(bufnr)
   if api.nvim_buf_get_offset(bufnr, #lines) > MAX_HERE then
     local process
-    process = index.work({ unused = { table.concat(lines, '\n') .. '\n', parser:lang(), path } }, function(output)
-      if own.process == process then -- (else it was stopped)
-        own.process = nil
-        local ok, found = pcall(vim.mpack.decode, output)
-        show(bufnr, tick, path, ok and type(found) == 'table' and found or {})
+    process = index.work(
+      { unused = { table.concat(lines, '\n') .. '\n', parser:lang(), path } },
+      function(output)
+        if own.process == process then -- (else it was stopped)
+          own.process = nil
+          local ok, found = pcall(vim.mpack.decode, output)
+          show(bufnr, tick, path, ok and type(found) == 'table' and found or {})
+        end
       end
-    end)
+    )
     own.process = process
     if process then
       return
     end
   end
   local analysis = locals.get(bufnr)
-  show(bufnr, tick, path, analysis and M.find(analysis, locals.tree(parser:trees()[1]:root(), bufnr, analysis.lang), lines, path) or {})
+  show(
+    bufnr,
+    tick,
+    path,
+    analysis
+        and M.find(
+          analysis,
+          locals.tree(parser:trees()[1]:root(), bufnr, analysis.lang),
+          lines,
+          path
+        )
+      or {}
+  )
 end
 
 local function stop(bufnr)
@@ -494,10 +598,19 @@ end
 --- Take back what is faded on the line of the cursor and no longer the name that it was.
 local function check(bufnr)
   local row = api.nvim_win_get_cursor(0)[1] - 1
-  for _, mark in ipairs(next(state[bufnr].names) and api.nvim_buf_get_extmarks(bufnr, ns, { math.max(row - 1, 0), 0 }, { row, -1 }, {}) or {}) do
+  for _, mark in
+    ipairs(
+      next(state[bufnr].names)
+          and api.nvim_buf_get_extmarks(bufnr, ns, { math.max(row - 1, 0), 0 }, { row, -1 }, {})
+        or {}
+    )
+  do
     local line = api.nvim_buf_get_lines(bufnr, mark[2], mark[2] + 1, false)[1] or ''
     local name = state[bufnr].names[mark[1]]
-    if line:match('^[%w_\128-\255]+', mark[3] + 1) ~= name or line:sub(1, mark[3]):find('[%w_\128-\255]$') then
+    if
+      line:match('^[%w_\128-\255]+', mark[3] + 1) ~= name
+      or line:sub(1, mark[3]):find('[%w_\128-\255]$')
+    then
       api.nvim_buf_del_extmark(bufnr, ns, mark[1])
     end
   end

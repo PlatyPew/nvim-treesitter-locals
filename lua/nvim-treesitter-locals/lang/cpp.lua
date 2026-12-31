@@ -92,7 +92,11 @@ local function misparsed(node, source)
   end
   local ftype, head = node:field('type')[1], node:field('declarator')[1]
   local kind = ftype and CLASS[ftype:type()] and #ftype:field('body') == 0 and 'class' or nil
-  if not head or head:type() == 'function_declarator' or not kind and head:type() ~= 'identifier' then
+  if
+    not head
+    or head:type() == 'function_declarator'
+    or not kind and head:type() ~= 'identifier'
+  then
     return nil -- (`struct A API f() {}` is one)
   end
   local name -- one of the words behind the macros is the declarator, the others are in an error
@@ -179,7 +183,11 @@ end
 --- macro.
 local function typeless(decl, source)
   local head = decl:type() == 'function_definition' and decl:child(0)
-  if not head or head:type() ~= 'function_declarator' or head:field('declarator')[1]:type() ~= 'identifier' then
+  if
+    not head
+    or head:type() ~= 'function_declarator'
+    or head:field('declarator')[1]:type() ~= 'identifier'
+  then
     return false
   end
   local outer = decl
@@ -197,7 +205,10 @@ local function bare(node, name, source)
   local row, col, byte = node:start()
   local from = math.max(row - 5, 0)
   local before = type(source) == 'string' and source:sub(math.max(byte - 300, 0) + 1, byte)
-    or type(source) == 'number' and table.concat(vim.api.nvim_buf_get_text(source, from, 0, row, col, {}), '\n')
+    or type(source) == 'number' and table.concat(
+      vim.api.nvim_buf_get_text(source, from, 0, row, col, {}),
+      '\n'
+    )
     or ''
   before = before:gsub('//[^\n]*', '')
   return before:find('[;{}]%s*$') ~= nil or before:find('%f[^\n]%s*#[^\n]*\n%s*$') ~= nil
@@ -208,15 +219,26 @@ end
 local function constructor(node, source)
   local parent = node:parent()
   local kind = parent:type() == 'destructor_name' and 'destructor' or 'constructor'
-  while parent:type() == 'destructor_name' or parent:type() == 'qualified_identifier' and is_field(node, 'name') do
+  while
+    parent:type() == 'destructor_name'
+    or parent:type() == 'qualified_identifier' and is_field(node, 'name')
+  do
     node, parent = parent, parent:parent()
   end
   -- (in `MACRO A::A(int a) : b(a) {}` the real declarator is an error before `b(a)`)
-  if parent:type() == 'function_declarator' and is_field(node, 'declarator') and not wraps(parent:prev_sibling()) then
+  if
+    parent:type() == 'function_declarator'
+    and is_field(node, 'declarator')
+    and not wraps(parent:prev_sibling())
+  then
     local decl = c.declaration(node)
     decl = decl:type() == 'ERROR' and decl:parent() or decl
-    return not typeless(decl, source) and { range = decl, kind = kind, decl = decl:type() ~= 'function_definition' } or nil
-  elseif parent:type() == 'call_expression' and parent:parent():type() == 'expression_statement' then
+    return not typeless(decl, source)
+        and { range = decl, kind = kind, decl = decl:type() ~= 'function_definition' }
+      or nil
+  elseif
+    parent:type() == 'call_expression' and parent:parent():type() == 'expression_statement'
+  then
     -- the prototype `A(int);` in a class of `misparsed` is a call to the parser
     local inside, called = home(c.around(parent:parent()), source)
     if inside == 'class' and word(called, source) == word(node, source) then
@@ -277,7 +299,8 @@ return vim.tbl_extend('force', c, {
     (variadic_type_parameter_declaration (type_identifier) @local.definition.type)
     (optional_type_parameter_declaration name: (type_identifier) @local.definition.type)
   ]],
-  imports = c.imports .. [[
+  imports = c.imports
+    .. [[
     ((using_declaration [
       (qualified_identifier scope: (namespace_identifier) @import.path name: (identifier) @import.name)
       (qualified_identifier (qualified_identifier
@@ -291,7 +314,12 @@ return vim.tbl_extend('force', c, {
   ]],
   packages = true, -- the path of a `using` is a namespace, never the directory called like it
   -- names in a class or namespace are reached with `x.name` / `X::name` and by bare name inside
-  member_scopes = { struct_specifier = 'both', class_specifier = 'both', union_specifier = 'both', declaration_list = 'both' },
+  member_scopes = {
+    struct_specifier = 'both',
+    class_specifier = 'both',
+    union_specifier = 'both',
+    declaration_list = 'both',
+  },
   -- a bare name is often a member defined elsewhere (implicit `this`, a reopened namespace), and
   -- `E::name` or `::name` a top-level one
   qualified = true,
@@ -306,7 +334,11 @@ return vim.tbl_extend('force', c, {
     elseif ntype == 'compound_statement' then
       local kind, called = home(node, source)
       return kind and (called and 'both' or false), called -- (`NS_BEGIN namespace {}`: as below)
-    elseif CLASS[ntype] and #node:field('name') == 0 and #node:parent():field('declarator') == 0 then
+    elseif
+      CLASS[ntype]
+      and #node:field('name') == 0
+      and #node:parent():field('declarator') == 0
+    then
       return false -- `union { int a; };`: its members belong to the class around it
     end
     if ntype == 'function_declarator' then
@@ -333,7 +365,12 @@ return vim.tbl_extend('force', c, {
     if kind == 'class' then
       return called and word(called, source), list, true
     elseif kind then
-      local name = called and vim.treesitter.get_node_text(called, source):gsub('::%s*inline%s+', '::='):gsub('%s+', '') or ''
+      local name = called
+          and vim.treesitter
+            .get_node_text(called, source)
+            :gsub('::%s*inline%s+', '::=')
+            :gsub('%s+', '')
+        or ''
       return (langs.has(list:parent(), 'inline') and '=' or '') .. name, list
     end
   end,
@@ -346,17 +383,27 @@ return vim.tbl_extend('force', c, {
     local op = node:type():find('^operator_') and operator(node, source) or nil
     name = op or name
     local ptype, ntype = parent:type(), node:type()
-    if TEMPLATE[ptype] or ntype == 'nested_namespace_specifier' or ntype == 'qualified_identifier' then
+    if
+      TEMPLATE[ptype]
+      or ntype == 'nested_namespace_specifier'
+      or ntype == 'qualified_identifier'
+    then
       return false -- the stock query takes the call `f<int>(1)` and the text `a::b` for definitions
     elseif reserved(name) then
       return false -- in a misparsed class, `public:` is a label and `friend class A;` a variable
-    elseif ptype:find('type_parameter_declaration$') and parent:parent():parent():type() == 'ERROR' then
+    elseif
+      ptype:find('type_parameter_declaration$') and parent:parent():parent():type() == 'ERROR'
+    then
       return false -- of a template the parser does not see the rest of: no name of the whole file
     end
     local at
     at, kind = c.declared(node, kind, source) -- nil: in an error or a macro, unless `misparsed`
     local apart = false
-    if ptype == 'qualified_identifier' and node:prev_sibling() and node:prev_sibling():missing() then
+    if
+      ptype == 'qualified_identifier'
+      and node:prev_sibling()
+      and node:prev_sibling():missing()
+    then
       -- `MACRO n::type f();`: the parser puts a `::` before the name
       at, kind, apart = whole(parent), 'function', true
       if at:parent():type() ~= 'function_declarator' then
@@ -366,7 +413,11 @@ return vim.tbl_extend('force', c, {
     local owner = at and c.declaration(at)
     if ptype == 'init_declarator' and kind == 'var' then -- `void f(T *a, void (*g)(T *a));`, to the parser an object
       local vtype = owner and owner:field('type')[1]
-      kind = vtype and vtype:type() == 'primitive_type' and vim.treesitter.get_node_text(vtype, source) == 'void' and 'function' or kind
+      kind = vtype
+          and vtype:type() == 'primitive_type'
+          and vim.treesitter.get_node_text(vtype, source) == 'void'
+          and 'function'
+        or kind
     end
     if ptype == 'nested_namespace_specifier' then
       owner = whole(parent):parent()
@@ -396,7 +447,10 @@ return vim.tbl_extend('force', c, {
         return false
       end
       return { kind = 'field', member = true, recv = recv, decl = c.storage(owner, 'extern') } -- `int A::x = 1;`
-    elseif ptype == 'function_definition' and not op or ptype == 'ERROR' and parent:parent() and parent:parent():type() == 'function_definition' then
+    elseif
+      ptype == 'function_definition' and not op
+      or ptype == 'ERROR' and parent:parent() and parent:parent():type() == 'function_definition'
+    then
       owner = ptype == 'ERROR' and parent:parent() or parent
       local what, called = misparsed(owner, source)
       if not called or not called:equal(node) then
@@ -419,7 +473,13 @@ return vim.tbl_extend('force', c, {
     local friend = otype == 'friend_declaration' -- `friend class A;`
     if friend and not langs.has(owner, 'class', 'struct') then
       return false -- `friend A;`
-    elseif friend or outer:type() == 'friend_declaration' or head and head:type() == 'type_identifier' and vim.treesitter.get_node_text(head, source) == 'friend' then
+    elseif
+      friend
+      or outer:type() == 'friend_declaration'
+      or head
+        and head:type() == 'type_identifier'
+        and vim.treesitter.get_node_text(head, source) == 'friend'
+    then
       -- a friend belongs to the namespace around the class
       while outer:parent() and home(outer, source) ~= 'namespace' do
         if friend and declares(outer, name, source) then
@@ -434,15 +494,28 @@ return vim.tbl_extend('force', c, {
     end
     local inside, called = home(outer, source)
     if op then
-      if not (otype == 'function_definition' or otype:find('declaration$')) or outer:type() == 'compound_statement' and not inside then
+      if
+        not (otype == 'function_definition' or otype:find('declaration$'))
+        or outer:type() == 'compound_statement' and not inside
+      then
         return false -- the call `operator+(a, b)`
       end
       kind = inside == 'class' and 'method' or 'function'
     end
-    if (kind == 'function' or kind == 'method') and inside == 'class' and word(called, source) == name then
+    if
+      (kind == 'function' or kind == 'method')
+      and inside == 'class'
+      and word(called, source) == name
+    then
       return false -- a constructor names its class (a "method" when a macro stands before it)
     end
-    if not op and (bare(node, name, source) or kind == 'function' and name ~= 'main' and typeless(owner, source)) then
+    if
+      not op
+      and (
+        bare(node, name, source)
+        or kind == 'function' and name ~= 'main' and typeless(owner, source)
+      )
+    then
       return false
     end
 
@@ -470,9 +543,14 @@ return vim.tbl_extend('force', c, {
       -- a member that `x` finds in the class body as well as `this->x`
       rule.lexical = inside == 'class' and CLASS[outer:parent():type()]
       local static = c.storage(owner, 'static') -- defined outside of the class, unless `inline` or with a value
-      local elsewhere = static and not c.storage(owner, 'inline') and #owner:field('default_value') == 0
-      rule.decl = (otype == 'field_declaration' or op and otype == 'declaration') and (kind == 'method' or elsewhere)
-      rule.virtual = kind == 'method' and (langs.has(owner, 'virtual') or langs.has((at or node):parent(), 'virtual_specifier')) or nil
+      local elsewhere = static
+        and not c.storage(owner, 'inline')
+        and #owner:field('default_value') == 0
+      rule.decl = (otype == 'field_declaration' or op and otype == 'declaration')
+        and (kind == 'method' or elsewhere)
+      rule.virtual = kind == 'method'
+          and (langs.has(owner, 'virtual') or langs.has((at or node):parent(), 'virtual_specifier'))
+        or nil
       if static then
         rule.virtual = false
       end
@@ -499,7 +577,13 @@ return vim.tbl_extend('force', c, {
       right, left = qualified(left) -- `A::A`, `n::A::~A` name the class again
     end
     if right then -- looked up in what stands left of the `::` (nothing: the top level), not lexically
-      return left and vim.tbl_extend('error', { member = true, recv = word(left, source) }, constructor(node, source) or {}) or { scope = 'global' }
+      return left
+          and vim.tbl_extend(
+            'error',
+            { member = true, recv = word(left, source) },
+            constructor(node, source) or {}
+          )
+        or { scope = 'global' }
     end
     local rule = constructor(node, source)
     if rule then

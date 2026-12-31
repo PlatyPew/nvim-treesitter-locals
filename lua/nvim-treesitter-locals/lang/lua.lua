@@ -22,9 +22,10 @@ end
 --- Whether the variables of `list` are only reset: `f = nil`, `a, b = nil, nil`.
 local function assigns_nil(list)
   local values = list:next_named_sibling()
-  return values ~= nil and vim.iter(values:iter_children()):all(function(value)
-    return not value:named() or value:type() == 'nil'
-  end)
+  return values ~= nil
+    and vim.iter(values:iter_children()):all(function(value)
+      return not value:named() or value:type() == 'nil'
+    end)
 end
 
 --- Nearest function around `node`; a function `node` is part of the name of does not count.
@@ -32,7 +33,10 @@ local function enclosing(node)
   local fn = node:parent()
   while fn do
     local ftype = fn:type()
-    if ftype == 'function_definition' or ftype == 'function_declaration' and not is_field(node, 'name') then
+    if
+      ftype == 'function_definition'
+      or ftype == 'function_declaration' and not is_field(node, 'name')
+    then
       return fn
     end
     node, fn = fn, fn:parent()
@@ -167,7 +171,10 @@ local function read_bindings(node, source)
       values = values and values:field('value') or {}
       local e = end_of(item:parent())
       for i, name in ipairs(list and list:field('name') or {}) do
-        add(get_text(name, source), { s = end_of(item), e = e, at = item, value = values[i], import = imported[name:id()] })
+        add(
+          get_text(name, source),
+          { s = end_of(item), e = e, at = item, value = values[i], import = imported[name:id()] }
+        )
       end
     elseif cap == 'fn' then
       local params = item:field('parameters')[1]
@@ -216,7 +223,9 @@ local function read_bindings(node, source)
     local args = call:field('arguments')[1]
     local class = args and args:named_child(1)
     local function set(name, at)
-      local binding = name and name:type() == 'identifier' and find(get_text(name, source), end_of(at))
+      local binding = name
+        and name:type() == 'identifier'
+        and find(get_text(name, source), end_of(at))
       if binding then
         binding.class = binding.class or class
       end
@@ -257,7 +266,11 @@ local function global_path(tbl, source, own)
     return name == '_G' and rest ~= '' and rest:sub(2) or name .. rest
   elseif binding.path == nil then
     local value = not binding.import and binding.set and #binding.set == 1 and binding.value
-    if value and value:type() == 'function_call' and get_text(value:field('name')[1], source) == 'assert' then
+    if
+      value
+      and value:type() == 'function_call'
+      and get_text(value:field('name')[1], source) == 'assert'
+    then
       value = value:field('arguments')[1]:named_child(0) -- `local vim = assert(vim)`
     end
     binding.path = value and global_path(value, source) or false
@@ -349,9 +362,14 @@ local function is_unknown(tbl, source)
       return vim.iter(value:iter_children()):any(opaque)
     elseif vtype == 'identifier' then
       return is_unknown(value, source)
-    elseif vtype == 'function_call' and get_text(value:field('name')[1], source) == 'setmetatable' then
+    elseif
+      vtype == 'function_call' and get_text(value:field('name')[1], source) == 'setmetatable'
+    then
       local class = value:field('arguments')[1]:named_child(1)
-      return class and class_owner(class, source) and not (binding.at and object_owner(binding, name, source)) or false
+      return class
+          and class_owner(class, source)
+          and not (binding.at and object_owner(binding, name, source))
+        or false
     end
     return OPAQUE[vtype] or false
   end
@@ -411,7 +429,9 @@ end
 ---@param at? integer byte where the local is known
 local function listed(list, source, at)
   local owner = recv_of(list, source) or ''
-  local binding = list:type() == 'identifier' and owner == get_text(list, source) and find(owner, at or start_of(list))
+  local binding = list:type() == 'identifier'
+    and owner == get_text(list, source)
+    and find(owner, at or start_of(list))
   return binding and owner .. '@' .. binding.s or owner
 end
 
@@ -419,7 +439,9 @@ end
 --- the owner of the list it is in. Tables that stand in the same place have the same keys.
 local function place(node, source)
   local parent = node:parent()
-  while parent and (parent:type() == 'binary_expression' or parent:type() == 'parenthesized_expression') do
+  while
+    parent and (parent:type() == 'binary_expression' or parent:type() == 'parenthesized_expression')
+  do
     node, parent = parent, parent:parent()
   end
   local ptype = parent and parent:type()
@@ -433,7 +455,12 @@ local function place(node, source)
       i = i + 1
     end
     local name = parent:parent():field('name')[1]
-    name = name and (name:field('field')[1] or name:field('method')[1] or name:type() == 'identifier' and name)
+    name = name
+      and (
+        name:field('field')[1]
+        or name:field('method')[1]
+        or name:type() == 'identifier' and name
+      )
     name = name and get_text(name, source) or ''
     return name == 'insert' and i > 1 and listed(parent:named_child(0), source) or name .. '#' .. i
   elseif ptype == 'expression_list' and parent:parent():type() == 'return_statement' then
@@ -463,7 +490,9 @@ function made(ctor, source)
   local class
   if parent:type() == 'arguments' and parent:named_child(0):equal(node) then
     local call = parent:parent()
-    if call:type() == 'function_call' and get_text(call:field('name')[1], source) == 'setmetatable' then
+    if
+      call:type() == 'function_call' and get_text(call:field('name')[1], source) == 'setmetatable'
+    then
       class = parent:named_child(1)
       node, parent = call, call:parent()
       climb()
@@ -489,7 +518,11 @@ function made(ctor, source)
   local top = stmt and not stmt:parent():parent()
   local list = parent:type() == 'expression_list' and parent:parent()
   local returned = list and list:type() == 'return_statement' and list:parent():type() == 'chunk'
-  return top and owner or class and class_owner(class, source) or owner or returned and '' or '@' .. place(node, source)
+  return top and owner
+    or class and class_owner(class, source)
+    or owner
+    or returned and ''
+    or '@' .. place(node, source)
 end
 
 ---@type tsl.Pack
@@ -553,7 +586,9 @@ return {
   ordered_root = true,
   -- of strings and files, which are called with a `:`
   colon_methods = true,
-  builtin_methods = langs.set('byte find format gmatch gsub len lower match rep reverse sub upper close flush lines read seek setvbuf write'),
+  builtin_methods = langs.set(
+    'byte find format gmatch gsub len lower match rep reverse sub upper close flush lines read seek setvbuf write'
+  ),
   keywords = 'and break do else elseif end false for function goto if in local nil not or repeat return then true until while',
 
   def = function(node, kind, name, source)
@@ -573,15 +608,22 @@ return {
       end
       local owner = recv_of(tbl, source)
       return {
-        member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = owner,
-        loose = is_unknown(tbl, source), path = global_path(tbl, source, true),
+        member = true,
+        kind = fn and 'function' or kind == 'var' and 'field' or kind,
+        recv = owner,
+        loose = is_unknown(tbl, source),
+        path = global_path(tbl, source, true),
       }
     elseif ptype == 'field' and is_field(node, 'name') then
       if node:type() ~= 'string' and node:prev_sibling() then
         return false -- `{ [name] = v }`: the value of a variable
       end
       local value = parent:field('value')[1]
-      return { member = true, kind = value and value:type() == 'function_definition' and 'method' or 'field', recv = made(parent:parent(), source) }
+      return {
+        member = true,
+        kind = value and value:type() == 'function_definition' and 'method' or 'field',
+        recv = made(parent:parent(), source),
+      }
     elseif ptype == 'label_statement' then
       return { ns = 'label', kind = 'label', private = true }
     end
@@ -595,13 +637,25 @@ return {
     elseif ptype == 'variable_list' then
       local stmt = parent:parent()
       local declared = stmt:type() == 'variable_declaration'
-        or stmt:type() == 'assignment_statement' and stmt:parent():type() == 'variable_declaration'
+        or stmt:type() == 'assignment_statement'
+          and stmt:parent():type() == 'variable_declaration'
       if declared then
         local forward = stmt:type() == 'variable_declaration' -- `local f`
-        return { ns = ns, private = true, ordered = true, forward = forward, kind = assigns_function(parent) and 'function' or nil }
+        return {
+          ns = ns,
+          private = true,
+          ordered = true,
+          forward = forward,
+          kind = assigns_function(parent) and 'function' or nil,
+        }
       elseif stmt:type() == 'assignment_statement' then
         -- `self = v` in a method writes its parameter (or local): a reference
-        return not ns and { weak = true, kind = assigns_function(parent) and 'function' or nil, unset = assigns_nil(parent) }
+        return not ns
+          and {
+            weak = true,
+            kind = assigns_function(parent) and 'function' or nil,
+            unset = assigns_nil(parent),
+          }
       end
     end
     return { ns = ns }
@@ -616,7 +670,10 @@ return {
     end
     local tbl = indexed(node)
     local ptype = node:parent():type()
-    if node:type() == 'global' and (ptype == 'variable_declaration' or ptype == 'function_declaration') then
+    if
+      node:type() == 'global'
+      and (ptype == 'variable_declaration' or ptype == 'function_declaration')
+    then
       return false -- the keyword of `global x = 1`
     elseif tbl and is_global(tbl, name, source) then
       return {}

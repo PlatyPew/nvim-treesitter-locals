@@ -12,7 +12,8 @@ local snippets = {
   typescript = 'function f<T>(x: T): string { return `a${x}b` }\n',
   zig = 'const std = @import("std");\npub fn main() void {}\n',
 }
-local lock = vim.json.decode(table.concat(vim.fn.readfile('lua/nvim-treesitter-locals/parsers.json'), '\n'))
+local lock =
+  vim.json.decode(table.concat(vim.fn.readfile('lua/nvim-treesitter-locals/parsers.json'), '\n'))
 for lang in vim.spairs(lock.parsers) do
   local path = ('%s/%s-%s.so'):format(dir, lang, platform)
   assert(vim.treesitter.language.add(lang, { path = path }))

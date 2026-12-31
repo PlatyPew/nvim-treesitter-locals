@@ -16,7 +16,10 @@ end
 --                          override a method, else the body of the symbol
 --   M.goto_type_definition, M.goto_type_definition_ts: the type of a variable, field or function
 local TARGETS = {
-  definition = 'Definition', declaration = 'Declaration', implementation = 'Implementations', type_definition = 'Type definitions',
+  definition = 'Definition',
+  declaration = 'Declaration',
+  implementation = 'Implementations',
+  type_definition = 'Type definitions',
 }
 
 for target, title in pairs(TARGETS) do
@@ -37,7 +40,12 @@ for target, title in pairs(TARGETS) do
   ---@param bufnr? integer
   M[name] = function(bufnr)
     bufnr = resolve(bufnr)
-    if require('nvim-treesitter-locals.lsp').has_server(bufnr, 'textDocument/' .. target:gsub('_d', 'D')) then
+    if
+      require('nvim-treesitter-locals.lsp').has_server(
+        bufnr,
+        'textDocument/' .. target:gsub('_d', 'D')
+      )
+    then
       vim.lsp.buf[target]()
     else
       M[name_ts](bufnr)

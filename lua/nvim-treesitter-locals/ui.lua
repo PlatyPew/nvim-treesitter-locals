@@ -19,7 +19,13 @@ end
 ---@param only? boolean it is the only result: say so when the cursor is on it
 function M.jump(loc, only)
   local buf, cur = loc.bufnr or vim.fn.bufadd(loc.file), api.nvim_win_get_cursor(0)
-  if only and buf == api.nvim_get_current_buf() and cur[1] == loc.row + 1 and loc.col <= cur[2] and cur[2] <= loc.end_col then
+  if
+    only
+    and buf == api.nvim_get_current_buf()
+    and cur[1] == loc.row + 1
+    and loc.col <= cur[2]
+    and cur[2] <= loc.end_col
+  then
     return vim.notify('nvim-treesitter-locals: already at the only result', vim.log.levels.INFO)
   end
   vim.cmd("normal! m'") -- so <C-o> comes back
@@ -54,7 +60,13 @@ function M.show(locs, title, none)
   if locs[1].file == '' then -- an unnamed buffer: all of them are in it, and no URI leads back to it
     items = vim.tbl_map(function(loc)
       local line = api.nvim_buf_get_lines(loc.bufnr, loc.row, loc.row + 1, false)[1]
-      return { bufnr = loc.bufnr, lnum = loc.row + 1, col = loc.col + 1, end_col = loc.end_col + 1, text = line }
+      return {
+        bufnr = loc.bufnr,
+        lnum = loc.row + 1,
+        col = loc.col + 1,
+        end_col = loc.end_col + 1,
+        text = line,
+      }
     end, locs)
   else
     -- (required here: lsp.lua requires this module when it loads)
@@ -67,7 +79,13 @@ function M.show(locs, title, none)
     snacks.picker({
       title = title,
       items = vim.tbl_map(function(item)
-        return { text = (item.filename or '') .. ' ' .. item.text, file = item.filename, buf = item.bufnr, pos = { item.lnum, item.col - 1 }, line = item.text }
+        return {
+          text = (item.filename or '') .. ' ' .. item.text,
+          file = item.filename,
+          buf = item.bufnr,
+          pos = { item.lnum, item.col - 1 },
+          line = item.text,
+        }
       end, items),
       format = 'file',
       preview = 'file',
@@ -94,22 +112,36 @@ function M.renamed(edits, files, skipped, unread, overrides, file, new_name, mac
     parts[1] = ('Renamed %d occurrences in %d files (not saved: use :wall).'):format(edits, files)
   end
   if skipped > 0 then
-    parts[#parts + 1] = ('Left %d occurrences that may belong to another definition.'):format(skipped)
+    parts[#parts + 1] = ('Left %d occurrences that may belong to another definition.'):format(
+      skipped
+    )
     if (overrides or 0) > 0 then
-      parts[#parts + 1] = ('%d of them are methods that may override this one, or be overridden by it.'):format(overrides)
+      parts[#parts + 1] = ('%d of them are methods that may override this one, or be overridden by it.'):format(
+        overrides
+      )
     end
     if (macros or 0) > 0 then
-      parts[#parts + 1] = ('%d of them stand in the body of a #define, which the parser does not read.'):format(macros)
+      parts[#parts + 1] = ('%d of them stand in the body of a #define, which the parser does not read.'):format(
+        macros
+      )
     end
   end
   if unread > 0 then
-    parts[#parts + 1] = ('Did not look in %d files of related languages without a usable parser.'):format(unread)
+    parts[#parts + 1] = ('Did not look in %d files of related languages without a usable parser.'):format(
+      unread
+    )
   end
   if file then
-    parts[#parts + 1] = ('Now rename the file %s to %s.java: a public class needs a file of its name.'):format(M.short(file), new_name)
+    parts[#parts + 1] = ('Now rename the file %s to %s.java: a public class needs a file of its name.'):format(
+      M.short(file),
+      new_name
+    )
   end
   if #parts > 0 then
-    vim.notify(table.concat(parts, ' '), (file or skipped + unread > 0) and vim.log.levels.WARN or vim.log.levels.INFO)
+    vim.notify(
+      table.concat(parts, ' '),
+      (file or skipped + unread > 0) and vim.log.levels.WARN or vim.log.levels.INFO
+    )
   end
 end
 
@@ -126,7 +158,10 @@ function M.moved(files, move, renamed)
     local unsaved = vim.iter(files):any(function(file)
       return vim.bo[vim.fn.bufadd(file)].modified
     end)
-    parts[#parts + 1] = ('Updated imports in %d files%s.'):format(#files, unsaved and ' (not saved: use :wall)' or '')
+    parts[#parts + 1] = ('Updated imports in %d files%s.'):format(
+      #files,
+      unsaved and ' (not saved: use :wall)' or ''
+    )
   end
   local fine = #parts
   if move.skipped > 0 then
@@ -139,10 +174,15 @@ function M.moved(files, move, renamed)
     parts[#parts + 1] = ('The old path is still named in: %s.'):format(names(move.configs))
   end
   if (move.unread or 0) > 0 then
-    parts[#parts + 1] = ('Did not look in %d files of related languages without a usable parser.'):format(move.unread)
+    parts[#parts + 1] = ('Did not look in %d files of related languages without a usable parser.'):format(
+      move.unread
+    )
   end
   if #parts > 0 then
-    vim.notify(table.concat(parts, ' '), #parts > fine and vim.log.levels.WARN or vim.log.levels.INFO)
+    vim.notify(
+      table.concat(parts, ' '),
+      #parts > fine and vim.log.levels.WARN or vim.log.levels.INFO
+    )
   end
 end
 

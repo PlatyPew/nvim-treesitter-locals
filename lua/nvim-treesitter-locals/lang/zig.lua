@@ -71,7 +71,8 @@ local function is_file_method(decl, source)
         ptype = ptype:named_child(ptype:named_child_count() - 1) -- `L` of `*align(4) const L`
       end
       local name = ptype and text(ptype, source)
-      return name ~= nil and (name == '@This()' or select(2, file_alias(decl:parent(), source))[name] == true)
+      return name ~= nil
+        and (name == '@This()' or select(2, file_alias(decl:parent(), source))[name] == true)
     end
   end
   return false
@@ -135,7 +136,12 @@ return {
         return false -- `x = 1;` and the value of `const a = b;` are plain uses
       end
       local this = is_this(parent:named_child(parent:named_child_count() - 1), source)
-      local rule = { private = not langs.has(parent, 'pub'), decl = langs.has(parent, 'extern'), range = parent, this = this }
+      local rule = {
+        private = not langs.has(parent, 'pub'),
+        decl = langs.has(parent, 'extern'),
+        range = parent,
+        this = this,
+      }
       if CONTAINERS[parent:parent():type()] then
         rule.recv = owner(parent, source)
         if rule.private and (kind == 'import' or this) then
@@ -146,7 +152,11 @@ return {
       end
       return rule
     elseif ptype == 'function_declaration' then
-      local rule = { private = not langs.has(parent, 'pub'), decl = not parent:field('body')[1], range = parent }
+      local rule = {
+        private = not langs.has(parent, 'pub'),
+        decl = not parent:field('body')[1],
+        range = parent,
+      }
       if is_file_method(parent, source) then
         rule.member, rule.lexical = true, true -- the file is a struct: called as `self.f()`
       end
@@ -156,7 +166,8 @@ return {
       return rule
     elseif ptype == 'container_field' then
       -- the stock query also defines the type
-      return is_field(node, 'name') and { member = true, range = parent, recv = owner(parent, source) }
+      return is_field(node, 'name')
+        and { member = true, range = parent, recv = owner(parent, source) }
     elseif ptype == 'error_set_declaration' then
       return { member = true, recv = owner(parent, source) }
     elseif ptype == 'parameter' then
@@ -189,9 +200,12 @@ return {
         local wtype = around:type()
         if wtype == 'variable_declaration' then
           local type_node = around:field('type')[1]
-          rule.recv = type_node and type_node:type() == 'identifier' and text(type_node, source) or nil
+          rule.recv = type_node and type_node:type() == 'identifier' and text(type_node, source)
+            or nil
         end
-        whole = (wtype == 'try_expression' or wtype == 'call_expression' and is_field(whole, 'function')) and around
+        whole = (
+          wtype == 'try_expression' or wtype == 'call_expression' and is_field(whole, 'function')
+        ) and around
       end
       if otype == 'call_expression' then
         -- `List(u8).init`: a type function (capitalised by convention) names its container

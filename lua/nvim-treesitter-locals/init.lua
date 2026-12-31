@@ -59,9 +59,17 @@ local keymap_actions = {
   smart_rename = { 'rename', 'smart_rename', 'Smart rename' },
   smart_rename_ts = { 'rename', 'smart_rename_ts', 'Smart rename (treesitter)' },
   goto_implementation = { 'navigation', 'goto_implementation', 'Go to implementation' },
-  goto_implementation_ts = { 'navigation', 'goto_implementation_ts', 'Go to implementation (treesitter)' },
+  goto_implementation_ts = {
+    'navigation',
+    'goto_implementation_ts',
+    'Go to implementation (treesitter)',
+  },
   goto_type_definition = { 'navigation', 'goto_type_definition', 'Go to type definition' },
-  goto_type_definition_ts = { 'navigation', 'goto_type_definition_ts', 'Go to type definition (treesitter)' },
+  goto_type_definition_ts = {
+    'navigation',
+    'goto_type_definition_ts',
+    'Go to type definition (treesitter)',
+  },
   list_usages = { 'navigation', 'list_usages', 'List usages' },
   list_importers = { 'navigation', 'list_importers', 'List importers' },
   find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },
@@ -82,7 +90,11 @@ end
 ---@param buf integer
 local function own(buf)
   local lang = vim.treesitter.language.get_lang(vim.bo[buf].filetype)
-  if not lang or #api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. lang .. '.scm', false) == 0 then
+  if
+    not lang
+    or #api.nvim_get_runtime_file('lua/nvim-treesitter-locals/locals/' .. lang .. '.scm', false)
+      == 0
+  then
     return false
   end
   local ok, added = pcall(vim.treesitter.language.add, lang)
@@ -96,7 +108,8 @@ local function detach(buf)
   if config.unused then
     require('nvim-treesitter-locals.unused').disable(buf)
   end
-  local ours = vim.lsp.get_clients({ bufnr = buf, name = require('nvim-treesitter-locals.lsp').name })[1]
+  local ours =
+    vim.lsp.get_clients({ bufnr = buf, name = require('nvim-treesitter-locals.lsp').name })[1]
   if ours then
     vim.lsp.buf_detach_client(buf, ours.id)
   end
@@ -125,9 +138,11 @@ local function attach(buf, now)
   if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= '' or vim.bo[buf].filetype == '' then
     return
   end
-  local commands = vim.iter(vim.v.argv):any(function(arg) -- they run before the first screen, and may ask our server
-    return arg == '-c' or arg:sub(1, 1) == '+'
-  end)
+  local commands = vim
+    .iter(vim.v.argv)
+    :any(function(arg) -- they run before the first screen, and may ask our server
+      return arg == '-c' or arg:sub(1, 1) == '+'
+    end)
   if not now and not commands and vim.v.vim_did_enter == 0 and #api.nvim_list_uis() > 0 then
     -- Neovim starts: show the file first. Later on, a request sent right after a file is opened has to
     -- find our server.
@@ -157,13 +172,18 @@ local function attach(buf, now)
     -- starts it, by now it is attached, even when it takes long to get ready.
     -- ponytail: one that has not been started after a second costs an index nobody uses.
     vim.defer_fn(function()
-      if not api.nvim_buf_is_valid(buf) or require('nvim-treesitter-locals.lsp').has_server(buf, 'textDocument/definition') then
+      if
+        not api.nvim_buf_is_valid(buf)
+        or require('nvim-treesitter-locals.lsp').has_server(buf, 'textDocument/definition')
+      then
         return
       end
       -- (no public way to see these; without that filter they are left out, nothing fails)
-      local starting = vim.iter(vim.lsp.get_clients({ bufnr = buf, _uninitialized = true })):any(function(client)
-        return not client.initialized
-      end)
+      local starting = vim
+        .iter(vim.lsp.get_clients({ bufnr = buf, _uninitialized = true }))
+        :any(function(client)
+          return not client.initialized
+        end)
       if not starting then
         local index = require('nvim-treesitter-locals.index')
         local root = index.root(buf)
@@ -201,26 +221,37 @@ end
 local function note_version(buf, foreign)
   local name = api.nvim_buf_get_name(buf)
   if api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == '' and name ~= '' then
-    vim.b[buf].ts_locals_version = { foreign and '' or require('nvim-treesitter-locals.index').stamp(name), vim.fn.undotree(buf).save_last }
+    vim.b[buf].ts_locals_version = {
+      foreign and '' or require('nvim-treesitter-locals.index').stamp(name),
+      vim.fn.undotree(buf).save_last,
+    }
   end
 end
 
 ---@param opts? NvimTreesitterLocalsOpts
 function M.setup(opts)
   if vim.fn.has('nvim-0.12') == 0 then
-    return vim.notify('nvim-treesitter-locals needs Neovim 0.12 or newer; use tag 0.5.4 on older versions', vim.log.levels.WARN)
+    return vim.notify(
+      'nvim-treesitter-locals needs Neovim 0.12 or newer; use tag 0.5.4 on older versions',
+      vim.log.levels.WARN
+    )
   end
   vim.validate('ensure_installed', opts and opts.ensure_installed, function(names)
-    return vim.islist(names) and vim.iter(names):all(function(name)
-      return type(name) == 'string'
-    end)
+    return vim.islist(names)
+      and vim.iter(names):all(function(name)
+        return type(name) == 'string'
+      end)
   end, true, "a list of languages like { 'cpp', 'go' }")
   config = vim.tbl_deep_extend('force', defaults, opts or {})
   local gone = vim.tbl_filter(function(name)
     return config.keymaps and config.keymaps[name]
   end, REMOVED)
   if #gone > 0 then
-    vim.notify('nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: ' .. table.concat(gone, ', '), vim.log.levels.WARN)
+    vim.notify(
+      'nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: '
+        .. table.concat(gone, ', '),
+      vim.log.levels.WARN
+    )
   end
 
   local group = api.nvim_create_augroup('NvimTreesitterLocalsSetup', { clear = true })
@@ -235,7 +266,10 @@ function M.setup(opts)
       group = group,
       callback = function(args)
         -- (`:w other` leaves the buffer as far from its own file as it was)
-        if args.event == 'BufReadPost' or vim.uv.fs_realpath(args.match) == vim.uv.fs_realpath(api.nvim_buf_get_name(args.buf)) then
+        if
+          args.event == 'BufReadPost'
+          or vim.uv.fs_realpath(args.match) == vim.uv.fs_realpath(api.nvim_buf_get_name(args.buf))
+        then
           note_version(args.buf)
         end
       end,
@@ -245,7 +279,11 @@ function M.setup(opts)
       callback = function(args)
         local noted = vim.b[args.buf].ts_locals_version
         -- (after BufReadPost, when the file was read again)
-        if noted and noted[1] ~= require('nvim-treesitter-locals.index').stamp(api.nvim_buf_get_name(args.buf)) then
+        if
+          noted
+          and noted[1]
+            ~= require('nvim-treesitter-locals.index').stamp(api.nvim_buf_get_name(args.buf))
+        then
           note_version(args.buf, true)
         end
       end,
@@ -273,7 +311,9 @@ function M.setup(opts)
         return vim.notify('nvim-treesitter-locals: no project for this buffer', vim.log.levels.WARN)
       end
       index.rebuild(root, function(idx)
-        vim.notify(('nvim-treesitter-locals: indexed %d files in %s'):format(vim.tbl_count(idx.files), root))
+        vim.notify(
+          ('nvim-treesitter-locals: indexed %d files in %s'):format(vim.tbl_count(idx.files), root)
+        )
       end)
     end, { desc = 'Rebuild cross-file symbol index' })
 

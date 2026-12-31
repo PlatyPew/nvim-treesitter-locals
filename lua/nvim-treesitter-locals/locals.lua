@@ -137,14 +137,37 @@ local RANK = { var = 1, parameter = 2, method = 4, field = 4 }
 local STAYS = { var = true, parameter = true, field = true, import = true }
 local MEMBER_NODES = { field_identifier = true, property_identifier = true }
 -- First word of scope node types that own their members (`struct_specifier`, `class_declaration`).
-local OWNERS = { class = true, struct = true, union = true, enum = true, interface = true, trait = true, impl = true }
+local OWNERS = {
+  class = true,
+  struct = true,
+  union = true,
+  enum = true,
+  interface = true,
+  trait = true,
+  impl = true,
+}
 -- Nodes in the head of a declaration that hold no base class; the bodies are those of class expressions.
 local NO_BASE = {
-  'comment', 'annotation', 'decorator', 'type_arg', 'type_param', 'template_arg', '^formal_param', '^permits$', '_body$',
-  '^keyword_argument$', '^virtual_specifier$', '^removed_trait_bound$', '^lifetime$', '^string', '^object$', '^where_clause$',
+  'comment',
+  'annotation',
+  'decorator',
+  'type_arg',
+  'type_param',
+  'template_arg',
+  '^formal_param',
+  '^permits$',
+  '_body$',
+  '^keyword_argument$',
+  '^virtual_specifier$',
+  '^removed_trait_bound$',
+  '^lifetime$',
+  '^string',
+  '^object$',
+  '^where_clause$',
 }
 -- Node types a declaration never grows beyond when looking for its full extent.
-local CONTAINER = '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$|^preproc_if|^preproc_el|^object$|^object_type$|^table_constructor$'
+local CONTAINER =
+  '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$|^preproc_if|^preproc_el|^object$|^object_type$|^table_constructor$'
 local containers = vim.split(CONTAINER, '|', { plain = true })
 
 local known = {} ---@type table<string, boolean>
@@ -197,7 +220,11 @@ local function decl_range(node, exact)
   local sr, sc, er, ec = node:range()
   er = ec == 0 and er > sr and er - 1 or er -- a `#define` ends with its line break
   local prev, list, n = node:prev_sibling(), nil, nil
-  while prev and (ATTRIBUTES[prev:type()] or prev:type():find('comment')) and select(3, prev:range()) >= sr - 1 do
+  while
+    prev
+    and (ATTRIBUTES[prev:type()] or prev:type():find('comment'))
+    and select(3, prev:range()) >= sr - 1
+  do
     list = list or children(parent or node:parent())
     n = (n or list.at[prev:id()]) - 1
     local before, start, start_col = list.nodes[n], prev:range()
@@ -213,7 +240,11 @@ end
 --- Whether `item` is (inside) the `name`/`declarator` child of the node of the scope it sits in.
 local function names_scope(scope, item)
   -- looked up once: an enum can hold thousands of definitions
-  scope.heads = scope.heads or vim.list_extend(vim.list_extend({}, scope.node:field('name')), scope.node:field('declarator'))
+  scope.heads = scope.heads
+    or vim.list_extend(
+      vim.list_extend({}, scope.node:field('name')),
+      scope.node:field('declarator')
+    )
   for _, head in ipairs(scope.heads) do
     if select(3, head:start()) <= item.s and item.e <= select(3, head:end_()) then
       return true
@@ -247,7 +278,16 @@ end
 
 --- Whether a node type is a path of names (`a.b`, `a::b`), told by the usual grammar names.
 local function is_path(ntype)
-  for _, word in ipairs({ 'dot_index', '^attribute$', 'member', '^field_', 'selector', 'scoped', 'qualified', 'nested' }) do
+  for _, word in ipairs({
+    'dot_index',
+    '^attribute$',
+    'member',
+    '^field_',
+    'selector',
+    'scoped',
+    'qualified',
+    'nested',
+  }) do
     if ntype:find(word) then
       return true
     end
@@ -285,7 +325,12 @@ local function receiver(node, source)
   end
   while left:type():find('_type$') do -- Zig reads `*const a.T` as `(*const a).T`
     local inner = left:child(left:child_count() - 1)
-    if not inner or not inner:named() or not inner:prev_sibling() or inner:prev_sibling():named() then
+    if
+      not inner
+      or not inner:named()
+      or not inner:prev_sibling()
+      or inner:prev_sibling():named()
+    then
       break
     end
     left = inner
@@ -296,7 +341,13 @@ local function receiver(node, source)
   end
   if left:child_count() == 0 then -- by far the most common
     local first = name(left)
-    return left, first or left:type():find('string') and 'literal' or left:type():find('number') and 'literal' or nil, first, stype
+    return left,
+      first
+        or left:type():find('string') and 'literal'
+        or left:type():find('number') and 'literal'
+        or nil,
+      first,
+      stype
   end
   local text = left
   while text and text:type():find('^parenthesized') do -- Lua: `('%d'):format(x)`
@@ -313,7 +364,8 @@ local function receiver(node, source)
     leaf = leaf:child(0) --[[@as TSNode]]
   end
   while last and last:child_count() > 0 do
-    local path = is_path(last:type()) or last:type() == node:parent():type() and not last:type():find('^bracket')
+    local path = is_path(last:type())
+      or last:type() == node:parent():type() and not last:type():find('^bracket')
     last = path and last:named_child(last:named_child_count() - 1) or nil
   end
   return left, name(leaf), last and name(last), stype
@@ -338,7 +390,9 @@ end
 ---@param source integer|string
 ---@return string?
 local function written_path(left, source)
-  local path, at = ts.get_node_text(left, source), left:parent():type() == 'token_tree' and left:prev_sibling() or nil
+  local path, at =
+    ts.get_node_text(left, source),
+    left:parent():type() == 'token_tree' and left:prev_sibling() or nil
   while at and at:type() == '::' do
     local name = at:prev_sibling()
     path = (name and ts.get_node_text(name, source) or '') .. '::' .. path
@@ -366,7 +420,8 @@ local function base_names(node, source, out)
   end
   if is_path(ntype) and count > 0 and names[1] then
     local left = node:named_child(0):type()
-    local computed = not is_path(left) and (left:find('expression$') or left == 'call' or left == 'subscript')
+    local computed = not is_path(left)
+      and (left:find('expression$') or left == 'call' or left == 'subscript')
     if computed or #names > count then
       names[#names] = '.' .. names[#names]
     else
@@ -424,7 +479,8 @@ function M.analyze(root, source, lang, part)
     return nil
   end
   lists = {}
-  local pack, shorthand, colons = langs.get(lang), grammar_has(lang, 'shorthand_'), grammar_has(lang, '"::"')
+  local pack, shorthand, colons =
+    langs.get(lang), grammar_has(lang, 'shorthand_'), grammar_has(lang, '"::"')
 
   local first, stop = part and part.first, part and part.last + 1
   local function outside(node)
@@ -456,7 +512,9 @@ function M.analyze(root, source, lang, part)
             refs[nid] = node
           elseif cap == 'local.references' then
             phrases[nid] = node
-          elseif vim.startswith(cap, 'local.definition') and cap ~= 'local.definition.associated' then
+          elseif
+            vim.startswith(cap, 'local.definition') and cap ~= 'local.definition.associated'
+          then
             local kind = cap:match('^local%.definition%.([^.]+)') or 'var'
             local rank = (RANK[kind] or 3) + boost
             local d = defs[nid]
@@ -544,7 +602,10 @@ function M.analyze(root, source, lang, part)
         first = prev
       elseif ntype ~= 'comment' and ntype ~= ';' and not ntype:find('^preproc') then
         local branch = node:parent() -- of an `#if`, behind its condition
-        if not branch:type():find('^preproc') or prev and prev:named() and prev:prev_sibling():prev_sibling() then
+        if
+          not branch:type():find('^preproc')
+          or prev and prev:named() and prev:prev_sibling():prev_sibling()
+        then
           break
         end
         prev = branch
@@ -562,7 +623,16 @@ function M.analyze(root, source, lang, part)
   local function add_item(node, d)
     local row, col, s, erow, ecol, e = node:range(true)
     if row == erow and e > s then
-      items[#items + 1] = { node = node, d = d, row = row, col = col, end_col = ecol, s = s, e = e, name = ts.get_node_text(node, source) }
+      items[#items + 1] = {
+        node = node,
+        d = d,
+        row = row,
+        col = col,
+        end_col = ecol,
+        s = s,
+        e = e,
+        name = ts.get_node_text(node, source),
+      }
     end
   end
   for nid, d in pairs(defs) do
@@ -593,7 +663,16 @@ function M.analyze(root, source, lang, part)
       end
       if not langs.is_keyword(pack, name) then
         local from, start = s + at - 1, col + at - line
-        items[#items + 1] = { node = node, row = row, col = start, end_col = start + #name, s = from, e = from + #name, name = name, given = given }
+        items[#items + 1] = {
+          node = node,
+          row = row,
+          col = start,
+          end_col = start + #name,
+          s = from,
+          e = from + #name,
+          name = name,
+          given = given,
+        }
       end
     end
   end
@@ -642,7 +721,8 @@ function M.analyze(root, source, lang, part)
   local implicit = vim.tbl_contains(vim.tbl_values(pack.member_scopes or {}), 'both')
   local symbols, occs, members, externs, shorts = {}, {}, {}, {}, {}
   if part then -- what the rest of the file defines, once it is asked for
-    root_scope.syms, root_scope.recv, root_scope.owned = part.syms(symbols), part.top.recv, setmetatable({}, { __index = part.top.owned })
+    root_scope.syms, root_scope.recv, root_scope.owned =
+      part.syms(symbols), part.top.recv, setmetatable({}, { __index = part.top.owned })
     root_scope.this = part.top.this
     members, externs = part.members(symbols), part.externs(symbols)
   end
@@ -655,7 +735,13 @@ function M.analyze(root, source, lang, part)
   local function key_of_literal(item, rule)
     local row, col = item.node:parent():start()
     local recv = rule and rule.key or '@' .. row .. ':' .. col -- a literal without a name
-    return { def = true, range = decl_range(item.node), recv = recv, own = owner_id(recv, item.scope, item.s), sets = rule and rule.sets }
+    return {
+      def = true,
+      range = decl_range(item.node),
+      recv = recv,
+      own = owner_id(recv, item.scope, item.s),
+      sets = rule and rule.sets,
+    }
   end
 
   local function new_symbol(name, kind, vis, ns)
@@ -667,9 +753,11 @@ function M.analyze(root, source, lang, part)
   ---@param rule? tsl.RefRule
   local function add_occ(sym, item, def, reach, rule)
     local occ = reach or {}
-    occ.row, occ.col, occ.end_col, occ.sym, occ.given = item.row, item.col, item.end_col, sym, item.given
+    occ.row, occ.col, occ.end_col, occ.sym, occ.given =
+      item.row, item.col, item.end_col, sym, item.given
     if def then
-      occ.def, occ.decl, occ.range, occ.private = true, def.decl or nil, def.range, def.private or nil
+      occ.def, occ.decl, occ.range, occ.private =
+        true, def.decl or nil, def.range, def.private or nil
       occ.virtual, occ.sets, occ.cols = def.virtual, def.sets, def.cols
       -- same-named members can be different things (`M.get` a function, `{ get = 1 }` a field)
       occ.kind = def.kind ~= sym.kind and def.kind or nil
@@ -679,8 +767,18 @@ function M.analyze(root, source, lang, part)
     end
     occs[#occs + 1] = occ
     bound[item.s] = sym
-    if shorthand and not item.exported and sym.vis ~= 'member' and (rule and rule.short or is_shorthand(item.node)) then
-      shorts[#shorts + 1] = { occ, item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, rule) or nil, item, (rule or item.rule or {}).key }
+    if
+      shorthand
+      and not item.exported
+      and sym.vis ~= 'member'
+      and (rule and rule.short or is_shorthand(item.node))
+    then
+      shorts[#shorts + 1] = {
+        occ,
+        item.node:type() == 'shorthand_property_identifier' and key_of_literal(item, rule) or nil,
+        item,
+        (rule or item.rule or {}).key,
+      }
     end
     return occ
   end
@@ -715,11 +813,21 @@ function M.analyze(root, source, lang, part)
     local s = scope
     while s do
       local sym = visible(s.syms[key], pos)
-      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter' and lang ~= 'rust' or sym.kind == 'function' or sym.kind == 'namespace' and sym.ns ~= 'mod')) then
+      if
+        sym
+        and (
+          types and not TYPES[sym.kind]
+          or path
+            and (sym.kind == 'var' or sym.kind == 'parameter' and lang ~= 'rust' or sym.kind == 'function' or sym.kind == 'namespace' and sym.ns ~= 'mod')
+        )
+      then
         sym = nil
       end
       -- members of a 'member' scope (a Python class body) are not visible in nested scopes, those of an `impl` nowhere
-      if sym and not (s.member == 'member' and (s ~= scope or lang == 'rust') and sym.vis == 'member') then
+      if
+        sym
+        and not (s.member == 'member' and (s ~= scope or lang == 'rust') and sym.vis == 'member')
+      then
         return sym, s
       end
       s = s.parent
@@ -750,14 +858,16 @@ function M.analyze(root, source, lang, part)
     if scope.recv == nil then
       local owner = scope.called or scope.node:field('name')[1] or scope.node:field('type')[1] -- `impl Type`
       -- (`namespace a::b {`)
-      local name = owner and owner:type() == 'nested_namespace_specifier' and '[%w_]+$' or '^[%w_$]+'
+      local name = owner and owner:type() == 'nested_namespace_specifier' and '[%w_]+$'
+        or '^[%w_$]+'
       scope.recv = owner and ts.get_node_text(owner, source):match(name) or false
     end
     return scope.recv or nil
   end
 
   local function is_owner(scope)
-    return scope ~= root_scope and (scope.member or OWNERS[scope.node:type():gsub('^abstract_', ''):match('^%a+')])
+    return scope ~= root_scope
+      and (scope.member or OWNERS[scope.node:type():gsub('^abstract_', ''):match('^%a+')])
   end
 
   --- Owner of the object the code in `scope` belongs to.
@@ -775,7 +885,9 @@ function M.analyze(root, source, lang, part)
     if scope.implicit == nil then
       local outer = scope.parent and implicit_owners(scope.parent)
       if scope.member == 'both' and not scope.recv then -- a namespace body with out-of-line definitions only
-        local name = scope.called or scope.node:field('name')[1] or scope.node:parent():field('name')[1]
+        local name = scope.called
+          or scope.node:field('name')[1]
+          or scope.node:parent():field('name')[1]
         scope.recv = name and ts.get_node_text(name, source):match('[%w_$]+$')
       end
       local own = (scope.member == 'both' or scope.outside or scope == root_scope) and scope.recv
@@ -840,14 +952,20 @@ function M.analyze(root, source, lang, part)
       local head = left and not path and bound[r.left[1]] or nil
       local seen = head and head.name == name
       if not seen then
-        head = name and (path and lookup(item.scope, 'mod:' .. name, item.s) or lookup(item.scope, name, item.s, nil, path))
+        head = name
+          and (
+            path and lookup(item.scope, 'mod:' .. name, item.s)
+            or lookup(item.scope, name, item.s, nil, path)
+          )
       elseif head == externs[name] then
         head = nil
       end
       r.head = head or name and externs[name] or nil
       if own_name and (given and given ~= last or first == last) then
         local whole = given and given ~= last -- the pack knows better
-        r.recv = whole and given or first == last and (left:child_count() == 0) and enclosing_owner(item.scope) or r.recv
+        r.recv = whole and given
+          or first == last and (left:child_count() == 0) and enclosing_owner(item.scope)
+          or r.recv
         r.at = r.recv ~= first and 'own' or 'val'
         r.own = r.at == 'own' and owner_id(r.recv, item.scope, item.s) or nil
         r.self = whole and enclosing_owner(item.scope) or nil -- where the pack only guessed a base class
@@ -882,7 +1000,6 @@ function M.analyze(root, source, lang, part)
     return r
   end
 
-
   --- Byte from which an ordered variable is visible: the end of its declaration.
   local function visible_from(item)
     local node = item.node:parent()
@@ -905,7 +1022,12 @@ function M.analyze(root, source, lang, part)
   --- Scope a definition is bound in, and whether it was lifted out of the scope it names.
   local function binding(item, rule)
     local where = rule.scope or item.d.where
-    if not where and not STAYS[rule.kind or item.d.kind] and item.scope ~= root_scope and names_scope(item.scope, item) then
+    if
+      not where
+      and not STAYS[rule.kind or item.d.kind]
+      and item.scope ~= root_scope
+      and names_scope(item.scope, item)
+    then
       where = 'parent'
     end
     if type(where) == 'userdata' then -- a node: its scope, or the nearest one around it
@@ -936,7 +1058,8 @@ function M.analyze(root, source, lang, part)
 
     -- a lifted name (`function f`) is declared by the whole scope node it names
     local def = { decl = rule.decl, kind = kind }
-    def.range, def.cols = decl_range(rule.range or lifted and item.scope.node or item.node, rule.range and true)
+    def.range, def.cols =
+      decl_range(rule.range or lifted and item.scope.node or item.node, rule.range and true)
 
     local is_member = rule.member or rule.member == nil and MEMBER_NODES[item.node:type()]
     if is_member or (bind.member and rule.member ~= false) then
@@ -959,7 +1082,8 @@ function M.analyze(root, source, lang, part)
       if lifted and reach.recv and not is_owner(item.scope) then -- the body of a method
         -- (`void A::f() {}` can stand in a namespace; `{ f() {} }` in JavaScript does not see its members)
         item.scope.recv = reach.recv
-        item.scope.outside = pack.group ~= 'ecma' and (not is_owner(bind) or reach.recv ~= owner_name(bind))
+        item.scope.outside = pack.group ~= 'ecma'
+          and (not is_owner(bind) or reach.recv ~= owner_name(bind))
       end
       if (not is_member or rule.lexical) and not bind.syms[key] then
         bind.syms[key] = { sym }
@@ -968,7 +1092,10 @@ function M.analyze(root, source, lang, part)
       end
       -- only `x.name = v` reaches the name through something
       reach.loose = rule.loose or nil
-      reach.at, reach.self, reach.head = rule.path and 'free' or reach.left and reach.at == 'val' and 'val' or nil, nil, reach.left and reach.head
+      reach.at, reach.self, reach.head =
+        rule.path and 'free' or reach.left and reach.at == 'val' and 'val' or nil,
+        nil,
+        reach.left and reach.head
       return add_occ(sym, item, def, reach)
     end
 
@@ -976,7 +1103,9 @@ function M.analyze(root, source, lang, part)
     bind.syms[key] = list
     local ordered = rule.ordered
     if ordered == nil then
-      ordered = pack.ordered ~= nil and (kind == 'var' or kind == 'constant') and (bind ~= root_scope or pack.ordered_root == true)
+      ordered = pack.ordered ~= nil
+        and (kind == 'var' or kind == 'constant')
+        and (bind ~= root_scope or pack.ordered_root == true)
     end
     local from = ordered and (rule.from or visible_from(item)) or nil
     local sym
@@ -987,7 +1116,10 @@ function M.analyze(root, source, lang, part)
         break
       end
     end
-    local vis = kind == 'import' and 'extern' or bind ~= root_scope and 'local' or rule.private and 'file' or 'export'
+    local vis = kind == 'import' and 'extern'
+      or bind ~= root_scope and 'local'
+      or rule.private and 'file'
+      or 'export'
     if not sym then
       sym = new_symbol(name, kind, vis, rule.ns)
       if bind ~= root_scope then
@@ -1029,14 +1161,20 @@ function M.analyze(root, source, lang, part)
       end
       return add_occ(sym, item, nil, reach, rule)
     end
-    if implicit and rule.range and item.scope ~= root_scope and enclosing_owner(item.scope) ~= name then
+    if
+      implicit
+      and rule.range
+      and item.scope ~= root_scope
+      and enclosing_owner(item.scope) ~= name
+    then
       -- the body of a constructor outside of its class; the `A` of `A::A` may have asked already
       item.scope.recv, item.scope.outside, item.scope.implicit = name, true, nil
     end
     local is_member = rule.member or rule.member == nil and MEMBER_NODES[item.node:type()]
     if is_member then
       -- with `fallback`: only when a member of the namespace is known, like a bare name
-      local ns = rule.ns and (not rule.fallback or members[rule.ns .. ':' .. name]) and rule.ns or nil
+      local ns = rule.ns and (not rule.fallback or members[rule.ns .. ':' .. name]) and rule.ns
+        or nil
       local reach = reached(item, rule.recv, rule.path)
       local this = reach.this
       reach.this = nil
@@ -1045,7 +1183,8 @@ function M.analyze(root, source, lang, part)
         return add_occ(declared[1], item)
       elseif this and (declared or (this.recv or '') ~= '') then
         local owned = declared and this.owned[name]
-        reach.recv, reach.at, reach.deep, reach.self = owned and owned.recv or this.recv, 'own', nil, nil
+        reach.recv, reach.at, reach.deep, reach.self =
+          owned and owned.recv or this.recv, 'own', nil, nil
         reach.own = owned and owned.own
         if not owned then -- a field
           reach.own = owner_id(reach.recv, this, this.s)
@@ -1053,7 +1192,11 @@ function M.analyze(root, source, lang, part)
         return add(member_symbol(name, nil, ns), reach)
       end
       -- `Self.init()` where the file is the struct `Self` (Zig) is a top-level name of the file
-      local own = reach.recv and reach.recv == root_scope.recv and not reach.deep and not reach.own and root_scope.syms[name]
+      local own = reach.recv
+        and reach.recv == root_scope.recv
+        and not reach.deep
+        and not reach.own
+        and root_scope.syms[name]
       if own and own[1].vis ~= 'member' then
         return add_occ(own[1], item)
       end
@@ -1130,7 +1273,11 @@ function M.analyze(root, source, lang, part)
   end
   for _, item in ipairs(later) do -- a local that is given something else too: no function is its definition
     local rule = item.rule
-    local sym = forwards and rule and not rule.unset and (rule.kind or item.d.kind) ~= 'function' and lookup(item.scope, key_of(item, rule), item.s)
+    local sym = forwards
+      and rule
+      and not rule.unset
+      and (rule.kind or item.d.kind) ~= 'function'
+      and lookup(item.scope, key_of(item, rule), item.s)
     if sym then
       sym.forward = nil
     end
@@ -1150,7 +1297,8 @@ function M.analyze(root, source, lang, part)
           return nil -- this one stands first and is the definition; the one below is a use of it
         end
         local kind = rule.kind or item.d.kind
-        local forward = kind == 'function' and (sym.forward or sym.defs[1] and sym.defs[1].decl and sym.defs[1])
+        local forward = kind == 'function'
+          and (sym.forward or sym.defs[1] and sym.defs[1].decl and sym.defs[1])
         if forward then
           forward.decl = true
         end
@@ -1192,7 +1340,8 @@ function M.analyze(root, source, lang, part)
       name = name or scope.called
       local inner = name
       while inner do -- `A` of `ns::A<T>`, `&A`
-        name, inner = inner, inner:field('name')[1] or inner:field('type')[1] or inner:field('trait')[1]
+        name, inner =
+          inner, inner:field('name')[1] or inner:field('type')[1] or inner:field('trait')[1]
       end
       local text = name and ts.get_node_text(name, source) or ''
       -- the members may know it by a longer name (`Outer.A`), or by that of an object in the head
@@ -1216,7 +1365,9 @@ function M.analyze(root, source, lang, part)
             local from = select(3, child:start())
             if child:named() and start < from and from < select(3, body:start()) then
               base_names(child, source, found)
-              for _, bound in ipairs(child:type() == 'where_clause' and child:named_children() or {}) do
+              for _, bound in
+                ipairs(child:type() == 'where_clause' and child:named_children() or {})
+              do
                 local left, right = bound:field('left')[1], bound:field('bounds')[1]
                 if left and right and ts.get_node_text(left, source) == 'Self' then -- Rust: a supertrait
                   base_names(right, source, found)
@@ -1230,18 +1381,25 @@ function M.analyze(root, source, lang, part)
         heads[own] = not impl and decl:id() or heads[own]
         for _, base in ipairs(found) do
           base = (impl or decl:type() == 'trait_item') and from_top(decl, base) or base
-          if base ~= own:match('[^.]*$') and not langs.is_keyword(pack, base) and not vim.list_contains(names, base) then
+          if
+            base ~= own:match('[^.]*$')
+            and not langs.is_keyword(pack, base)
+            and not vim.list_contains(names, base)
+          then
             names[#names + 1] = base
           end
         end
         if impl then
           names.impls = names.impls or {}
-          names.impls[#names.impls + 1] = found[1] and { trait = from_top(decl, found[1]), scope = { decl:range() } } or nil
+          names.impls[#names.impls + 1] = found[1]
+              and { trait = from_top(decl, found[1]), scope = { decl:range() } }
+            or nil
         end
         local params = impl and decl:field('type_parameters')[1]
-        local generic = params and vim.iter(params:iter_children()):any(function(param)
-          return ts.get_node_text(param, source):match('^[%w_]+') == text
-        end)
+        local generic = params
+          and vim.iter(params:iter_children()):any(function(param)
+            return ts.get_node_text(param, source):match('^[%w_]+') == text
+          end)
         if not names.at and not generic and text:find(NAME) then
           local row, col, _, end_col = name:range()
           names.at = { row, col, end_col }
@@ -1251,16 +1409,28 @@ function M.analyze(root, source, lang, part)
     end
   end
 
-  local analysis = setmetatable({ lang = lang, symbols = symbols, occs = occs, imports = {}, bases = bases, spaces = spaces[1] and M.sort(spaces) }, Analysis)
-  analysis.top = not part and {
-    syms = root_scope.syms,
-    members = members,
-    externs = externs,
-    owned = root_scope.owned,
-    this = root_scope.this,
-    recv = root_scope.recv or nil,
-    facts = pack.facts and pack.facts(root),
-  } or nil
+  local analysis = setmetatable(
+    {
+      lang = lang,
+      symbols = symbols,
+      occs = occs,
+      imports = {},
+      bases = bases,
+      spaces = spaces[1] and M.sort(spaces),
+    },
+    Analysis
+  )
+  analysis.top = not part
+      and {
+        syms = root_scope.syms,
+        members = members,
+        externs = externs,
+        owned = root_scope.owned,
+        this = root_scope.this,
+        recv = root_scope.recv or nil,
+        facts = pack.facts and pack.facts(root),
+      }
+    or nil
   -- 6. Imports: read them, find the symbols they bind, then the members reached through those.
   local imports, exports = analysis.imports, nil
   local import_query = langs.query(lang, 'imports')
@@ -1307,7 +1477,16 @@ function M.analyze(root, source, lang, part)
         end
       end
       if module then
-        through[#through + 1] = { module, { name = names[1].text, item = item.text, alias = true, pos = names[1].pos, item_pos = item.pos } }
+        through[#through + 1] = {
+          module,
+          {
+            name = names[1].text,
+            item = item.text,
+            alias = true,
+            pos = names[1].pos,
+            item_pos = item.pos,
+          },
+        }
       end
       for i = 1, path and math.max(#names, 1) or 0 do
         local name = names[i]
@@ -1337,11 +1516,13 @@ function M.analyze(root, source, lang, part)
     end
     for _, alias in ipairs(through) do
       local import = alias[2]
-      local occ, own = analysis:at(alias[1][1], alias[1][2]), analysis:at(import.pos[1], import.pos[2])
+      local occ, own =
+        analysis:at(alias[1][1], alias[1][2]), analysis:at(import.pos[1], import.pos[2])
       local def = occ and occ.sym.kind == 'import' and #occ.sym.defs == 1 and occ.sym.defs[1]
-      local from = def and vim.iter(imports):find(function(other)
-        return other.pos and other.pos[1] == def.row and other.pos[2] == def.col
-      end)
+      local from = def
+        and vim.iter(imports):find(function(other)
+          return other.pos and other.pos[1] == def.row and other.pos[2] == def.col
+        end)
       if from and not from.item and own and #own.sym.defs == 1 then
         import.path = from.path
         if own.sym.vis == 'file' then -- (else `pub`: the file offers it to others)
@@ -1367,7 +1548,8 @@ function M.analyze(root, source, lang, part)
   end
   --- `list` with import `i`, in a new table: that of the whole file stays as it is.
   local function with(list, i)
-    return vim.list_contains(list or {}, i) and list or vim.list_extend(vim.list_slice(list or {}), { i })
+    return vim.list_contains(list or {}, i) and list
+      or vim.list_extend(vim.list_slice(list or {}), { i })
   end
   for i, import in vim.spairs(own) do
     local occ, sym
@@ -1394,7 +1576,12 @@ function M.analyze(root, source, lang, part)
     local found, last
     for i, import in pairs(own) do
       local pos = import.path_pos
-      if pos and left[1] <= pos.s and pos.e <= left[2] and (not last or pos.s > last.s or pos.s == last.s and i < found) then
+      if
+        pos
+        and left[1] <= pos.s
+        and pos.e <= left[2]
+        and (not last or pos.s > last.s or pos.s == last.s and i < found)
+      then
         found, last = i, pos
       end
     end
@@ -1419,7 +1606,9 @@ function M.analyze(root, source, lang, part)
     local occ, def, owner = short[1], short[2], short[4]
     if not occ.imp then
       occ.short = 'var'
-      local sym, key = member_symbol(occ.sym.name, nil, lang == 'rust' and 'field' or nil), def or owner and reached(short[3], owner) or { at = 'val' }
+      local sym, key =
+        member_symbol(occ.sym.name, nil, lang == 'rust' and 'field' or nil),
+        def or owner and reached(short[3], owner) or { at = 'val' }
       key.row, key.col, key.end_col, key.sym, key.short = occ.row, occ.col, occ.end_col, sym, 'key'
       -- not in `occs`: the position belongs to the variable
       keys[#keys + 1] = not def and key or nil
@@ -1431,7 +1620,11 @@ function M.analyze(root, source, lang, part)
     if occ.path then
       import_path(occ.path)
       occ.via = by_name[occ.path]
-    elseif occ.sym.vis == 'member' and not occ.lex and not (lang == 'lua' and occ.at == 'free' and occ.own and occ.own:find('^[^.]+%.')) then
+    elseif
+      occ.sym.vis == 'member'
+      and not occ.lex
+      and not (lang == 'lua' and occ.at == 'free' and occ.own and occ.own:find('^[^.]+%.'))
+    then
       -- (with a whole path as `own`, the last name of it is no import)
       local whole = occ.recv and by_name[occ.recv]
       occ.via = whole or occ.head and occ.head.imports or nil
@@ -1531,7 +1724,10 @@ function M.get(bufnr, pos)
         cache[b], headers[b] = nil, nil
       elseif b ~= bufnr then
         count = count + 1
-        oldest = (not oldest or other.used < cache[oldest].used) and #vim.fn.win_findbuf(b) == 0 and b or oldest
+        oldest = (not oldest or other.used < cache[oldest].used)
+            and #vim.fn.win_findbuf(b) == 0
+            and b
+          or oldest
       end
     end
     if oldest and count >= MAX_CACHED then
