@@ -476,6 +476,18 @@ local IMPORTS = {
     "lib.rs:1:15 parse.rs:0:7 u.rs:0:16 u.rs:0:52",
   },
   {
+    "rust: what `std` has is never the one of a module `std` of the project",
+    {
+      ["src/lib.rs"] = "mod loom;\nmod u;\n",
+      ["src/loom/mod.rs"] = "mod std;\npub use self::std::atom::Atom;\n",
+      ["src/loom/std/mod.rs"] = "pub mod atom;\nuse std::atom::Atom;\nfn f(a: Atom) {}\n",
+      ["src/loom/std/atom.rs"] = "pub struct Atom(std::atom::Atom);\n",
+      ["src/u.rs"] = "use std::atom::Atom;\nfn g(a: Atom) {}\nfn h(a: crate::loom::Atom) {}\n",
+    },
+    "src/loom/std/atom.rs", 0, 11, "rename",
+    "atom.rs:0:11 mod.rs:1:25 u.rs:2:21",
+  },
+  {
     "typescript: members of an interface merged with a namespace are found on values",
     {
       ["a.ts"] = "export namespace Uri { export function parse(s: string) {} }\nexport interface Uri { path(): string; }\n",

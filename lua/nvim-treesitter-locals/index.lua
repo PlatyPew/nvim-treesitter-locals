@@ -42,6 +42,7 @@ local M = {}
 ---@field freed? boolean its files are to be loaded again (see M.release)
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
+local STD = langs.set('std core alloc') -- the crates that come with Rust
 local VERSION = 29 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 -- What runs unasked leaves larger buffers alone: to analyze this much takes 0.3 to 1.4 s, after every change.
@@ -1761,7 +1762,7 @@ local function resolve(index, from, import_path)
         starts[1] = vim.fs.dirname(starts[1])
       end
     else
-      starts = { own, here, crate_root() }
+      starts = STD[first] and { own } or { own, here, crate_root() }
     end
     local rooted = first == 'crate' or first == 'self' or first == 'super'
     -- ponytail: a library under the name of its package; `[lib] name` and `path` are not read
@@ -1802,6 +1803,8 @@ local function resolve(index, from, import_path)
       end)
     end) then
       return { [from] = true }, wanted -- `use Enum::*`
+    elseif STD[first] then
+      return {}
     end
   end
 
