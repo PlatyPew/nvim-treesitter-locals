@@ -105,7 +105,6 @@ return {
     (source_file (variable_declaration (identifier) @export . (builtin_function (builtin_identifier) @_f)
       (#eq? @_f "@This")))
   ]],
-  declare = 'const %s = %s;',
   ordered = { variable_declaration = true },
   member_scopes = CONTAINERS,
   -- a signature with a name is the head of a function in unfinished code, parsed as a field or

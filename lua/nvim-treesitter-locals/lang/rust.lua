@@ -315,7 +315,6 @@ return {
     (extern_crate_declaration name: (identifier) @import.path @import.name !alias)
     (extern_crate_declaration name: (identifier) @import.path alias: (identifier) @import.alias)
   ]],
-  declare = 'let %s = %s;',
   -- a binding is visible after its `let` statement / `if let` condition
   ordered = { let_declaration = true, let_condition = true },
   member_scopes = { declaration_list = 'member', mod_item = 'both' },

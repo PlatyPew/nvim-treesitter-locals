@@ -31,8 +31,6 @@ local M = {}
 ---@field find_references_xref_ts? string|false List all occurrences (treesitter only)
 ---@field signature_help? string|false Show the signature of the call around the cursor, normal and insert mode (LSP -> treesitter fallback)
 ---@field signature_help_ts? string|false Show the signature (treesitter only)
----@field extract_variable? string|false Extract the selected expression into a variable (visual mode)
----@field inline_variable? string|false Replace the variable under the cursor by its value
 
 ---@type NvimTreesitterLocalsOpts
 local defaults = {
@@ -64,9 +62,9 @@ local keymap_actions = {
   find_references_xref_ts = { 'xref', 'find_references_ts', 'Find references (treesitter)' },
   signature_help = { 'signature', 'signature_help', 'Signature help', { 'n', 'i' } },
   signature_help_ts = { 'signature', 'signature_help_ts', 'Signature help (treesitter)', { 'n', 'i' } },
-  extract_variable = { 'refactor', 'extract_variable', 'Extract variable', 'x' },
-  inline_variable = { 'refactor', 'inline_variable', 'Inline variable' },
 }
+
+local REMOVED = { 'extract_variable', 'inline_variable' } -- keymaps of earlier versions
 
 --- Get resolved config. Returns defaults if setup() hasn't been called.
 ---@return NvimTreesitterLocalsOpts
@@ -203,6 +201,12 @@ function M.setup(opts)
     end)
   end, true, "a list of languages like { 'cpp', 'go' }")
   config = vim.tbl_deep_extend('force', defaults, opts or {})
+  local gone = vim.tbl_filter(function(name)
+    return config.keymaps and config.keymaps[name]
+  end, REMOVED)
+  if #gone > 0 then
+    vim.notify('nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: ' .. table.concat(gone, ', '), vim.log.levels.WARN)
+  end
 
   local group = api.nvim_create_augroup('NvimTreesitterLocalsSetup', { clear = true })
   api.nvim_create_autocmd('FileType', {

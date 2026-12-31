@@ -436,7 +436,6 @@ return {
   jsx = jsx,
   query = ecma .. jsx,
   imports = imports,
-  declare = 'const %s = %s;',
   packages = true, -- './m' is a file, 'react' is not
   group = 'ecma', -- .js, .ts and .tsx files import each other
   qualified = true, -- `import * as ns` / `require()`: `ns.name` is a top-level name of the module

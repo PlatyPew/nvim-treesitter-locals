@@ -716,7 +716,7 @@ local WHOLE = { ['textDocument/rename'] = true, ['workspace/willRenameFiles'] = 
 local function unasked(method, params)
   local kind = params.context and params.context.triggerKind
   return method == 'textDocument/documentHighlight' or method == 'textDocument/completion'
-    or kind ~= nil and kind ~= 1 -- 1: `Invoked`, for signature help and code actions
+    or kind ~= nil and kind ~= 1 -- 1: `Invoked`, for signature help
 end
 
 --- Whether a request is left to another server.
@@ -838,8 +838,7 @@ end
 
 -- Requests implemented next to the feature they belong to. Each module exports
 -- `lsp = { capabilities = {...}, handlers = { [method] = fun(bufnr, params, reply, dropped) } }`.
-local FEATURES = { 'signature', 'completion', 'refactor' }
-for _, name in ipairs(FEATURES) do
+for _, name in ipairs({ 'signature', 'completion' }) do
   local feature = require('nvim-treesitter-locals.' .. name).lsp
   capabilities = vim.tbl_deep_extend('force', capabilities, feature.capabilities)
   for method, handler in pairs(feature.handlers) do

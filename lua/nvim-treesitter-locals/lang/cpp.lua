@@ -227,7 +227,6 @@ return vim.tbl_extend('force', c, {
     (namespace_alias_definition name: (namespace_identifier) @import.alias . (_) @import.path @import.item)
   ]],
   packages = true, -- the path of a `using` is a namespace, never the directory called like it
-  declare = 'auto %s = %s;',
   -- names in a class or namespace are reached with `x.name` / `X::name` and by bare name inside
   member_scopes = { struct_specifier = 'both', class_specifier = 'both', union_specifier = 'both', declaration_list = 'both' },
   -- a bare name is often a member defined elsewhere (implicit `this`, a reopened namespace), and

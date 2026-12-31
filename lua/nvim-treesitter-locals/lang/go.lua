@@ -227,7 +227,6 @@ return {
     ((import_spec !name path: (interpreted_string_literal (interpreted_string_literal_content) @import.path @import.name))
       (#gsub! @import.name "[/.]v%d+$" "") (#gsub! @import.name "^.*/" ""))
   ]],
-  declare = '%s := %s',
   -- parameter_list: a parameter is visible after its own list, so the package in `func f(url string,
   -- v url.Values)` is not the parameter, and `g := func(x int) { x }` does not wait for the `:=`.
   ordered = langs.set(

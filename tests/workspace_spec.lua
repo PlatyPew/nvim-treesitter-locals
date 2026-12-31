@@ -16,8 +16,6 @@ local FILES = {
   ['base.py'] = 'class Base:\n    def __init__(self, power):\n        pass\n',
   ['sub.py'] = 'from base import Base\nclass Sub(Base):\n    pass\nSub(1)\n',
   ['n.lua'] = "local mod = require('x')\nlocal M = {}\nlocal function outer(item)\n  local inner = item\n  local later = M.helper\n  return inner, later\nend\nfunction M.helper() end\nlocal inner = 0\nreturn M\n",
-  ['refactor.lua'] = "local function f(a)\n  print(a + 1)\n  local n = 0\n  n = n + 1\nend\n",
-  ['refactor.rs'] = 'fn f() {\n  let x = 1;\n  own_macro!("{x}");\n  g(x);\n}\n',
   ['refactor.py'] = "def f(a):\n    x = g(a)\n    return x * 2\n",
   ['p.py'] = 'def greet():\n    pass\n',
   ['q.py'] = 'from p import greet\ngreet()\n',
@@ -1017,6 +1015,21 @@ describe('workspace', function()
     for method in pairs(actions) do
       assert.is_true(fell_back[method], method)
     end
+  end)
+
+  it('names the keymaps that were removed, and sets the others', function()
+    local told, notify = {}, vim.notify
+    vim.notify = function(msg)
+      told[#told + 1] = msg
+    end
+    require('nvim-treesitter-locals').setup({ keymaps = { inline_variable = 'gi', extract_variable = 'ge', goto_next_usage = ']]' } })
+    vim.notify = notify
+    assert.same({ 'nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: extract_variable, inline_variable' }, told)
+    open('b.lua')
+    vim.wait(1000, function()
+      return vim.fn.maparg(']]', 'n', false, true).desc == 'Next usage'
+    end)
+    assert.equals('Next usage', vim.fn.maparg(']]', 'n', false, true).desc)
   end)
 
   it('says so when there is nowhere to go, and takes a count to the next usage', function()
@@ -2108,33 +2121,6 @@ describe('workspace', function()
     assert.equals('deal', offered('tc.js', "import { de| as fake } from './all';\n"))
     assert.equals('default', offered('tc.js', "const den = 1;\nexport { one as de| } from './named';\n"))
     assert.equals('', offered('tc.js', "const den = 1;\nimport { one as de| } from './named';\n"))
-  end)
-
-  it('extracts and inlines a variable', function()
-    local refactor = require('nvim-treesitter-locals.refactor')
-    local function text(buf)
-      return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
-    end
-    local buf = open('refactor.lua')
-    -- a statement is not an expression, and a write makes a variable impossible to inline
-    assert.is_false(refactor.extract_variable(buf, { 2, 2, 2, 13 }, 'v'))
-    assert.is_false(refactor.inline_variable(buf, { 3, 6 }))
-    assert.is_true(refactor.extract_variable(buf, { 1, 8, 1, 13 }, 'sum'))
-    assert.equals('local function f(a)\n  local sum = a + 1\n  print(sum)\n  local n = 0\n  n = n + 1\nend', text(buf))
-    assert.is_true(refactor.inline_variable(buf, { 2, 8 }))
-    assert.equals('local function f(a)\n  print((a + 1))\n  local n = 0\n  n = n + 1\nend', text(buf))
-
-    -- a macro of the project may take a format string too
-    assert.is_false(refactor.inline_variable(open('refactor.rs'), { 1, 6 }))
-
-    buf = open('refactor.py')
-    local at = { line = 2, character = 11 }
-    local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, range = { start = at, ['end'] = at }, context = { diagnostics = {} } }
-    local _, reply = next(vim.lsp.buf_request_sync(buf, 'textDocument/codeAction', params, 5000))
-    assert.equals(1, #reply.result)
-    assert.equals('refactor.inline', reply.result[1].kind)
-    vim.lsp.util.apply_workspace_edit(reply.result[1].edit, 'utf-8')
-    assert.equals('def f(a):\n    return g(a) * 2', text(buf))
   end)
 
   it('answers LSP requests through the in-process server', function()

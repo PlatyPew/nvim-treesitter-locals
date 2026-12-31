@@ -46,10 +46,10 @@ No keys are set by default. Give any of these a key in `keymaps`:
 | `list_usages`            | List all usages, without definitions                            |
 | `find_references_xref` * | List all usages and definitions                                 |
 | `signature_help` *       | Show the signature of the current call (normal and insert mode) |
-| `extract_variable`       | Extract the selection into a variable (visual mode)             |
-| `inline_variable`        | Replace the variable under the cursor by its value              |
 
 \* Uses a language server when one that supports it is attached, Treesitter otherwise. Add `_ts` to the name (`goto_definition_ts`) to always use Treesitter.
+
+Removed in 0.6: `extract_variable` and `inline_variable`, with the code actions for them.
 
 A rename can change many files. It leaves the buffers unsaved, so review them and write with `:wall`.
 
@@ -59,7 +59,7 @@ On a module name in an import (Python, JavaScript/TypeScript, Lua, C, C++, Zig; 
 
 With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answers from Treesitter. Neovim's own LSP keys and functions, LSP pickers and completion plugins then work without a language server:
 
-- `K` hover, `grn` rename, `grr` references, `gri` implementations, `gra` extract or inline variable
+- `K` hover, `grn` rename, `grr` references, `gri` implementations
 - Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`). Turn it off with `rename_files = false`; `:help nvim-treesitter-locals-file-rename` lists the known problems
 - `vim.lsp.buf.typehierarchy('subtypes')` or `('supertypes')` lists the subtypes or supertypes of a type
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)

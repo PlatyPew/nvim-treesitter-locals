@@ -277,7 +277,6 @@ return {
       (#lua-match? @_d "^#%s*include$") (#lua-match? @import.path "^[\"<]"))
     ((string_literal) @import.path (#not-has-parent? @import.path preproc_include) (#tsl-after-include? @import.path))
   ]],
-  declare = '__auto_type %s = %s;', -- tree-sitter-c does not parse C23 `auto x = 1;`
   scope = function(node)
     if node:type() == 'struct_specifier' then
       return false -- tags and enumerators declared in a struct are visible outside it

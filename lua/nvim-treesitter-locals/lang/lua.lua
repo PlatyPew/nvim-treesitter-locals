@@ -465,7 +465,6 @@ return {
       (return_statement (expression_list . (identifier) @_returned))
       (#eq? @_local @_returned))
   ]],
-  declare = 'local %s = %s',
   -- the values of a `for` header are evaluated outside of its variables' scope
   ordered = { variable_declaration = true, for_generic_clause = true, for_numeric_clause = true },
   ordered_root = true,

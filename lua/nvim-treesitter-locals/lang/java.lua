@@ -255,7 +255,6 @@ return {
       (#lua-match? @import.path "%l[%w_$]*$"))
     (package_declaration [(identifier) (scoped_identifier)] @import.path)
   ]],
-  declare = 'var %s = %s;',
   -- a local is visible from its own declarator on: no declaration node delays it
   ordered = {},
   member_scopes = {

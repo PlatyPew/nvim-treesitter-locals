@@ -73,8 +73,6 @@
 ---  top-level name that is only another one for `@import.item` in there (`const T = m.T;` in Zig).
 ---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil judge a
 ---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes
----@field declare? string format for a new local variable, with `%s` for name and value
----  (`local %s = %s`); used by "extract variable"
 ---@field ordered? table<string, true> set for declare-before-use languages. Keys are declaration
 ---  node types: a variable becomes visible only after the end of such an ancestor.
 ---@field ordered_root? boolean whether top-level variables are ordered too

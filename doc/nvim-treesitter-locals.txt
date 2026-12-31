@@ -1,4 +1,4 @@
-*nvim-treesitter-locals.txt*  LSP-like navigation and refactoring from Treesitter
+*nvim-treesitter-locals.txt*  LSP-like navigation and rename from Treesitter
 
 ==============================================================================
 CONTENTS                                      *nvim-treesitter-locals-contents*
@@ -19,11 +19,11 @@ CONTENTS                                      *nvim-treesitter-locals-contents*
 ==============================================================================
 1. Introduction                           *nvim-treesitter-locals-introduction*
 
-nvim-treesitter-locals gives the navigation and refactoring a language server
+nvim-treesitter-locals gives the navigation and renaming a language server
 would, from Treesitter alone:
 
 - go to definition and declaration, find references, call hierarchy
-- rename across the project, extract variable, inline variable
+- rename across the project
 - hover, signature help, completion of names in scope
 - document and workspace symbols, highlighting of the symbol under the cursor
 
@@ -104,11 +104,11 @@ parsers: the plugin registers these filetypes with Neovim, see
 
 In a buffer of more than 512 KB, where one look takes from a third of a second
 to several, these do not run unasked: highlighting on |CursorHold|, completion,
-document highlight, and signature help and code actions that a plugin asks for
-while you type. Its text is not read for the project index either until you ask
-for something, so completion in other files may lack its latest names. What you
-ask for with a key works as in any other buffer, except completion, which
-looks the same as one that comes up by itself.
+document highlight, and signature help that a plugin asks for while you type.
+Its text is not read for the project index either until you ask for something, so
+completion in other files may lack its latest names. What you ask for with a key
+works as in any other buffer, except completion, which looks the same as one
+that comes up by itself.
 
 With Neovim 0.12's |vim.pack| and no other plugin, parsers included: >lua
     vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })
@@ -188,7 +188,6 @@ language server:
   Type hierarchy      |vim.lsp.buf.typehierarchy()| with "subtypes" or "supertypes"
   Call hierarchy      |vim.lsp.buf.incoming_calls()|, |vim.lsp.buf.outgoing_calls()|
   Rename              |vim.lsp.buf.rename()|, grn (whole project with `cross_file`)
-  Code actions        |vim.lsp.buf.code_action()|, gra (extract / inline variable)
   Hover               |vim.lsp.buf.hover()|, K
   Signature help      |vim.lsp.buf.signature_help()|, insert-mode CTRL-S
   Completion          |vim.lsp.omnifunc()|, |vim.lsp.completion|, completion plugins
@@ -316,14 +315,13 @@ Keys of the `keymaps` option. Each maps a key of your choice, buffer-locally:
   `signature_help`           Signature of the call around the cursor, normal and
                            insert mode (LSP, treesitter fallback)
   `signature_help_ts`        Signature (treesitter only)
-  `extract_variable`         Extract the selected expression into a variable
-                           (visual mode)
-  `inline_variable`          Replace the variable under the cursor by its value
+
+Removed in 0.6: `extract_variable` and `inline_variable`, with the code actions
+for them and the module `refactor`.
 
 No keys are set by default. With `lsp = true` Neovim's own keys already cover
-rename, references, implementation, code actions (extract and inline), hover
-and signature help, so the four in |nvim-treesitter-locals-setup| are enough.
-Without it, this is a complete set on the same keys: >lua
+rename, references, implementation, hover and signature help, so the four in
+|nvim-treesitter-locals-setup| are enough. Without it, this is a complete set on the same keys: >lua
     keymaps = {
       goto_definition = "gd",
       goto_declaration = "gD",
@@ -333,8 +331,6 @@ Without it, this is a complete set on the same keys: >lua
       find_references_xref = "grr",
       goto_implementation = "gri",
       signature_help = "<C-s>",
-      extract_variable = "<Leader>rv", -- visual mode
-      inline_variable = "<Leader>ri",
     }
 <
 ==============================================================================
@@ -477,10 +473,6 @@ leaves them alone and tells you how many.
   After `from a.` and `import a.` (Python) it offers the modules in that package.
   After `./` and `../` in an import (JavaScript, TypeScript) it offers the
   files and folders there, but not once a `-` or `.` is typed in the name.
-- Extract and inline variable only act when the result still parses, and
-  refuse instead of guessing. A variable that is written again is not inlined,
-  nor is a value with a call in it into several uses, a loop or a closure. An
-  expression in a loop header is not extracted.
 
 Language-specific rules exist for C, C++, Go, Java, JavaScript, Lua, Python,
 Rust, TSX, TypeScript and Zig. Other languages work from their `locals` query
@@ -535,15 +527,6 @@ rename.smart_rename({bufnr})               *nvim-treesitter-locals.smart_rename(
 
 rename.smart_rename_ts({bufnr})
     Rename (treesitter only).
-
-refactor.extract_variable({bufnr}, {range}, {name})
-    Extract an expression into a new local variable. {range} is
-    `{start_row, start_col, end_row, end_col}` (0-based, end-exclusive) and
-    defaults to the visual selection. Asks for the name when omitted.
-
-refactor.inline_variable({bufnr}, {pos})
-    Replace every use of the local variable at {pos} (default: the cursor) by
-    its value and delete its declaration.
 
 signature.signature_help()
     Show the signature of the call around the cursor: a language server when
