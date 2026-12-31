@@ -2438,6 +2438,10 @@ function M.definition(bufnr, pos, cb, class, all, known)
       local via = analysis.imports[(occ.via or {})[1]]
       if #defs == 0 and occ.sym.ns == 'mod' and occ.recv and (not via or via.path == via.name) then
         defs = follow(idx, file, (via and via.path or occ.recv) .. '::' .. occ.sym.name, true) -- `b` in `crate::b::c`
+      elseif #defs == 0 and analysis.lang == 'python' and occ.at == 'imp' and not occ.deep and #occ.via == 1 then
+        local whole = via.alias and not via.item or vim.deep_equal(via.pos, via.path_pos) -- `import a.b as x`, `import a`
+        local path = whole and via.path or via.path .. (via.path:find('%.$') and '' or '.') .. (via.item or via.name)
+        defs = follow(idx, file, path .. '.' .. occ.sym.name, true)
       end
     end
     if idx and #defs > 0 and not pack_of(idx, file).merge_exports then

@@ -72,6 +72,16 @@ local IMPORTS = {
     "__init__.py:0:0",
   },
   {
+    "python: a submodule reached through its package is that file, when the package has no such name",
+    {
+      ["pkg/__init__.py"] = "",
+      ["pkg/sub.py"] = "",
+      ["a.py"] = "import pkg as p\np.sub\n",
+    },
+    "a.py", 1, 2, "definition",
+    "sub.py:0:0",
+  },
+  {
     "python: an import is a usage, even the only one, and a definition is not",
     {
       ["a.py"] = "def f(): pass\n",
