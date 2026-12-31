@@ -898,6 +898,15 @@ local IMPORTS = {
     "b.rs:1:22 lib.rs:1:22 m.rs:2:21",
   },
   {
+    "rust: a method that `std` has too is renamed where the type is written, and left elsewhere",
+    {
+      ["a.rs"] = "pub struct Map;\nimpl Map { pub fn iter(&self) {} }\nstruct P { map: Map, v: Vec<u8> }\nimpl P { fn f(&self, m: &Map) { self.map.iter(); self.v.iter(); m.iter(); g().iter(); } }\n",
+      ["b.rs"] = "use crate::a::Map;\nfn f(m: Map, o: Other) { m.iter(); o.iter(); }\n",
+    },
+    "a.rs", 1, 18, "rename",
+    "a.rs:1:18 a.rs:3:41 a.rs:3:66 b.rs:1:27",
+  },
+  {
     "rust: a method that `std` has too, or that the one of its name calls on something else, leads nowhere",
     {
       ["a.rs"] = "struct Q;\nimpl Q {\n  fn into_iter(self) {}\n  fn is_unnamed(&self) { self.0.is_unnamed() }\n  fn mine(&self) {}\n}\nfn f(v: V) { v.into_iter(); v.mine(); }\n",

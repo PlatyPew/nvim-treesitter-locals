@@ -3631,6 +3631,7 @@ function M.rename(bufnr, pos, new_name, cb)
       return cb('No symbol under the cursor')
     end
     local sym, pack = occ.sym, langs.get(analysis.lang)
+    local by_type = pack.group == 'ecma' or analysis.lang == 'rust'
     if new_name == sym.name then
       return cb('That is already its name')
     end
@@ -3688,7 +3689,7 @@ function M.rename(bufnr, pos, new_name, cb)
     elseif links and (links.possible or vim.tbl_count(links.targets)) > 1 then
       return cb(('"%s" has %d possible definitions; rename it from its definition'):format(sym.name, links.possible or vim.tbl_count(links.targets)))
     elseif links and links.unsure == 'doubt' and not vim.iter(locs):any(function(loc)
-      return loc.file == index.path(bufnr) and loc.row == occ.row and loc.col == occ.col and loc.builtin and pack.group == 'ecma' and links:typed(loc)
+      return loc.file == index.path(bufnr) and loc.row == occ.row and loc.col == occ.col and loc.builtin and by_type and links:typed(loc)
     end) then
       return cb(('It is not certain what "%s" is here; rename it from its definition'):format(sym.name))
     end
@@ -3712,7 +3713,7 @@ function M.rename(bufnr, pos, new_name, cb)
       counted[loc.occ] = true
       -- `x.m()` on something of unknown type: more likely what is outside of the project
       loc.weak = loc.weak or foreign and not real_def(loc) and links:bind(loc) ~= 'bound' or nil
-      if loc.builtin and links and pack.group == 'ecma' and links:typed(loc) then
+      if loc.builtin and links and by_type and links:typed(loc) then
         loc.weak = nil
       end
       if loc.weak == 'set' then
