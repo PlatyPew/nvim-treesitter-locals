@@ -507,13 +507,15 @@ leaves them alone and tells you how many.
   nearest `tsconfig.json` or `jsconfig.json` in the project, with what it
   `extends`. If it has neither, the configs it `references` are asked; when
   they disagree, an import means the files of all of them. `include`,
-  `rootDirs`, `${configDir}` and `exports` in package.json are not read.
+  `rootDirs` and `${configDir}` are not read.
   Without a config, with a broken one, or when an alias leads to no file,
   `@/lib/x` and `~/lib/x` match files whose path ends in `lib/x`. A config
   is read from disk; edits count once they are saved.
-  The name of a package of the project leads to the `source`, `types`,
-  `module` or `main` of its package.json that is there, else to `index` or
-  `src/index`; when a file moves, imports by such a name are left alone.
+  The name of a package of the project leads to what `exports` in its
+  package.json gives that is there (under any condition), else to its `source`,
+  `types`, `module` or `main`, else to `index` or `src/index`, and
+  `package/a` to what `exports` gives for it, else to `a` in the package. When
+  a file moves, imports by such a name are left alone.
 - In Zig, `@import("name")` leads to the file that `build.zig` gives as the
   `root_source_file` in `addModule("name", ...)`, or as one called `name.zig`.
 - The importers of a file are the imports that certainly lead to it. Left out

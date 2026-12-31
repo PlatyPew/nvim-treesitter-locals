@@ -1631,6 +1631,45 @@ function M.aliases(index, dir, import_path)
   return out
 end
 
+--- What `exports` in a package.json gives for `path`, './a' or '.' for the package itself: the targets of the key that
+--- fits best, under any condition (which one holds depends on who asks), those for types in front.
+---@param exports any
+---@param path string
+---@return string[]
+local function exported(exports, path)
+  local entries = type(exports) == 'table' and exports or { ['.'] = exports }
+  if not tostring(next(entries) or ''):find('^%.') then -- conditions, or a list
+    entries = { ['.'] = exports }
+  end
+  local best, target, star = 0, nil, nil
+  for key, value in pairs(entries) do
+    local fits = M.star(tostring(key), path)
+    local rank = (tostring(key):find('*', 1, true) or 1e4) * 1e4 + #tostring(key)
+    if fits and rank > best then
+      best, target, star = rank, value, fits
+    end
+  end
+  local out = {}
+  local function add(value)
+    if type(value) == 'string' then
+      out[#out + 1] = M.fill(value, star)
+    elseif type(value) == 'table' then
+      local conditions = vim.tbl_keys(value)
+      table.sort(conditions, function(a, b)
+        if (a == 'types') ~= (b == 'types') then
+          return a == 'types'
+        end
+        return tostring(a) < tostring(b)
+      end)
+      for _, condition in ipairs(conditions) do
+        add(value[condition])
+      end
+    end
+  end
+  add(target)
+  return out
+end
+
 --- Number of leading directories two directories share.
 ---@param a string
 ---@param b string
@@ -1715,13 +1754,13 @@ local function resolve(index, from, import_path)
     if next(found) then
       return found
     end
-    -- ponytail: `exports` is not read, `pkg/a` is always the file or folder in the package
     local name = import_path:match('^@[^/]+/[^/]+') or import_path:match('^[^/]+') or ''
     local json, dir = package_of(index, here, name)
     local starts = { import_path:sub(#name + 2) }
     if json and name == import_path then
       starts = { json.source or 0, json.types or 0, json.module or 0, json.main or 0, 'index', 'src/index' }
     end
+    starts = json and vim.list_extend(exported(json.exports, '.' .. import_path:sub(#name + 1)), starts) or starts
     for _, start in ipairs(json and starts or {}) do
       local files = type(start) == 'string' and script(absolute(dir, './' .. start))
       if files then

@@ -1259,6 +1259,19 @@ local IMPORTS = {
     "a.ts:0:9 a.ts:2:0 main.ts:0:16",
   },
   {
+    "typescript: `exports` in the package.json of a package of the project tells where a file of it is",
+    {
+      ["packages/math/package.json"] = '{ "name": "@acme/math", "exports": { ".": "./src/main.ts", "./*": { "types": "./dist/*.d.ts", "source": "./src/*.js" }, "./old/*": null } }',
+      ["packages/math/src/main.ts"] = "export * from './types';\n",
+      ["packages/math/src/types.ts"] = "export type Point = number;\n",
+      ["packages/app/a.ts"] = "import type { Point } from '@acme/math/types';\nlet p: Point;\n",
+      ["packages/app/b.ts"] = "import type { Point } from '@acme/math';\n",
+      ["packages/app/c.ts"] = "import type { Point } from '@acme/math/old/types';\n",
+    },
+    "packages/math/src/types.ts", 0, 12, "rename",
+    "a.ts:0:14 a.ts:1:7 b.ts:0:14 types.ts:0:12",
+  },
+  {
     "typescript: a key of a literal with a type is no other definition of the property",
     {
       ["cfg.ts"] = "export interface Config { port: number; db: { url: string } }\nconst d: Config = { port: 2, db: { url: '' } };\n",
