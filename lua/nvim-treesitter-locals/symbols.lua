@@ -1508,16 +1508,21 @@ local function source_of(idx, loc)
   return loc
 end
 
---- Number of the import whose module path is under `pos`.
+--- The file of the import whose module path is under `pos`.
+---@param bufnr integer
 ---@param analysis tsl.Analysis?
 ---@param pos integer[]
-local function import_path_at(analysis, pos)
+---@param cb fun(locs: tsl.Location[])
+local function imported_file(bufnr, analysis, pos, cb)
   for i, import in ipairs(analysis and analysis.imports or {}) do
     local at = import.path_pos
     if at and at[1] == pos[1] and at[2] <= pos[2] and pos[2] <= at[3] then
-      return i
+      return with_index(bufnr, analysis, function(idx)
+        cb(follow(idx, index.path(bufnr), i, true))
+      end)
     end
   end
+  cb({})
 end
 
 --- Whether a C++ function that `file` defines may be one of several overloads: what the file sees has
@@ -1685,10 +1690,7 @@ function M.definition(bufnr, pos, cb, class)
     local file = index.path(bufnr)
     defs = nearest(idx, file, occ and occ.sym, locs, defs)
     if not occ then
-      local i = import_path_at(analysis, pos)
-      return i and with_index(bufnr, analysis, function(all)
-        cb(follow(all, file, i, true))
-      end) or not i and cb({}) or nil
+      return imported_file(bufnr, analysis, pos, cb)
     end
     local passed, there = idx and passed_on(idx, file, analysis, occ) or {}, {}
     for _, loc in ipairs(passed) do
@@ -1758,10 +1760,13 @@ end
 ---@param cb fun(locs: tsl.Location[])
 function M.declaration(bufnr, pos, cb)
   linked(bufnr, pos, function(occ, analysis, locs, idx)
+    if not occ then
+      return imported_file(bufnr, analysis, pos, cb)
+    end
     local defs, decls = split_defs(locs, occ)
     local file = index.path(bufnr)
-    local imports = idx and occ and passed_on(idx, file, analysis, occ) or {}
-    for _, i in ipairs(occ and #decls == 0 and occ.sym.imports or {}) do
+    local imports = idx and passed_on(idx, file, analysis, occ) or {}
+    for _, i in ipairs(#decls == 0 and occ.sym.imports or {}) do
       local at = analysis.imports[i].pos
       if at then
         imports[#imports + 1] = {
@@ -1770,7 +1775,7 @@ function M.declaration(bufnr, pos, cb)
         }
       end
     end
-    cb(#decls > 0 and decls or #imports > 0 and sorted(imports, file) or nearest(idx, file, occ and occ.sym, locs, defs))
+    cb(#decls > 0 and decls or #imports > 0 and sorted(imports, file) or nearest(idx, file, occ.sym, locs, defs))
   end, true)
 end
 

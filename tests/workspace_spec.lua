@@ -2090,6 +2090,7 @@ describe('imports', function()
     for _, case in ipairs({
       { 1, 15, 'definition', 'Timer.zig:0:0' },
       { 1, 15, 'declaration', 'root.zig:0:10' },
+      { 0, 22, 'declaration', 'root.zig:0:0' },
       { 2, 19, 'definition', 'Timer.zig:0:0' },
       { 3, 15, 'definition', 'root.zig:2:10' },
     }) do
