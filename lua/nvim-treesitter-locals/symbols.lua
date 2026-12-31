@@ -3620,6 +3620,7 @@ local HOVER_LINES = 16 -- of the declaration itself
 ---@param pos integer[]
 ---@param cb fun(hover: { lines: string[], filetype: string, loc: tsl.Location }?)
 function M.hover(bufnr, pos, cb)
+  local analysis = locals.get(bufnr, pos)
   M.definition(bufnr, pos, function(locs, decls, idx)
     local loc = locs[1]
     if not loc or not loc.range then
@@ -3631,7 +3632,9 @@ function M.hover(bufnr, pos, cb)
       return cb(nil)
     end
     local comment = #comment_of(lines)
-    local most = comment + HOVER_LINES
+    -- (the name of a typedef in C may stand behind a long body)
+    local above = analysis and langs.get(analysis.lang).merge_exports and comment or math.max(loc.row - first, 0)
+    local most = above + HOVER_LINES
     if last - first >= most then
       lines = vim.list_slice(lines, 1, most)
       lines[#lines + 1] = '…'

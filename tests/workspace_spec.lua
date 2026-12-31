@@ -2234,7 +2234,10 @@ describe('imports', function()
     local doc = ('/// Line.\n'):rep(20)
     project({ ['a.rs'] = doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(20) .. '}\n' })
     local lines = await(symbols.hover, open('a.rs'), { 21, 3 }).lines
-    assert.equals(doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(14) .. '…', table.concat(lines, '\n'))
+    assert.equals(doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(15) .. '…', table.concat(lines, '\n'))
+    doc = ('-- Line.\n'):rep(20)
+    project({ ['a.lua'] = doc .. 'local function f() end\n' })
+    assert.equals(doc .. 'local function f() end', table.concat(await(symbols.hover, open('a.lua'), { 20, 15 }).lines, '\n'))
   end)
 
   it('goes from an interface of Go to the types that have methods of all its names', function()
