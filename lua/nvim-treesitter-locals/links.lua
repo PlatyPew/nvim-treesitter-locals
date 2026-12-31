@@ -826,8 +826,8 @@ function Links:typed(loc)
     }
   end
   local group ---@type tsl.Group?
-  local symbols = require('nvim-treesitter-locals.symbols') -- (here: that file needs this one)
-  symbols.type_definition(-1, { loc.row, loc.col }, function(places)
+  local definition = require('nvim-treesitter-locals.definition') -- (here: that file needs this one)
+  definition.type_definition(-1, { loc.row, loc.col }, function(places)
     for _, place in ipairs(places) do
       group = group or place.name and self:member(place.file, place.name) or nil
     end

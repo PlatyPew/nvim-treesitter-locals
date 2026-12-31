@@ -1,5 +1,5 @@
 -- What the code says about the type of a declared name, read from the syntax tree: the type written
--- with it, or the value it is made from. What those names mean is up to symbols.lua.
+-- with it, or the value it is made from. What those names mean is up to definition.lua.
 
 local ts = vim.treesitter
 local set = require('nvim-treesitter-locals.lang').set

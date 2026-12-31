@@ -7,6 +7,7 @@ local ts = vim.treesitter
 local locals = require('nvim-treesitter-locals.locals')
 local partial = require('nvim-treesitter-locals.partial')
 local locations = require('nvim-treesitter-locals.locations')
+local definition = require('nvim-treesitter-locals.definition')
 local symbols = require('nvim-treesitter-locals.symbols')
 local langs = require('nvim-treesitter-locals.lang')
 
@@ -432,7 +433,7 @@ function M.signature(bufnr, pos, cb)
   for _, import in ipairs(analysis.imports) do
     call.imports[import.name or ''] = true
   end
-  symbols.definition(bufnr, call.name, function(locs, decls)
+  definition.definition(bufnr, call.name, function(locs, decls)
     local best, score
     local function consider(loc, constructor)
       local sig, variadic = describe(loc, call, bufnr, constructor)

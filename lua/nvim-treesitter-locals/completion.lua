@@ -9,6 +9,7 @@ local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
 local locations = require('nvim-treesitter-locals.locations')
 local places = require('nvim-treesitter-locals.places')
+local definition = require('nvim-treesitter-locals.definition')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -803,7 +804,7 @@ function M.complete(bufnr, pos, cb, dropped)
     local owner = SELF[recv] and enclosing()[1]
     if TYPED[analysis.lang] and sep ~= '::' and not owner then
       local known = false
-      symbols.type_definition(bufnr, { row, start }, function(places, open)
+      definition.type_definition(bufnr, { row, start }, function(places, open)
         known = members_at(idx, places) and not open
       end, typing, idx)
       if known then
