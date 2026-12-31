@@ -3592,13 +3592,19 @@ function M.rename(bufnr, pos, new_name, cb)
     if (analysis.lang == 'lua' or pack.documented) and sym.vis == 'local' and sym.kind == 'parameter' then
       vim.list_extend(edits, documented(file, bufnr, sym, analysis.lang))
     end
+    local member = sym.vis == 'member' and not vim.iter(links and links.targets or {}):any(function(group)
+      return not group.member -- (`m.Tree`, a class at the top of a module)
+    end)
     local docs = {} ---@type table<string, tsl.Location> an edit of the name in each file that knows it
     for _, loc in ipairs(pack.in_docs and edits or {}) do
-      docs[loc.file] = docs[loc.file] or loc.vis ~= 'local' and not loc.sym.ns and loc or nil
+      local bare = loc.vis ~= 'member'
+      if loc.vis ~= 'local' and not loc.sym.ns and (bare or member and not docs[loc.file]) then
+        docs[loc.file] = loc
+      end
     end
     for path, loc in pairs(docs) do
       local text = table.concat(M.read_lines(path, loc.bufnr, 0, 1e7), '\n')
-      local places, more = pack.in_docs(text, idx and idx.files[path] and idx.files[path].lang or analysis.lang, sym.name, sym.vis == 'member')
+      local places, more = pack.in_docs(text, idx and idx.files[path] and idx.files[path].lang or analysis.lang, sym.name, loc.vis == 'member')
       skipped = skipped + more
       for _, at in ipairs(places) do
         edits[#edits + 1] = { file = path, bufnr = loc.bufnr, row = at[1], col = at[2], end_col = at[2] + #sym.name, name = sym.name, kind = sym.kind, vis = sym.vis, sym = sym }

@@ -632,11 +632,11 @@ local function in_docs(source, lang, name, member)
   end
   -- ponytail: a `/**` in a string hides the comment behind it
   for start, doc in source:gmatch('()(/%*%*.-%*/)') do
-    for tag, first, last, after in (doc:find(name, 1, true) and doc or ''):gmatch('@(%a+)[%s*]*()%b{}()([^\n]*)') do
+    for tag, first, last in (doc:find(name, 1, true) and doc or ''):gmatch('@(%a+)[%s*]*()%b{}()') do
       local types = doc:sub(first, last - 1)
       if member then
         count = count + select(2, types:gsub('[^.]' .. word .. '%s*%??:', '')) + select(2, types:gsub('%[%s*["\']' .. plain .. '["\']%s*%]', ''))
-          + (tag:find('^prop') and after:find('^%s*%[?' .. plain .. '%f[^%w_$]') and 1 or 0)
+          + (tag:find('^prop') and doc:find('^[^%S\n]*%[?' .. plain .. '%f[^%w_$]', last) and 1 or 0)
       end
       types = types:gsub('"[^"\n]*"', blank):gsub("'[^'\n]*'", blank)
       for at in (member and '' or types):gmatch('()' .. word) do

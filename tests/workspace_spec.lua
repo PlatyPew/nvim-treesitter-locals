@@ -4384,6 +4384,9 @@ describe('imports', function()
       ['b.js'] = "const Tree = require('./a');\n/** @type {typeof Tree} */\nlet t = new Tree();\n",
       ['c.js'] = "const { Tree } = { };\n/** @type {Tree} */\nlet t = 1;\n",
       ['d.js'] = "const Tree = require('./a');\n/** @template Tree\n * @type {Tree} */\nlet t = new Tree();\n",
+      ['e.js'] = "const { Leaf } = require('./f');\n/** @param {Leaf} a @returns {Leaf} */\nnew Leaf();\n",
+      ['f.js'] = "class Leaf {}\nmodule.exports = { Leaf };\n",
+      ['g.js'] = "const f = require('./f');\n/** @type {Leaf} */\nnew f.Leaf();\n",
     })
     local _, locs, skipped = await(symbols.rename, open('a.js'), { 1, 6 }, 'zz')
     assert.equals('a.js:0:23 a.js:1:6 a.js:4:24 a.js:6:10 a.js:8:17 b.js:0:6 b.js:1:18 b.js:2:12 d.js:0:6 d.js:3:12', fmt(locs))
@@ -4391,6 +4394,8 @@ describe('imports', function()
     _, locs, skipped = await(symbols.rename, open('a.js'), { 1, 13 }, 'zz')
     assert.equals('a.js:1:13', fmt(locs))
     assert.equals(3, skipped)
+    _, locs = await(symbols.rename, open('f.js'), { 0, 6 }, 'zz')
+    assert.equals('e.js:0:8 e.js:1:12 e.js:1:30 e.js:2:4 f.js:0:6 f.js:1:19 g.js:2:6', fmt(locs))
   end)
 
   it('does not rename `self` of Rust, nor a `constructor` of JavaScript', function()
