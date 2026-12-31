@@ -537,7 +537,8 @@ The engine is `require('nvim-treesitter-locals.symbols')`. Asynchronous
 functions take a callback as last argument; {pos} is `{row, col}`, 0-based:
 
     definition(bufnr, pos, cb)       declaration(bufnr, pos, cb)
-    references(bufnr, pos, cb)       rename(bufnr, pos, new_name, cb)
+    references(bufnr, pos, cb)       usages(bufnr, pos, cb)
+    rename(bufnr, pos, new_name, cb)
     hover(bufnr, pos, cb)            workspace(bufnr, query, cb)
     implementation(bufnr, pos, cb)   types(bufnr, pos, cb)
     supertypes(bufnr, pos, cb)       subtypes(bufnr, pos, cb)
@@ -545,6 +546,8 @@ functions take a callback as last argument; {pos} is `{row, col}`, 0-based:
     highlights(bufnr, pos)           document(bufnr)
     prepare_rename(bufnr, pos)       module_at(bufnr, pos, cb)
     rename_module(bufnr, pos, new_name, cb)
+
+`usages` are the references without the definitions, imports included.
 
 `signature.signature(bufnr, pos, cb)` and `completion.complete(bufnr, pos, cb)`
 work the same way.
