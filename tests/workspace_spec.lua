@@ -1296,6 +1296,17 @@ local IMPORTS = {
     "a.ts:0:33 a.ts:0:53 a.ts:1:43",
   },
   {
+    "javascript: an import that names nothing brings no name of the module into the file",
+    {
+      ["a.js"] = "exports.go = 'a';\n",
+      ["s.js"] = "function run() {}\n",
+      ["b.js"] = "use(require('./a'));\nimport './a';\nexport * from './a';\ngo();\n",
+      ["c.js"] = "require('./a').go;\nimport { go } from './b';\nimport './s';\nrun();\n",
+    },
+    "a.js", 0, 8, "rename",
+    "a.js:0:8 c.js:0:15 c.js:1:9",
+  },
+  {
     "javascript: a parameter has its name in the comment above the function as well",
     {
       ["a.js"] = "/**\n * @param {string} on on or off\n */\nfunction f(on) {}\nclass A {\n\t/** @param {{ on: string }} [on=1] on\n\t * @param {number} on.on\n\t */\n\tstatic async run(on, { a, on: b }) { return on; }\n}\n",

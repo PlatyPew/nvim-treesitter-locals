@@ -1413,7 +1413,8 @@ function Links:free(loc)
   if next(spaceless) then
     return 'bound', spaceless
   end
-  for _, import in ipairs(idx.files[loc.file].imports) do
+  -- (`import './a'` and `use(require('./a'))` bring no names in, whatever the module exports)
+  for _, import in ipairs(pack.group ~= 'ecma' and idx.files[loc.file].imports or {}) do
     if not import.name then
       local space = pack.merge_exports and import.path:match('[%w_]+$') -- `using namespace ns;`
       if space and vim.iter((find(idx, loc.file, space))):any(function(place)
