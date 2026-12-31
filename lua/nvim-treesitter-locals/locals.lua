@@ -975,7 +975,7 @@ function M.analyze(root, source, lang, part)
   end
   for _, item in ipairs(later) do -- a local that is given something else too: no function is its definition
     local rule = item.rule
-    local sym = forwards and rule and (rule.kind or item.d.kind) ~= 'function' and lookup(item.scope, key_of(item, rule), item.s)
+    local sym = forwards and rule and not rule.unset and (rule.kind or item.d.kind) ~= 'function' and lookup(item.scope, key_of(item, rule), item.s)
     if sym then
       sym.forward = nil
     end

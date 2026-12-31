@@ -2562,6 +2562,7 @@ describe('imports', function()
       ['a.lua'] = 'local walk, w2\nlocal function visit(n) return walk(n), w2() end\nfunction walk(n) return visit(n) end\nw2 = function() end\n'
         .. 'local n\nn = 1\nlocal f = print\nf = function() end\nf(n)\n',
       ['b.lua'] = 'local cb, cc\nif x then\n  cb = x\n  cc = function() end\nelse\n  cb = function() end\n  cc = x.cc\nend\ncb(cc)\n',
+      ['c.lua'] = 'local stop, on\nstop = function() stop, on = nil, nil end\nstop()\n',
     })
     for _, case in ipairs({
       { 1, 31, 'definition', 'a.lua:2:9' },
@@ -2573,6 +2574,7 @@ describe('imports', function()
       { 8, 0, 'definition', 'a.lua:6:6' },
       { 8, 0, 'definition', 'b.lua:0:6' }, -- it may as well be `x`
       { 8, 3, 'definition', 'b.lua:0:10' },
+      { 2, 0, 'definition', 'c.lua:1:0' }, -- nil is no other value
     }) do
       local row, col, op, expected = unpack(case)
       assert.equals(expected, fmt(await(symbols[op], open(expected:match('^[^:]*')), { row, col })), vim.inspect(case))

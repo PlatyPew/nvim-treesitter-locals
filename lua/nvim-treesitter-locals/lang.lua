@@ -19,6 +19,7 @@
 ---@field decl? boolean declaration without a body (prototype, `extern`); real definitions win
 ---@field forward? boolean a variable without a value: a function that a weak definition gives it is its definition,
 ---  when no other gives it anything else
+---@field unset? boolean a weak definition that gives no value: `f = nil`
 ---@field ordered? boolean override declare-before-use ordering for this definition
 ---@field ns? string extra namespace, for names that never clash with ordinary ones (labels). It holds
 ---  across files too, but for `module` and `import`: the names of a file as others see them. One with

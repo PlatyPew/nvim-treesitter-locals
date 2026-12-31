@@ -19,6 +19,14 @@ local function assigns_function(list)
   return first and first:type() == 'function_definition' or false
 end
 
+--- Whether the variables of `list` are only reset: `f = nil`, `a, b = nil, nil`.
+local function assigns_nil(list)
+  local values = list:next_named_sibling()
+  return values ~= nil and vim.iter(values:iter_children()):all(function(value)
+    return not value:named() or value:type() == 'nil'
+  end)
+end
+
 --- Nearest function around `node`; a function `node` is part of the name of does not count.
 local function enclosing(node)
   local fn = node:parent()
@@ -502,7 +510,7 @@ return {
         return { ns = ns, private = true, ordered = true, forward = forward, kind = assigns_function(parent) and 'function' or nil }
       elseif stmt:type() == 'assignment_statement' then
         -- `self = v` in a method writes its parameter (or local): a reference
-        return not ns and { weak = true, kind = assigns_function(parent) and 'function' or nil }
+        return not ns and { weak = true, kind = assigns_function(parent) and 'function' or nil, unset = assigns_nil(parent) }
       end
     end
     return { ns = ns }
