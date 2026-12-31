@@ -3121,6 +3121,11 @@ EXTERN Card *top;]], '\n'), root .. '/ct/t.h')
     assert.equals('width', offered('lit.rs', cfg:format('P { wi| }')))
     assert.equals('wide', offered('lit.rs', cfg:format('let a = wi|')))
     assert.equals('new', offered('lit.rs', cfg:format('let a = self.ne|')))
+    -- what only a path leads to is no member of a value
+    local enum = 'enum E { On, Off }\nstruct S { on: u8 }\nimpl S { const ONE: u8 = 1; type Of = u8; fn f(&self) { %s } }\n'
+    assert.equals('f on', offered('lit.rs', enum:format('g().|')))
+    assert.equals('f on', offered('lit.rs', enum:format('self.|')))
+    assert.equals('Off On', offered('lit.rs', enum:format('E::|')))
   end)
 
   it('offers what the module exports, and nothing else, inside of an import', function()

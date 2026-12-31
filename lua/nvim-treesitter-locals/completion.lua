@@ -364,6 +364,7 @@ function M.complete(bufnr, pos, cb, dropped)
   --- it out, and the sort rank.
   --- Returns false when the cap on names from other files was hit.
   local taken = 0
+  local values = sep == '.' and analysis.lang == 'rust' and VALUES.rust -- `x.` has no `Variant`, `CONST` or type
   local function offer(syms, rank, path, root)
     if not path then
       syms = vim.tbl_filter(function(sym)
@@ -373,7 +374,8 @@ function M.complete(bufnr, pos, cb, dropped)
     end
     for _, sym in ipairs(syms) do
       local def, sort = nil, nil
-      if sym.defs[1] and not seen[sym.name] and vim.startswith(sym.name, prefix) and not langs.is_operator(sym.name) then
+      local apart = values and sym.defs[1] and (not values[sym.defs[1].kind or sym.kind] or sym.name:find('^%u'))
+      if sym.defs[1] and not apart and not seen[sym.name] and vim.startswith(sym.name, prefix) and not langs.is_operator(sym.name) then
         def, sort = rank(sym)
       end
       if def then
