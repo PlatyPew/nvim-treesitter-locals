@@ -463,6 +463,30 @@ local IMPORTS = {
     "a.js:0:16 c.js:0:9 c.js:1:0",
   },
   {
+    "zig: a chain of modules is followed over lines and comments, and to the end",
+    {
+      ["net.zig"] = 'pub const Timer = @import("t.zig");\npub const lone = 1;\n',
+      ["other.zig"] = "pub const lone = 1;\n",
+      ["t.zig"] = "n: u8,\n",
+      ["mid.zig"] = 'pub const net = @import("net.zig");\n',
+      ["root.zig"] = 'pub const mid = @import("mid.zig");\npub const net = @import("other.zig");\n',
+      ["b.zig"] = 'const m = @import("root.zig");\nconst a = m.mid.net.lone + m.net.lone;\nconst b = m.mid.net\n    // why\n    .lone;\n',
+    },
+    "net.zig", 1, 10, "rename",
+    "b.zig:1:20 b.zig:4:5 net.zig:1:10",
+  },
+  {
+    "zig: a module given to another file is renamed where the line ends before its name",
+    {
+      ["net.zig"] = 'pub const Timer = @import("t.zig");\n',
+      ["t.zig"] = "n: u8,\n",
+      ["root.zig"] = 'pub const net = @import("net.zig");\n',
+      ["b.zig"] = 'const m = @import("root.zig");\nvar a: m.net.Timer = undefined;\nvar b: m.net\n    .Timer = undefined;\n',
+    },
+    "net.zig", 0, 10, "rename",
+    "b.zig:1:13 b.zig:3:5 net.zig:0:10",
+  },
+  {
     "zig: `.name` in a declaration with a type is a member of that",
     {
       ["Uri.zig"] = "const Uri = @This();\nraw: u8,\npub fn from(a: u8) !Uri {}\ntest {\n    var b: Uri = try .from(1);\n    var c: Url = .from(2);\n    var d: Uri = f(.from(2));\n}\n",

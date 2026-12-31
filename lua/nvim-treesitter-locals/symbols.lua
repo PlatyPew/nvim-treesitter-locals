@@ -1216,6 +1216,73 @@ local function passed_in(idx, place, name)
   return {}
 end
 
+--- The use of the name in front of `occ`, `net` for `Timer` in `root.net.Timer`: the last one before it, which may
+--- stand in a line above.
+---@return tsl.Location?
+local function named_before(idx, file, occ)
+  local before
+  for _, loc in ipairs(collect({}, file, nil, index.at(idx, file, occ.recv) or {})) do
+    local first = loc.row < occ.row or loc.row == occ.row and loc.col < occ.col
+    if first and (not before or loc.row > before.row or loc.row == before.row and loc.col > before.col) then
+      before = loc
+    end
+  end
+  return before
+end
+
+local passed_on
+
+--- Zig: the files whose top level what stands before `occ` is: net.zig for `Timer` in `root.net.Timer`, after
+--- `pub const net = @import("net.zig");` in the file `root`.
+---@param idx tsl.Index
+---@param file string
+---@param occ tsl.Occ
+---@return string[]
+local function files_before(idx, file, occ)
+  local files = {}
+  if idx.files[file].lang ~= 'zig' or occ.at ~= 'imp' then
+    return files
+  end
+  local function add(from, i)
+    for _, place in ipairs((locate(idx, from, i))) do
+      files[#files + 1] = not place.name and place.file or nil
+    end
+  end
+  if occ.deep then -- `root.net.Timer`
+    local before = named_before(idx, file, occ)
+    for _, from in ipairs(before and passed_on(idx, file, before.occ, before.name) or {}) do
+      add(from.file, from.occ.imp)
+    end
+  else
+    for _, i in ipairs(occ.via or {}) do
+      local import = idx.files[file].imports[i]
+      if occ.imp == i and import.item == occ.sym.name then -- `const T = @import("root.zig").Timer;`
+        vim.list_extend(files, vim.tbl_keys((index.resolve(idx, file, import.path))))
+      else
+        add(file, i)
+      end
+    end
+  end
+  return vim.fn.uniq(vim.fn.sort(files))
+end
+
+--- Zig: the import that `occ` names in another file, `pub const Timer = @import("Timer.zig");` for
+--- `root.Timer`. An import defines nothing, so no reference is linked to one.
+---@param idx tsl.Index
+---@param file string
+---@param occ tsl.Occ
+---@param name string that of `occ`
+---@return tsl.Location[]
+function passed_on(idx, file, occ, name)
+  local out = {}
+  for _, path in ipairs(files_before(idx, file, occ)) do
+    collect(out, path, nil, index.at(idx, path, name) or {}, function(o)
+      return o.def and o.imp ~= nil
+    end)
+  end
+  return out
+end
+
 --- A member reached through something.
 function Links:reached(loc, add, found, import_id)
   local idx, file, occ, recv = self.idx, loc.file, loc.occ, loc.recv
@@ -1238,6 +1305,12 @@ function Links:reached(loc, add, found, import_id)
   end) then
     return 'none', 'free\0' .. recv -- whoever else has one of that name, and what else the project adds to `std`
   end
+  local around ---@type string[]? Zig: the files that `root.net` of `root.net.Timer.name` is
+  if occ.deep and occ.at == 'imp' and idx.files[file].lang == 'zig' then
+    local before = named_before(idx, file, occ)
+    around = before and files_before(idx, file, before.occ)
+    around = around and around[1] and around or nil
+  end
   for _, i in ipairs(occ.via or {}) do
     local places, ext = locate(idx, file, i)
     local first = ext and occ.at == 'free' and idx.files[file].imports[i].path:match('^[%w_]+')
@@ -1249,7 +1322,12 @@ function Links:reached(loc, add, found, import_id)
     end
     for _, place in ipairs((occ.at == 'imp' or occ.at == 'free') and places or {}) do
       local names = { place }
-      if occ.deep and occ.at == 'imp' then -- `mod.Class.name`
+      if around then
+        names = {}
+        for _, path in ipairs(around) do
+          vim.list_extend(names, (find(idx, path, recv)))
+        end
+      elseif occ.deep and occ.at == 'imp' then -- `mod.Class.name`
         names = not place.name and find(idx, place.file, recv) or { { file = place.file, name = recv } }
         if not place.name and #names == 0 then
           local inner = index.resolve(idx, file, idx.files[file].imports[i].path .. '/' .. recv)
@@ -1360,7 +1438,7 @@ function Links:bind(loc)
   local occ = loc.occ
   local key = table.concat({
     loc.file, loc.vis, occ.at or '', occ.own or '', loc.recv or '', occ.self or '', occ.imp or '', occ.lex and 'x' or '', occ.ns or loc.sym.ns or '',
-    occ.deep and 'd' or '', table.concat(occ.via or {}, ','), table.concat(loc.vis ~= 'member' and loc.sym.imports or {}, ','),
+    occ.deep and (self.pack.this and occ.row .. ':' .. occ.col or 'd') or '', table.concat(occ.via or {}, ','), table.concat(loc.vis ~= 'member' and loc.sym.imports or {}, ','),
   }, '\0')
   local hit = self.memo[key]
   if not hit then
@@ -1778,50 +1856,6 @@ local function follow(idx, file, i, module, ns)
     end
   end
   return sorted(out, file)
-end
-
---- Zig: the import that `occ` names in another file, `pub const Timer = @import("Timer.zig");` for
---- `root.Timer`. An import defines nothing, so no reference is linked to one.
--- ponytail: a chain over several lines is not followed
----@param idx tsl.Index
----@param file string
----@param occ tsl.Occ
----@param name string that of `occ`
----@return tsl.Location[]
-local function passed_on(idx, file, occ, name)
-  local out, files = {}, {}
-  if idx.files[file].lang ~= 'zig' or occ.at ~= 'imp' then
-    return out
-  end
-  local function add(from, i)
-    for _, place in ipairs((locate(idx, from, i))) do
-      files[#files + 1] = not place.name and place.file or nil
-    end
-  end
-  if occ.deep then -- `root.net.Timer`
-    for _, before in ipairs(collect({}, file, nil, index.at(idx, file, occ.recv) or {}, function(o)
-      return o.row == occ.row and o.end_col == occ.col - 1
-    end)) do
-      for _, from in ipairs(passed_on(idx, file, before.occ, before.name)) do
-        add(from.file, from.occ.imp)
-      end
-    end
-  else
-    for _, i in ipairs(occ.via or {}) do
-      local import = idx.files[file].imports[i]
-      if occ.imp == i and import.item == name then -- `const T = @import("root.zig").Timer;`
-        vim.list_extend(files, vim.tbl_keys((index.resolve(idx, file, import.path))))
-      else
-        add(file, i)
-      end
-    end
-  end
-  for _, path in ipairs(vim.fn.uniq(vim.fn.sort(files))) do
-    collect(out, path, nil, index.at(idx, path, name) or {}, function(o)
-      return o.def and o.imp ~= nil
-    end)
-  end
-  return out
 end
 
 --- What a definition stands for: `export { a as b }`, with or without `from './m'`, defines `b`, for what `a` is, as
@@ -4304,7 +4338,7 @@ function M.outgoing_calls(bufnr, pos, cb)
       local inside = occ.row >= fn.range[1] and occ.row <= fn.range[2]
       if inside and not occ.def and not occ.imp and not occ.range and (is_function(sym.kind) or is_class(sym.kind) or sym.imports or sym.vis == 'extern' or sym.vis == 'member') then
         local way = table.concat({ sym.name, sym.vis, sym.ns or '', occ.at or '', occ.own or '', occ.recv or '',
-          occ.deep and 'd' or '', table.concat(occ.via or {}, ',') }, '\0')
+          occ.deep and (analysis.lang == 'zig' and occ.row .. ':' .. occ.col or 'd') or '', table.concat(occ.via or {}, ',') }, '\0')
         by_way[sym] = by_way[sym] or {}
         if not by_way[sym][way] then
           by_way[sym][way] = {}

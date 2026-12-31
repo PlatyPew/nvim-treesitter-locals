@@ -248,15 +248,25 @@ local function is_path(ntype)
   return false
 end
 
+--- The node before `node` in the same parent, but for comments: they may stand between the lines of a chain.
+---@param node TSNode?
+---@return TSNode?
+local function before(node)
+  repeat
+    node = node:prev_sibling()
+  until not node or not node:type():find('comment', 1, true)
+  return node
+end
+
 --- The expression left of the `.` before a member name; its first name; its last name, when it is
 --- nothing but names. A literal gives 'literal' for its first name.
 ---@param node TSNode
 ---@param source integer|string
 ---@return TSNode? left, string? first, string? last, string? sep
 local function receiver(node, source)
-  local sep = node:prev_sibling()
+  local sep = before(node)
   local stype = sep and sep:type()
-  local left = sep and (stype == 'optional_chain' or stype:find('^[.:>?-]+$')) and sep:prev_sibling()
+  local left = sep and (stype == 'optional_chain' or stype:find('^[.:>?-]+$')) and before(sep)
   if node:type() == 'string_fragment' then -- `left['name']` (JavaScript)
     left, stype = node:parent():parent():field('object')[1], '.'
   end
