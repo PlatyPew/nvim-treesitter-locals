@@ -1200,7 +1200,8 @@ function M.analyze(root, source, lang, part)
       if text:find('^[%w_$]+$') and (not own or own:match('[^.]*$') ~= text) then
         own = text
       end
-      if own and not own:find('^@') then
+      local new = decl:type() == 'object_creation_expression' -- Java: `new A() { ... }`
+      if own and (new or not own:find('^@')) then
         local found = {}
         if impl then
           for _, trait in ipairs(decl:field('trait')) do
@@ -1208,6 +1209,8 @@ function M.analyze(root, source, lang, part)
           end
         elseif decl:type() == 'enum_constant' then -- Java: a constant with a body extends its enum
           found[1] = enclosing_owner(scope.parent)
+        elseif new then
+          base_names(decl:field('type')[1], source, found)
         else
           for child in decl:iter_children() do
             local from = select(3, child:start())

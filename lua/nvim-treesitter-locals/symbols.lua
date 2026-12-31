@@ -3414,7 +3414,7 @@ local function left_behind(links, weak)
     return seen
   end
   local function anonymous(group)
-    return not group.owner or group.owner == '' or group.owner:find('^@') ~= nil
+    return not group.owner or group.owner == '' or group.owner:find('^@') ~= nil and not idx.files[group.file].bases[group.owner]
   end
   local function has_bases(group)
     return idx.files[group.file].bases[group.owner] ~= nil

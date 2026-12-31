@@ -547,8 +547,9 @@ leaves them alone and tells you how many.
   its own implementation: the body, not a prototype. Methods are matched by
   name only, overloads too; a field set in a subclass is not listed. For
   `obj.name` with an unknown `obj` the overrides of every candidate are. Types
-  of one name in the same file count as one. Bases outside the project
-  and anonymous classes in Java are not found.
+  of one name in the same file count as one, and the subtypes of a type leave
+  out the anonymous classes of Java, whose methods are listed for a method.
+  Bases outside the project are not found.
   Nor is a base class named through an alias made in the code (`using Al =
   Base;`, `typedef`, `type Al = Base`, `Al = Base`); an alias made in an
   import works. Nor one taken from a call (`require('./a').Base`) or, in

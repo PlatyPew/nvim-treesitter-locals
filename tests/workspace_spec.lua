@@ -1054,6 +1054,18 @@ local IMPORTS = {
     "R.java:0:13 R.java:1:6 R.java:2:22 R.java:2:34 R.java:2:43 R.java:2:52",
   },
   {
+    "java: a method of a class without a name is not that of another one in the file",
+    { ["A.java"] = "interface I { void go(); }\nclass A {\n  I a = new I() { public void go() { help(); this.help(); } void help() {} };\n  Object b = new Object() { void help() {} };\n}\n" },
+    "A.java", 2, 65, "rename",
+    "A.java:2:37 A.java:2:50 A.java:2:65",
+  },
+  {
+    "java: a method is renamed in the classes without a name that implement it",
+    { ["A.java"] = "interface I { void go(); }\nclass A {\n  I a = new I() { public void go() { help(); this.help(); } void help() {} };\n  Object b = new Object() { void help() {} };\n}\n" },
+    "A.java", 0, 19, "rename",
+    "A.java:0:19 A.java:2:30",
+  },
+  {
     "java: a private method is not what calls of a library method of its name in other files mean",
     {
       ["Registry.java"] = "import java.util.List;\npublic class Registry {\n  private List<String> names;\n  public void register(String n) { add(n); }\n  private void add(String n) { names().add(n); }\n}\n",

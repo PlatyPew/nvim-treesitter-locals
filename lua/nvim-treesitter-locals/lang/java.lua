@@ -17,6 +17,9 @@ local function context(node, source)
     if component or ptype:find('body$') then
       local owner = up:field('name')[1]
       rule.recv = owner and vim.treesitter.get_node_text(owner, source) or nil
+      if up:type() == 'object_creation_expression' then -- a class without a name
+        rule.recv = ('@%d:%d'):format(parent:start())
+      end
       rule.range = component and node or rule.range
       rule.virtual = component or nil
       break
