@@ -10,6 +10,7 @@ local locations = require('nvim-treesitter-locals.locations')
 local lookup = require('nvim-treesitter-locals.lookup')
 local rename_symbol = require('nvim-treesitter-locals.rename_symbol')
 local rename_module = require('nvim-treesitter-locals.rename_module')
+local hierarchy = require('nvim-treesitter-locals.hierarchy')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -280,14 +281,14 @@ local function item_origin(item)
 end
 
 handlers['textDocument/prepareCallHierarchy'] = function(bufnr, params, reply)
-  symbols.functions(bufnr, { params.position.line, params.position.character }, function(locs)
+  hierarchy.functions(bufnr, { params.position.line, params.position.character }, function(locs)
     reply(#locs > 0 and vim.tbl_map(call_item, locs) or nil)
   end)
 end
 
 handlers['callHierarchy/incomingCalls'] = function(_, params, reply)
   local bufnr, pos = item_origin(params.item)
-  symbols.incoming_calls(bufnr, pos, function(calls)
+  hierarchy.incoming_calls(bufnr, pos, function(calls)
     reply(vim.tbl_map(function(call)
       return { from = call_item(call.item), fromRanges = vim.tbl_map(range_of, call.ranges) }
     end, calls))
@@ -296,7 +297,7 @@ end
 
 handlers['callHierarchy/outgoingCalls'] = function(_, params, reply)
   local bufnr, pos = item_origin(params.item)
-  symbols.outgoing_calls(bufnr, pos, function(calls)
+  hierarchy.outgoing_calls(bufnr, pos, function(calls)
     reply(vim.tbl_map(function(call)
       return { to = call_item(call.item), fromRanges = vim.tbl_map(range_of, call.ranges) }
     end, calls))
@@ -317,7 +318,7 @@ local function type_item(loc)
 end
 
 handlers['textDocument/prepareTypeHierarchy'] = function(bufnr, params, reply)
-  symbols.types(bufnr, { params.position.line, params.position.character }, function(locs)
+  hierarchy.types(bufnr, { params.position.line, params.position.character }, function(locs)
     reply(#locs > 0 and vim.tbl_map(type_item, locs) or nil)
   end)
 end
@@ -325,7 +326,7 @@ end
 for _, kind in ipairs({ 'supertypes', 'subtypes' }) do
   handlers['typeHierarchy/' .. kind] = function(_, params, reply)
     local bufnr, pos = item_origin(params.item)
-    symbols[kind](bufnr, pos, function(locs)
+    hierarchy[kind](bufnr, pos, function(locs)
       reply(vim.tbl_map(type_item, locs))
     end)
   end

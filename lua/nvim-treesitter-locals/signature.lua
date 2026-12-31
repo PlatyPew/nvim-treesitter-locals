@@ -8,7 +8,7 @@ local locals = require('nvim-treesitter-locals.locals')
 local partial = require('nvim-treesitter-locals.partial')
 local locations = require('nvim-treesitter-locals.locations')
 local definition = require('nvim-treesitter-locals.definition')
-local symbols = require('nvim-treesitter-locals.symbols')
+local hierarchy = require('nvim-treesitter-locals.hierarchy')
 local langs = require('nvim-treesitter-locals.lang')
 
 local M = {}
@@ -468,7 +468,7 @@ function M.signature(bufnr, pos, cb)
       if best or not INHERITS[langs.group(analysis.lang)] then
         return construct(classes, done)
       end
-      symbols.bases(bufnr, class, function(bases)
+      hierarchy.bases(bufnr, class, function(bases)
         construct(vim.list_extend(bases, classes), done)
       end, analysis)
     end

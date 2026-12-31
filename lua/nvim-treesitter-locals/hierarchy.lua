@@ -1,0 +1,691 @@
+-- What is above and below the symbol under the cursor: the types a type is based on and those based on it,
+-- implementations, and the functions that call a function or are called by it.
+
+local locals = require('nvim-treesitter-locals.locals')
+local index = require('nvim-treesitter-locals.index')
+local langs = require('nvim-treesitter-locals.lang')
+local locations = require('nvim-treesitter-locals.locations')
+local places = require('nvim-treesitter-locals.places')
+local links = require('nvim-treesitter-locals.links')
+local lookup = require('nvim-treesitter-locals.lookup')
+local definition = require('nvim-treesitter-locals.definition')
+local rename_symbol = require('nvim-treesitter-locals.rename_symbol')
+
+local collect = locations.collect
+local is_class = locations.is_class
+local is_def = locations.is_def
+local is_exported = locations.is_exported
+local is_function = locations.is_function
+local origin = locations.origin
+local read_lines = locations.read_lines
+local real_def = locations.real_def
+local sorted = locations.sorted
+
+local defs_at = places.defs_at
+local entity = places.entity
+local home = places.home
+local pack_of = places.pack_of
+local reach = places.reach
+local source_of = places.source_of
+local traits_around = places.traits_around
+local type_places = places.type_places
+local types_of = places.types_of
+
+local meet = links.meet
+local root_of = links.root_of
+
+local body_of = lookup.body_of
+local linked = lookup.linked
+local split_defs = lookup.split_defs
+local with_aliases = lookup.with_aliases
+local with_index = lookup.with_index
+
+local definition = definition.definition
+
+local prepare_rename = rename_symbol.prepare_rename
+
+local M = {}
+
+--- Where types are declared.
+---@param idx tsl.Index
+---@param types table<tsl.Type, true>
+---@param file string listed first
+---@return tsl.Location[]
+local function declared(idx, types, file)
+  local out = {}
+  for type in pairs(types) do
+    local defs, decls = split_defs(vim.tbl_filter(function(loc) -- not its constructor
+      return not (loc.vis == 'member' and (is_function(loc.kind) or loc.kind == 'field'))
+    end, (defs_at(idx, { { file = type.file, name = type.name, loose = true } })))) -- (or a class in a class)
+    defs = #defs > 0 and defs or decls
+    if #defs == 0 and type.at then
+      defs = {
+        {
+          file = type.file,
+          row = type.at[1],
+          col = type.at[2],
+          end_col = type.at[3],
+          name = type.name,
+          kind = 'class',
+          vis = 'file',
+          def = true,
+        },
+      }
+    end
+    vim.list_extend(out, defs)
+  end
+  return sorted(out, file)
+end
+
+--- The `impl` blocks of traits (Rust).
+---@param idx tsl.Index
+---@param traits table<tsl.Type, true>
+---@param file string listed first
+---@return tsl.Location[]
+local function impls_of(idx, traits, file)
+  local out, _, resolve = {}, types_of(idx)
+  for path, entry in pairs(idx.files) do
+    for name, bases in pairs(entry.bases) do
+      for _, impl in ipairs(bases.impls or {}) do
+        local row, col = impl.scope[1], impl.scope[2]
+        out[#out + 1] = vim.iter(resolve(path, impl.trait)):any(function(trait)
+          return traits[trait]
+        end) and {
+          file = path,
+          row = row,
+          col = col,
+          end_col = col + #'impl',
+          name = name,
+          kind = 'class',
+          vis = 'file',
+          def = true,
+        } or nil
+      end
+    end
+  end
+  return sorted(out, file)
+end
+
+--- The types the name under `pos` stands for.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(types: table<tsl.Type, true>, idx?: tsl.Index)
+local function types_at(bufnr, pos, cb)
+  definition(bufnr, pos, function(defs)
+    local analysis = locals.get(bufnr)
+    if not analysis then
+      return cb({})
+    end
+    with_index(bufnr, analysis, function(idx)
+      local find, resolve = types_of(idx)
+      local occ, out = origin(bufnr, pos), {}
+      for _, def in ipairs(defs) do
+        local type = def.kind ~= 'field' and def.kind ~= 'parameter' and find(def.file, def.name)
+        out[type or 0] = type and true or nil
+      end
+      if #defs == 0 then -- `String` in `impl Trait for String`
+        local type = occ and find(index.path(bufnr), occ.sym.name)
+        out[type or 0] = type and true or nil
+      end
+      if next(out, next(out)) and occ and occ.sym.vis ~= 'member' then
+        -- C++ has a definition in every file with a class of that name: the one this file sees
+        local seen = {}
+        for _, type in ipairs(resolve(index.path(bufnr), occ.sym.name)) do
+          seen[type] = out[type]
+        end
+        out = next(seen) and seen or out
+      end
+      cb(out, idx)
+    end)
+  end, true)
+end
+
+--- The types under `pos`, or with `field` those they are directly linked to.
+---@param bufnr integer
+---@param pos integer[]
+---@param field? 'supers'|'subs'
+---@param cb fun(locs: tsl.Location[])
+local function hierarchy(bufnr, pos, field, cb)
+  types_at(bufnr, pos, function(types, idx)
+    local out = field and {} or types
+    for type in pairs(field and types or {}) do
+      out = vim.tbl_extend('force', out, type[field])
+    end
+    cb(idx and declared(idx, out, index.path(bufnr)) or {})
+  end)
+end
+
+--- The class, interface, trait or the like the name under `pos` stands for.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.types(bufnr, pos, cb)
+  hierarchy(bufnr, pos, nil, cb)
+end
+
+--- The types of the project that the one under `pos` is directly based on.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.supertypes(bufnr, pos, cb)
+  hierarchy(bufnr, pos, 'supers', cb)
+end
+
+--- The types that are directly based on the one under `pos`.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.subtypes(bufnr, pos, cb)
+  hierarchy(bufnr, pos, 'subs', cb)
+end
+
+--- How many parameters and results a method of Go has, as `2 1`, when `text` starts with the list of its
+--- parameters.
+---@param text string
+---@return string?
+local function arity(text)
+  local function size(list)
+    list = list:sub(2, -2):gsub('%b()', ''):gsub('%b{}', ''):gsub('%b[]', ''):gsub(',%s*$', '')
+    return list:find('%S') and select(2, list:gsub(',', '')) + 1 or 0
+  end
+  local params, rest = text:gsub('/%*.-%*/', ''):gsub('//[^\n]*', ''):match('^%s*(%b())[ \t]*(.*)')
+  if params then
+    local results = rest:match('^%b()')
+    return size(params) .. ' ' .. (results and size(results) or rest:find('^[^%s{;}]') and 1 or 0)
+  end
+end
+
+--- Add the methods of the interface at `place`, and of those it embeds, to `out`.
+---@param idx tsl.Index
+---@param place tsl.Place
+---@param out table<string, { home: string, count?: string }>
+---@param seen table<string, true>
+---@return boolean? whole false: it embeds something else than interfaces of the project; nil: it is no interface
+local function interface_methods(idx, place, out, seen)
+  local key = place.file .. '\0' .. place.name
+  if seen[key] then
+    return true
+  end
+  seen[key] = true
+  local text = table.concat(read_lines(place.file, nil, 0, 1e7), '\n')
+  local root = vim.treesitter.get_string_parser(text, idx.files[place.file].lang):parse()[1]:root()
+  local methods, embeds = pack_of(idx, place.file).interface(root, place.name, text)
+  if not methods then
+    return nil
+  end
+  for name, params in pairs(methods) do
+    out[name] = { home = home(idx, place.file), count = arity(params) }
+  end
+  for _, base in ipairs(embeds) do
+    local places = type_places(idx, place.file, base, {}) -- (one twice when a field there has its name)
+    if
+      #places == 0
+      or not vim.iter(places):all(function(at)
+        return interface_methods(idx, at, out, seen)
+      end)
+    then
+      return false
+    end
+  end
+  return true
+end
+
+---@class tsl.Holder a type and the definitions of one of its methods, none when that does not fit
+---@field file string
+---@field name string
+---@field abstract? boolean it is an interface
+---@field [integer] tsl.Location
+
+--- The types of Go that have the method `name`, their own or that of a type they embed.
+---@param idx tsl.Index
+---@param name string
+---@param want { home: string, count?: string }
+---@return table<string, tsl.Holder>
+local function holders(idx, name, want)
+  local links, id =
+    idx.links, table.concat({ name, want.count or '', is_exported(name) and '' or want.home }, '\0')
+  links.holders = links.holders or {}
+  if links.holders[id] then
+    return links.holders[id]
+  end
+  local out, list = {}, {}
+  links.holders[id] = out
+  local function add(file, owner)
+    local key = home(idx, file) .. '\0' .. owner
+    if not out[key] then
+      out[key] = { file = file, name = owner }
+      list[#list + 1] = out[key]
+      return out[key], true
+    end
+    return out[key], false
+  end
+  for path, syms in index.each(idx, name, true) do
+    local visible = pack_of(idx, path).interface
+      and (is_exported(name) or home(idx, path) == want.home)
+    local lines = visible and read_lines(path, nil, 0, 1e7)
+    for _, def in ipairs(lines and collect({}, path, nil, syms, is_def) or {}) do
+      if def.vis == 'member' and def.recv then
+        local type = add(path, def.recv) -- (a field hides the method of an embedded type)
+        type.abstract = type.abstract or def.decl
+        local head = vim.list_slice(lines, def.row + 1, (def.range and def.range[2] or def.row) + 1)
+        local count = arity(table.concat(head, '\n'):sub(def.end_col + 1))
+        if is_function(def.kind) and (not count or not want.count or count == want.count) then
+          type[#type + 1] = def
+        end
+      end
+    end
+  end
+  for _, type in ipairs(list) do -- (it grows meanwhile)
+    for path, syms in index.each(idx, #type > 0 and type.name or '') do
+      for _, ref in
+        ipairs(collect({}, path, nil, syms, function(occ)
+          return occ.embed ~= nil
+        end))
+      do
+        local as = ref.vis ~= 'member' and ref.name or ref.recv and ref.recv .. '.' .. ref.name -- (none in `a /* b */ .C`)
+        if
+          as
+          and vim.iter(type_places(idx, path, as, {})):any(function(place)
+            return home(idx, place.file) == home(idx, type.file)
+          end)
+        then
+          local outer, new = add(path, ref.occ.embed)
+          outer.abstract = outer.abstract or ref.decl
+          vim.list_extend(outer, new and type or {})
+        end
+      end
+    end
+  end
+  return out
+end
+
+--- What implements the interfaces at `places`, in a language whose types do not say so (Go): the types that
+--- have methods of all their names, or with `method` those methods.
+-- ponytail: names and numbers of parameters and results are compared, not their types, which nothing here knows.
+---@param idx tsl.Index
+---@param places tsl.Place[]
+---@param method string?
+---@param file string listed first
+---@return tsl.Location[]? locs nil: there is no interface at `places`
+local function implicit(idx, places, method, file)
+  local types, methods, any = {}, {}, false
+  for _, place in ipairs(places) do
+    local wanted, common = {}, nil
+    local whole = interface_methods(idx, place, wanted, {})
+    any = any or whole ~= nil
+    for name, want in pairs(whole and wanted or {}) do
+      local has = holders(idx, name, want)
+      common = common or vim.tbl_extend('force', {}, has)
+      for key in pairs(common) do
+        common[key] = has[key] and #has[key] > 0 and (name == method and has or common)[key] or nil
+      end
+    end
+    for _, type in pairs(common or {}) do
+      types[type] = not type.abstract or nil
+      for _, def in ipairs(type) do
+        methods[#methods + 1] = not def.decl and def or nil
+      end
+    end
+  end
+  return any and (method and sorted(methods, file) or declared(idx, types, file)) or nil
+end
+
+--- C++ methods without the prototypes of those that have a body too.
+-- ponytail: overloads are told apart by the number of parameters; of two with as many, one without a
+-- body goes missing.
+---@param locs tsl.Location[]
+---@return tsl.Location[]
+local function without_prototypes(locs)
+  local bodies = {}
+  local function key(loc)
+    local takes = require('nvim-treesitter-locals.signature').count_of(loc)
+    return root_of(loc.group).key .. (takes and takes.total .. tostring(takes.variadic) or '')
+  end
+  for _, loc in ipairs(locs) do
+    bodies[not loc.decl and key(loc) or 0] = true
+  end
+  return vim.tbl_filter(function(loc)
+    return not (loc.decl and bodies[key(loc)])
+  end, locs)
+end
+
+--- What implements the symbol under `pos`: the `impl` blocks of a trait, every subtype of another type, or
+--- the methods of that name in the subtypes of the one a method belongs to. Without any, the symbol itself where it has a body.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.implementation(bufnr, pos, cb)
+  linked(bufnr, pos, function(occ, analysis, locs, idx, links)
+    local file = index.path(bufnr)
+    local rust = analysis and analysis.lang == 'rust'
+    local function reply(found, all)
+      if #found > 0 then
+        return cb(found)
+      end
+      definition(bufnr, pos, function(defs)
+        local out = {}
+        for _, loc in ipairs(defs) do
+          if loc.occ and not loc.occ.imp and not loc.decl then -- (a module has no `occ`)
+            local bodies = all and all.files[loc.file] and body_of(all, loc, file) or {}
+            vim.list_extend(out, #bodies > 0 and bodies or { loc })
+          end
+        end
+        cb(sorted(out, file))
+      end, nil, true)
+    end
+    local function by_type()
+      types_at(bufnr, pos, function(types, all)
+        local out = {}
+        for type in pairs(types) do
+          reach(type, 'subs', out)
+        end
+        local impls = all and impls_of(all, types, file) or {}
+        reply(#impls > 0 and impls or all and declared(all, out, file) or {}, all)
+      end)
+    end
+    local function is_method(loc) -- Rust: or a type or constant
+      return real_def(loc)
+        and loc.vis == 'member'
+        and (rust or is_function(loc.kind))
+        and loc.recv ~= nil
+    end
+    local methods = vim.tbl_filter(is_method, locs or {})
+    if idx and pack_of(idx, file).interface then
+      local places = {}
+      for _, loc in ipairs(vim.tbl_filter(real_def, locs or {})) do
+        if loc.vis == 'member' and not (loc.decl and is_method(loc)) then
+          places = {} -- a field, or `x.name()` that may mean the method of any type
+          break
+        end
+        places[#places + 1] =
+          { file = loc.file, name = loc.vis == 'member' and loc.recv or loc.name }
+      end
+      local found = implicit(idx, places, #methods > 0 and occ.sym.name or nil, file)
+      if found then
+        return cb(found)
+      end
+    end
+    if not occ or not idx or not links or #methods == 0 then
+      return by_type()
+    end
+
+    local _, resolve = types_of(idx)
+    local targets, out = {}, {}
+    for _, loc in ipairs(methods) do
+      for _, type in ipairs(resolve(loc.file, loc.recv)) do
+        targets[type] = true
+      end
+    end
+    for _, group in pairs(links.groups) do
+      for _, loc in ipairs(group.member and not group.private and group.defs or {}) do
+        local supers = {}
+        if is_method(loc) and rust then
+          -- the traits of a type may have methods of one name: only the `impl` around it tells
+          supers = traits_around(idx, resolve, loc)
+        elseif is_method(loc) then
+          for _, type in ipairs(resolve(loc.file, loc.recv)) do
+            reach(type, 'supers', supers)
+          end
+        end
+        out[#out + 1] = meet(supers, targets) and loc or nil
+      end
+    end
+    if rust and #out == 0 then -- a trait in an inline module is a member of that
+      return by_type()
+    end
+    reply(sorted(links.pack.merge_exports and without_prototypes(out) or out, file))
+  end, true)
+end
+
+---@class tsl.Call
+---@field item tsl.Location the calling function (incoming) or the called one (outgoing)
+---@field ranges tsl.Location[] where the calls are
+
+--- Innermost function whose declaration covers `loc`, or a stand-in for the file itself.
+---@param funcs tsl.Location[]
+---@param loc tsl.Location
+---@return tsl.Location
+local function enclosing(funcs, loc)
+  local best, behind
+  for _, f in ipairs(funcs) do
+    local inside = f.range and f.range[1] <= loc.row and loc.row <= f.range[2]
+    if inside and f.row == loc.row and f.col > loc.col then
+      behind = (not behind or f.col < behind.col) and f or behind
+    elseif
+      inside
+      and not (f.row == loc.row and f.col == loc.col)
+      and (not best or f.range[1] >= best.range[1])
+    then
+      best = f
+    end
+  end
+  -- in front of the name (`Foo make()`, `A::A()`), or of a function handed over: `wrap(function f() {})`
+  -- ponytail: ranges are whole rows, so the second `Foo` in `Foo a() {} Foo b() {}` counts for `a`
+  best = best or behind
+  best = best
+    or {
+      name = vim.fs.basename(loc.file),
+      kind = 'file',
+      row = 0,
+      col = 0,
+      end_col = 0,
+      range = { 0, 0 },
+    }
+  return vim.tbl_extend('force', best, { file = loc.file, bufnr = loc.bufnr })
+end
+
+--- Whether the class used at `loc` is one an object is made of there: `new C(1)`, `C(1)` in Python and C++.
+-- ponytail: read from the line, so a `new` on the one before is missed, as is `C{1}` anywhere but behind `=`,
+-- `(` and `return`; the syntax tree tells, but incoming calls would have to parse every file.
+---@param loc tsl.Location
+---@param line string
+---@param lang string
+---@param fn tsl.Location the function around it
+---@return boolean
+local function creates(loc, line, lang, fn)
+  local before, after = line:sub(1, loc.col), line:sub(loc.end_col + 1):gsub('^%s*%b<>', '')
+  if before:find('%f[%w_]new%s+[%w_.:]*$') then
+    return not after:find('^%s*%.')
+      and not after:find('^%s*::')
+      and not (lang == 'java' and after:find('^%s*%['))
+  elseif lang ~= 'cpp' then
+    return lang == 'python' and after:find('^%s*%(') ~= nil
+  end
+  return after:find('^%s*%(') and not before:find('<%s*$') -- (`function<C(int)>`)
+    or after:find('^%s*{') and (before:find('[=(]%s*$') or before:find('%f[%w_]return%s+$')) ~= nil
+    -- `C c(1);`, which is the head of a function anywhere else
+    or fn.kind ~= 'file'
+      and (fn.row < loc.row or fn.row == loc.row and fn.col < loc.col)
+      and (';' .. before)
+        :gsub('%f[%w_]const%s+', '')
+        :gsub('%f[%w_]static%s+', '')
+        :find('[;{}]%s*[%w_:]*$') ~= nil
+      and after:find('^%s+[%w_]+%s*[({;]') ~= nil
+end
+
+-- Languages `creates` knows, by group or name.
+local CREATES = { cpp = true, ecma = true, java = true, python = true }
+
+--- Functions that use the symbol under `pos`, or make an object of that class, each with the places they do.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(calls: tsl.Call[])
+function M.incoming_calls(bufnr, pos, cb)
+  linked(bufnr, pos, function(_, analysis, locs, idx, links)
+    local calls, by_key, funcs, texts = {}, {}, {}, {}
+    local kinds = {}
+    for _, loc in ipairs(locs or {}) do
+      kinds[real_def(loc) and loc.kind or ''] = true
+    end
+    -- (`type A = ..; function A() {}`, `struct stat` and `stat()`: any use may be a call)
+    local class = (kinds.class or kinds.type) and not (kinds['function'] or kinds.method)
+    for _, loc in ipairs((with_aliases(locs or {}, idx, links, true))) do
+      if not loc.def and not loc.occ.imp and not loc.occ.range then
+        local entry = idx and idx.files[loc.file]
+        funcs[loc.file] = funcs[loc.file]
+          or entry and index.funcs_of(entry)
+          or index.funcs(analysis)
+        local from = enclosing(funcs[loc.file], loc)
+        local key = from.file .. ':' .. from.row .. ':' .. from.col
+        texts[loc.file] = texts[loc.file] or class and read_lines(loc.file, loc.bufnr, 0, 1e7) or {}
+        local lang = (entry or analysis).lang
+        local called = not class
+          or not (CREATES[lang] or CREATES[langs.group(lang)])
+          or creates(loc, texts[loc.file][loc.row + 1] or '', lang, from)
+        if called and not by_key[key] then
+          by_key[key] = { item = from, ranges = {} }
+          calls[#calls + 1] = by_key[key]
+        end
+        table.insert(called and by_key[key].ranges or {}, loc)
+      end
+    end
+    cb(calls)
+  end)
+end
+
+--- The classes the one defined at `loc` is based on.
+---@param bufnr integer buffer that selects the workspace
+---@param loc tsl.Location
+---@param cb fun(locs: tsl.Location[])
+---@param analysis tsl.Analysis that of the buffer
+function M.bases(bufnr, loc, cb, analysis)
+  with_index(bufnr, analysis, function(idx)
+    local out, entry = {}, idx.files[loc.file]
+    for _, base in ipairs(entry and entry.bases[loc.name] or {}) do
+      for _, def in ipairs((defs_at(idx, (entity(idx, loc.file, base))))) do
+        out[#out + 1] = source_of(idx, def)
+      end
+    end
+    cb(out)
+  end)
+end
+
+--- The functions the symbol under `pos` stands for: the constructor that starts there, else its definitions, or
+--- the class an object is made of there.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(locs: tsl.Location[])
+function M.functions(bufnr, pos, cb)
+  local occ, analysis = origin(bufnr, pos)
+  if occ and occ.range and not occ.def then
+    local loc = assert(prepare_rename(bufnr, pos))
+    loc.kind = 'method'
+    return cb({ loc })
+  end
+  local new = false
+  if occ and analysis and not occ.def then
+    local at = { file = '', row = occ.row, col = occ.col, end_col = occ.end_col }
+    new = creates(
+      at,
+      read_lines('', bufnr, occ.row, occ.row)[1] or '',
+      analysis.lang,
+      enclosing(index.funcs(analysis), at)
+    )
+  end
+  definition(bufnr, pos, function(locs)
+    cb(vim.tbl_filter(function(loc)
+      return is_function(loc.kind) or new and is_class(loc.kind)
+    end, locs))
+  end, true, true)
+end
+
+--- Functions used inside the function under `pos`, each with the places it is used.
+---@param bufnr integer
+---@param pos integer[]
+---@param cb fun(calls: tsl.Call[])
+function M.outgoing_calls(bufnr, pos, cb)
+  M.functions(bufnr, pos, function(defs)
+    local fn = vim.iter(defs):find(function(loc)
+      return loc.range ~= nil and is_function(loc.kind)
+    end)
+    if not fn then
+      return cb({})
+    end
+    -- the body has to be analysed in full, so the defining file is loaded
+    local buf = fn.bufnr or vim.fn.bufadd(fn.file)
+    vim.fn.bufload(buf)
+    local analysis = locals.get(buf)
+    if not analysis then
+      return cb({})
+    end
+
+    -- uses that are reached the same way have the same target
+    local by_way, order = {}, {}
+    for _, occ in ipairs(analysis.occs) do
+      local sym = occ.sym
+      local inside = occ.row >= fn.range[1] and occ.row <= fn.range[2]
+      if
+        inside
+        and not occ.def
+        and not occ.imp
+        and not occ.range
+        and (
+          is_function(sym.kind)
+          or is_class(sym.kind)
+          or sym.imports
+          or sym.vis == 'extern'
+          or sym.vis == 'member'
+        )
+      then
+        local way = table.concat({
+          sym.name,
+          sym.vis,
+          sym.ns or '',
+          occ.at or '',
+          occ.own or '',
+          occ.recv or '',
+          occ.deep and (analysis.lang == 'zig' and occ.row .. ':' .. occ.col or 'd') or '',
+          table.concat(occ.via or {}, ','),
+        }, '\0')
+        by_way[sym] = by_way[sym] or {}
+        if not by_way[sym][way] then
+          by_way[sym][way] = {}
+          order[#order + 1] = by_way[sym][way]
+        end
+        table.insert(
+          by_way[sym][way],
+          collect({}, fn.file, buf, { sym }, function(o)
+            return o == occ
+          end)[1]
+        )
+      end
+    end
+
+    local calls, by_target, pending = {}, {}, #order
+    if pending == 0 then
+      return cb(calls)
+    end
+    for _, uses in ipairs(order) do
+      definition(buf, { uses[1].row, uses[1].col }, function(targets)
+        local target = vim.iter(targets):find(function(loc)
+          return is_function(loc.kind) and not loc.weak -- one of several is no answer
+        end)
+        if not target and targets[1] and is_class(targets[1].kind) and not targets[1].weak then
+          uses = vim.tbl_filter(function(use)
+            return creates(
+              use,
+              read_lines(use.file, buf, use.row, use.row)[1] or '',
+              analysis.lang,
+              fn
+            )
+          end, uses)
+          target = uses[1] and targets[1]
+        end
+        if target then
+          local key = target.file .. ':' .. target.row .. ':' .. target.col
+          if not by_target[key] then
+            by_target[key] = { item = target, ranges = {} }
+            calls[#calls + 1] = by_target[key]
+          end
+          vim.list_extend(by_target[key].ranges, uses)
+        end
+        pending = pending - 1
+        if pending == 0 then
+          cb(calls)
+        end
+      end, true, true)
+    end
+  end)
+end
+
+return M
