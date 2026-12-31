@@ -255,26 +255,29 @@ vim.treesitter.query.add_directive('use-path!', function(match, _, source, pred,
   metadata[pred[2]] = { text = path:find('^%u') and 'self::' .. path or path }
 end, { force = true })
 
--- What may stand in a macro call for its content to be read as items, and those with a body of items.
+-- What may stand in a macro call for its content to be read as items.
 local ITEMS = langs.set(
   'associated_type attribute_item block_comment const_item empty_statement enum_item extern_crate_declaration foreign_mod_item function_item'
     .. ' function_signature_item impl_item inner_attribute_item line_comment macro_definition macro_invocation mod_item static_item struct_item trait_item'
     .. ' type_item union_item use_declaration'
 )
-local BODIES = langs.set('foreign_mod_item impl_item mod_item trait_item')
 
---- The braces, not empty, of the macro calls that stand in `list` or in the body of an item there.
----@param list TSNode
----@param out TSNode[]
+--- The braces, not empty, of the macro calls that stand in a file or in the body of an item. Found by the text:
+--- to go through all nodes takes long in a file with thousands of comments.
+---@param root TSNode
+---@param code string
 ---@return TSNode[]
-local function item_calls(list, out)
-  for child in list:iter_children() do
-    local ctype = child:type()
-    local body = BODIES[ctype] and child:field('body')[1]
-    local args = ctype == 'macro_invocation' and child:child(child:child_count() - 1)
-    if body then
-      item_calls(body, out)
-    elseif args and args:type() == 'token_tree' and args:child(0):type() == '{' and args:child_count() > 2 then
+local function item_calls(root, code)
+  local out, row, line = {}, 0, 1
+  for at in code:gmatch('!%s*(){') do
+    local above = code:sub(line, at):match('^.*\n')
+    if above then
+      row, line = row + select(2, above:gsub('\n', '')), line + #above
+    end
+    local args = root:named_descendant_for_range(row, at - line, row, at - line + 1)
+    local call = args and args:type() == 'token_tree' and args:child_count() > 2 and args:parent()
+    local list = call and call:type() == 'macro_invocation' and call:parent()
+    if list and (list:type() == 'declaration_list' or list:equal(root)) then
       out[#out + 1] = args
     end
   end
@@ -317,7 +320,7 @@ local function open_calls(own, text)
   while more do -- once more for a call in a call
     local parts, done, tree = {}, 0, root:tree()
     more = false
-    for _, args in ipairs(item_calls(root, {})) do
+    for _, args in ipairs(item_calls(root, code)) do
       local row, col, from, end_row, end_col, to = args:range(true)
       local close = code:find('^[ \t]', from) and from + 1 or code:match('^%s-()[ \t]', from + 2)
       local inside = code:sub(from + 2, to - 1)
