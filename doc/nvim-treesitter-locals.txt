@@ -129,13 +129,16 @@ uses are faded with |TSUnused|. There are no diagnostics, signs or messages.
   can see; names that start with `_`; variables that are only assigned again;
   names that also stand in a string of the same scope, or in code the parser
   cannot read; a file or function that calls `eval`, `locals` and the like.
-- C and C++: nothing in a function that uses a macro of another file, which
-  may use any variable. In C++ only numbers and pointers.
+- C and C++: nothing in a function that uses a macro of another file or has an
+  `#include` in it, which may use any variable. In C++ only numbers and
+  pointers.
 - Go: imports of the standard library and those with a name of their own.
 - Python: `from a import b` at the top of a file is faded with `cross_file`
-  only, when no other file of the project takes `b` from this one.
+  only. With that, neither it nor `import b` is faded when another file of the
+  project may take `b` from this one.
 - Rust: not a variable that holds what a call returns, which may be a guard,
-  nor an import that may be a trait.
+  nor an import that may be a trait or stands in a file that calls a macro
+  which is neither its own nor a common one of the standard library.
 
 With |vim.pack| and no other plugin, parsers included: >lua
     vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })

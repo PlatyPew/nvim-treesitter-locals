@@ -4483,3 +4483,24 @@ describe('imports', function()
     end
   end)
 end)
+
+it('fades no import of a Python file that another one takes from it', function()
+  project({
+    ['compat.py'] = 'import json\nimport sys\nimport re\nimport local\nfrom m import one, two',
+    ['a.py'] = 'import re, typing\nfrom compat import json, one\nre.sub, typing.two',
+    ['b.py'] = 'import compat as c\nc.sys',
+    ['local.py'] = 'register()',
+  })
+  local buf, unused = open('compat.py'), require('nvim-treesitter-locals.unused')
+  unused.enable(buf)
+  local faded
+  vim.wait(3000, function()
+    faded = vim.tbl_map(function(mark)
+      return mark[2] .. ':' .. mark[3]
+    end, vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace('nvim-treesitter-locals-unused'), 0, -1, {}))
+    return #faded > 0
+  end, 20)
+  unused.disable(buf)
+  assert.same({ '2:7', '4:19' }, faded)
+  vim.cmd('silent! %bwipeout!')
+end)

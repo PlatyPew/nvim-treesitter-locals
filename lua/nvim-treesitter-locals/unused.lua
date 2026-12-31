@@ -49,8 +49,14 @@ local GO = set(
 )
 -- Modules of Rust without public traits: an unnamed trait may still be used, through its methods.
 local NO_TRAITS = set('collections sync path rc cell time thread')
+-- Macros of Rust known to use nothing but what they are given.
+local STD_MACROS = set(
+  'assert assert_eq assert_ne cfg concat dbg debug_assert debug_assert_eq debug_assert_ne env eprint eprintln format'
+    .. ' format_args include_bytes include_str matches panic print println thread_local todo unimplemented unreachable vec write'
+    .. ' writeln'
+)
 
----@alias tsl.UnusedName { row: integer, col: integer, end_col: integer, name: string, import: boolean, doubt?: boolean }
+---@alias tsl.UnusedName { row: integer, col: integer, end_col: integer, name: string, import: boolean, doubt?: 'item'|'module' }
 
 local function has_child(node, types)
   for child in node:iter_children() do
@@ -93,6 +99,12 @@ local function declaration(node, lang, source)
   then
     return nil
   end
+  while lang == 'lua' and before and before:type() == 'comment' do
+    if get_text(before, source):find('@class') then
+      return nil -- it is there for the type
+    end
+    before = before:prev_named_sibling()
+  end
   -- an object may be there for its destructor: what a call gives (Rust), a class (C++)
   local value = decl:field('value')[1]
   if lang == 'rust' and value and CALL[value:type()] then
@@ -118,7 +130,7 @@ end
 
 --- The statement of an import that is there for its name only.
 ---@return TSNode?
----@return boolean? doubt other files may take the name from this one
+---@return string? doubt other files may take the name from this one (see tsl.UnusedName)
 local function import_statement(node, name, lang, source, path)
   local stmt, inner = node:parent(), node
   while stmt and not IMPORT[stmt:type()] do
@@ -138,12 +150,14 @@ local function import_statement(node, name, lang, source, path)
     local top = around:type() == 'module' or around:type() == 'block' and around:parent():type() == 'function_definition'
     local module = from and get_text(from, source)
     local package = not from and inner:type() == 'dotted_name' and inner:named_child_count() > 1
-    -- `from . import signals`: a file, which may be there for what it does
-    local file = module and (module:find('^%.+$') or path:find('/' .. module:gsub('%.', '/') .. '/', 1, true))
-    if not top or file or package or name == 'readline' or path:find('__init__%.py$') or path:find('%.pyi$') then
+    -- `from . import signals`: a file, which may be there for what it does; `from ._impl import api` makes it public
+    local file = module and (module:find('^%.+$') or module:find('%f[%w_]_') or path:find('/' .. module:gsub('%.', '/') .. '/', 1, true))
+      or not module and vim.uv.fs_stat(vim.fs.dirname(path) .. '/' .. name .. '.py')
+    -- (the tests of pytest see what conftest.py imports)
+    if not top or file or package or name == 'readline' or path:find('__init__%.py$') or path:find('conftest%.py$') or path:find('%.pyi$') then
       return nil
     end
-    return stmt, module ~= nil and around:type() == 'module'
+    return stmt, around:type() == 'module' and (module and 'item' or 'module') or nil
   elseif ECMA[lang] and JSX[name] then
     return nil
   elseif lang == 'rust' then
@@ -165,7 +179,7 @@ end
 ---@param root TSNode the tree it was made from
 ---@param lines string[]
 ---@param path string
----@return tsl.UnusedName[] doubt: unless another file imports it from this one (Python)
+---@return tsl.UnusedName[] doubt: unless another file takes this item or module from this one (Python)
 function M.find(analysis, root, lines, path)
   local lang = analysis.lang
   local source = table.concat(lines, '\n') .. '\n'
@@ -223,17 +237,22 @@ function M.find(analysis, root, lines, path)
   end
 
   -- every place their words stand in, once through the text
-  local dynamic, macro = {}, false
+  local dynamic, macro, foreign = {}, false, false
   local cpp = C[lang]
   local macros = {} -- those of the file
-  for name in cpp and source:gmatch('#%s*define%s+([%w_]+)') or function() end do
+  for name in source:gmatch(cpp and '#%s*define%s+([%w_]+)' or 'macro_rules!%s*([%w_]+)') do
     macros[name] = true
   end
   for i, line in ipairs(lines) do
     macro = cpp and (line:find('^%s*#') ~= nil or macro and lines[i - 1]:find('\\%s*$') ~= nil)
     for col, word, stop in line:gmatch('()([%a_\128-\255][%w_\128-\255]*)()') do
+      if lang == 'rust' and line:find('^!%s*[%(%[{]', stop) and not macros[word] and not STD_MACROS[word] then
+        foreign = true -- a macro of another file: may name what is imported here
+      end
       if cpp and word:find('^%u[%u%d_]+$') and not macros[word] and line:find('^%s*[(;]', stop) then
         dynamic[#dynamic + 1] = { i - 1, col - 1 } -- a macro of another file: may use `ret`
+      elseif cpp and word == 'include' and macro then
+        dynamic[#dynamic + 1] = { i - 1, col - 1 } -- so may code that is included in a function
       elseif words[word] then
         table.insert(words[word], { i - 1, col - 1, macro })
       elseif DYNAMIC[word] and line:find('^%s*%(', stop) then
@@ -254,6 +273,9 @@ function M.find(analysis, root, lines, path)
     end
     local occ = analysis:at(row, col)
     local other = occ and occ.sym ~= item.sym and not occ.lex and occ.sym.vis
+    if other == 'local' and item.import and lang == 'python' then
+      return true -- a parameter of a test may ask pytest for what is imported
+    end
     if other == 'member' or other == 'local' or other == 'file' and lang == 'lua' then
       local node = (lang == 'rust' or item.import) and root:named_descendant_for_range(row, col, row, col + #item.name) or nil
       while node do
@@ -272,7 +294,7 @@ function M.find(analysis, root, lines, path)
   end
   local out = {}
   for _, item in ipairs(found) do
-    local used = vim.iter(dynamic):any(function(at)
+    local used = foreign and item.import or vim.iter(dynamic):any(function(at)
       return within(at[1], at[2], item.range)
     end) or vim.iter(words[item.name]):any(function(at)
       return uses(item, at)
@@ -296,12 +318,28 @@ end
 
 --- Whether another file of the project may take `name` from the Python file `path`.
 local function reexported(idx, path, name)
-  local module, by_path = index.module_name(path), idx.names[name] or {}
+  local module, package = index.module_name(path), vim.fs.basename(vim.fs.dirname(path))
   for other, entry in pairs(idx.files) do
     for _, import in ipairs(other ~= path and entry.lang == 'python' and entry.imports or {}) do
-      local known = import.path:match('[^.]*$') == module or (import.item or import.name) == module
-      if known and (by_path[other] or not import.name) then -- (`from m import *`)
-        return true
+      if import.path:match('[^.]*$') == module and (not import.name or (import.item or import.name) == name) then
+        return true -- (`from m import *` has no name)
+      end
+    end
+  end
+  for other, syms in index.each(idx, name) do
+    local imports = other ~= path and idx.files[other].lang == 'python' and idx.files[other].imports
+    for _, sym in ipairs(imports and syms or {}) do
+      for _, ref in ipairs(sym.vis == 'member' and sym.refs or {}) do -- `m.name`, `package.name`
+        local from = { ref.recv }
+        for _, n in ipairs(ref.via or {}) do
+          vim.list_extend(from, { imports[n].path, imports[n].item or imports[n].name })
+        end
+        for _, at in ipairs(from) do
+          at = at:match('[^.]*$')
+          if at == module or at == package then
+            return true
+          end
+        end
       end
     end
   end
@@ -353,7 +391,7 @@ local function show(bufnr, tick, path, found)
       state[bufnr].tick = nil -- again, when that is over
     elseif api.nvim_buf_get_changedtick(bufnr) == tick then
       draw(bufnr, vim.tbl_filter(function(item)
-        return not item.doubt or not used(item.name)
+        return not item.doubt or not used(item)
       end, found))
     end
   end
@@ -361,13 +399,13 @@ local function show(bufnr, tick, path, found)
     return item.doubt
   end) and index.root(bufnr)
   if not root then
-    return draw_but(function()
-      return true
+    return draw_but(function(item)
+      return item.doubt == 'item'
     end)
   end
   index.update(root, function(idx)
-    draw_but(function(name)
-      return reexported(idx, path, name)
+    draw_but(function(item)
+      return reexported(idx, path, item.name)
     end)
   end, nil, nil, true)
 end
