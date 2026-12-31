@@ -100,6 +100,15 @@ local IMPORTS = {
     "a.py:1:23",
   },
   {
+    "python: an attribute set through a variable leads to the one the class defines",
+    {
+      ["a.py"] = "class Conf:\n    def __init__(self):\n        self.debug = False\n",
+      ["b.py"] = "def f(c):\n    c.debug = True\n",
+    },
+    "b.py", 1, 6, "definition",
+    "a.py:2:13",
+  },
+  {
     "python: an import is a usage, even the only one, and a definition is not",
     {
       ["a.py"] = "def f(): pass\n",

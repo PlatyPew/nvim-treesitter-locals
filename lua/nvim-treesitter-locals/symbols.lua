@@ -2465,10 +2465,22 @@ function M.definition(bufnr, pos, cb, class, all, known)
   if not pos.name then
     at, count = construction(bufnr, pos, known)
   end
-  linked(bufnr, at or pos, function(occ, analysis, locs, idx)
+  linked(bufnr, at or pos, function(occ, analysis, locs, idx, links)
     locs = fitting(idx, bufnr, occ, locs, pos.file)
     local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
     local file = pos.file or index.path(bufnr)
+    if occ and idx and analysis.lang == 'python' and #defs > 0 and vim.iter(defs):all(function(loc)
+      return loc.occ.loose
+    end) then -- `c.debug = True` on something of unknown type: what the one class that has it defines
+      local real, of = {}, {}
+      for _, group in pairs(links.groups) do
+        if group.member and not group.loose then
+          of[root_of(group)] = true
+          vim.list_extend(real, group.defs)
+        end
+      end
+      defs = vim.tbl_count(of) == 1 and real or defs
+    end
     defs, decls = nearest(idx, file, occ and occ.sym, locs, defs), nearest(idx, file, occ and occ.sym, locs, decls)
     if not occ then
       return imported_file(bufnr, analysis, pos, cb)
