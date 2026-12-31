@@ -3830,7 +3830,10 @@ function M.type_definition(bufnr, pos, cb)
       if not at then
         return {}
       end
-      local sym, object = at.sym, at.sym.vis == 'member' and not at.def and typed.object(node)
+      local sym, object, element = at.sym, nil, nil
+      if sym.vis == 'member' and not at.def then
+        object, element = typed.object(node)
+      end
 
       --- In Rust `x.pet` is the field and `x.pet()` the method, where a type has both.
       local function fitting(defs)
@@ -3850,8 +3853,8 @@ function M.type_definition(bufnr, pos, cb)
         return #fit > 0 and fit or defs
       end
 
-      local members = {}
-      for _, type in ipairs(object and of(src, object) or {}) do
+      local members, holds = {}, object and of(src, object) or {}
+      for _, type in ipairs(not (element and #holds > 1) and holds or {}) do -- (`m[k].x`: of the key or the value)
         local found = {}
         for _, place in ipairs((M.lineage(idx, type.file, type.name, idx.files[type.file].bases))) do
           found = #found > 0 and found or defs_at(idx, { { file = place.file, name = sym.name, owner = place.name } })
@@ -3864,7 +3867,8 @@ function M.type_definition(bufnr, pos, cb)
       if #members > 0 then
         return members
       end
-      local unknown = sym.vis == 'member' and not at.def and at.at == 'val' and not at.self -- `a[1].name`, `.name`
+      local unknown = sym.vis == 'member' and not at.def and at.at == 'val' and not at.self -- `f()().name`, `.name`
+        and node:parent():type() ~= 'field_initializer' -- (`A() : name(1) {}`)
       if (object or unknown) and at.at ~= 'own' and at.at ~= 'name' and at.at ~= 'imp' then
         return {}
       end

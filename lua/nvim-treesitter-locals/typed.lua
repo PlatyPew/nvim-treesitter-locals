@@ -200,27 +200,37 @@ function M.made(node, source)
   return {}
 end
 
--- What stands around the object, or makes it, by the field of what is inside ('': the first child).
+-- What stands around the object, or gives it, by the field of what is inside, or its place among the children.
 local AROUND = {
-  call_expression = 'function', call = 'function', method_invocation = 'name', object_creation_expression = 'type',
-  new_expression = 'constructor', try_expression = '', await_expression = '', non_null_expression = '',
+  call_expression = 'function', call = 'function', method_invocation = 'name', new_expression = 'constructor',
+  cast_expression = 'type', type_assertion_expression = 'type', type_descriptor = 'type', as_expression = -1, scoped_type_identifier = -1,
 }
+for wrap in pairs(set('try_expression await_expression non_null_expression parenthesized_expression pointer_expression'
+  .. ' unary_expression index_expression subscript_expression subscript array_access await')) do
+  AROUND[wrap] = 0
+end
 
 --- The name of the object in front of the member name `node`: `a` or `b` for the `c` of `a.c` or `a.b.c`, or
---- of the function that gives it: `f` for the `c` of `f().c`.
+--- of the function or list that gives it: `f` for the `c` of `f().c` or `f[1].c`.
 ---@param node TSNode
 ---@return TSNode?
+---@return boolean? element it is one of what that name holds: `f[1].c`
 function M.object(node)
-  local parent = node:parent()
+  local parent, element = node:parent(), false
   for _, field in ipairs(parent and { 'object', 'value', 'argument', 'operand' } or {}) do
     local object = parent:field(field)[1]
     while object and not object:equal(node) do
       if object:named_child_count() == 0 then
-        return object
+        return object, element
       end
       local otype = object:type()
-      local inside = QUALIFIED[otype] or AROUND[otype]
-      object = inside == '' and object:named_child(0) or inside and object:field(inside)[1] or object:field('field')[1]
+      local inside = AROUND[otype] or QUALIFIED[otype] or MAKES[otype]
+      element = element or otype:find('^index') ~= nil or otype:find('^subscript') ~= nil or otype == 'array_access'
+      if type(inside) == 'number' then
+        object = object:named_child(inside % object:named_child_count())
+      else
+        object = inside and object:field(inside)[1] or object:field('field')[1]
+      end
     end
   end
 end

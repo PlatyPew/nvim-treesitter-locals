@@ -2492,9 +2492,10 @@ describe('imports', function()
       ['v.|best'] = 'user.hpp:1:6', [') |e;'] = '', ['Box |box'] = 'user.hpp:4:15', ['; |g;'] = '' } },
     go = { { ['go.mod'] = 'module x\n', ['pets/pets.go'] = 'package pets\ntype Pet struct{ Owner *Person }\ntype Person struct{}\n', ['b.go'] = 'package main\nimport "x/pets"\ntype User struct{ Pet pets.Pet }\n',
       ['a.go'] = 'package main\nimport "x/pets"\nvar all map[string][]*User\nfunc get() (*User, error) { return nil, nil }\nfunc f(p *pets.Pet, u User) {\n'
-        .. '  a, b := &User{}, pets.Pet{}\n  c, err := get()\n  d := a\n  use(a, b, c, d, err, p, all, u.Pet, u.Pet.Owner)\n}\n' }, 'a.go', {
+        .. '  a, b := &User{}, pets.Pet{}\n  c, err := get()\n  d := a\n  use(a, b, c, d, err, p, all, u.Pet, u.Pet.Owner)\n  all["a"][0].Pet.F(k["a"].Pet, (*p).Owner, x.(User).Pet)\n}\nvar k map[pets.Pet]User\n' }, 'a.go', {
       ['use(|a'] = 'b.go:2:5', [', |b,'] = 'pets.go:1:5', [', |c,'] = '', [', |d,'] = 'b.go:2:5', [', |p,'] = 'pets.go:1:5', [', |all,'] = 'b.go:2:5',
-      ['= |get'] = 'b.go:2:5', ['u.|Pet,'] = 'pets.go:1:5', ['Pet.|Owner'] = 'pets.go:2:5', ['&|User'] = 'b.go:2:5' } },
+      ['= |get'] = 'b.go:2:5', ['u.|Pet,'] = 'pets.go:1:5', ['Pet.|Owner'] = 'pets.go:2:5', ['[0].|Pet'] = 'pets.go:1:5', ['k["a"].|Pet'] = '', ['(*p).|Owner'] = 'pets.go:2:5', ['x.(User).|Pet'] = 'pets.go:1:5',
+      ['&|User'] = 'b.go:2:5' } },
     java = { { ['m/User.java'] = 'package m;\npublic class User { public Pet pet; }\n', ['m/Pet.java'] = 'package m;\npublic class Pet {}\n',
       ['A.java'] = 'import m.User;\nimport m.Pet;\nimport java.util.*;\nclass A {\n  private Map<String, List<User>> all; Pet[] pets;\n  Optional<User> find(User u, Pet... rest) {\n'
         .. '    var a = new User(); var b = find(a); String s;\n    use(all, a, b, s, rest, u.pet, this.pets);\n    return find(a);\n  }\n}\n' }, 'A.java', {
