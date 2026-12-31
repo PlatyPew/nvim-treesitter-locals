@@ -540,6 +540,21 @@ local IMPORTS = {
     "log.ts:1:11",
   },
   {
+    "typescript: a function with overloads leads to its body under another name too",
+    { ["fmt.ts"] = "export function ov(a: string): string;\nexport function ov(a: any): any { return a }\nexport { ov as again };\n" },
+    "fmt.ts", 2, 15, "implementation",
+    "fmt.ts:1:16",
+  },
+  {
+    "typescript: overloads without a body are all found under another name",
+    {
+      ["fmt.d.ts"] = "export function ov(a: string): string;\nexport function ov(a: number): number;\nexport { ov as again };\n",
+      ["use.ts"] = "import { again } from './fmt';\nagain(1);\n",
+    },
+    "use.ts", 1, 0, "definition",
+    "fmt.d.ts:0:16 fmt.d.ts:1:16",
+  },
+  {
     "python: an import under another name is not the attribute of its name",
     {
       ["m.py"] = "class Opts:\n    level = 1\nlevel = 2\n",

@@ -1670,15 +1670,24 @@ end
 ---@param loc tsl.Location
 ---@return tsl.Location
 ---@return tsl.Location[] way all it leads through, `loc` first
+---@return tsl.Location[] all with the other overloads, when it is a function without a body
 local function source_of(idx, loc)
-  local at, seen, way = nil, {}, {}
+  local at, seen, way, all = nil, {}, {}, { loc }
+  --- Go on to the first with a body.
+  local function step(locs)
+    local whole = vim.tbl_filter(function(found)
+      return not found.decl
+    end, locs)
+    all = #whole > 0 and { whole[1] } or #locs > 0 and locs or all
+    return all[1]
+  end
   while loc ~= at and not seen[loc.file .. '\0' .. loc.name] do
     at, way[#way + 1] = loc, loc
     seen[at.file .. '\0' .. at.name] = true
     local exported, own = at.sym and at.sym.ns == 'module', true
     for i, other in ipairs(exported and idx.files[at.file].imports or {}) do
       own = own and other.as ~= at.name
-      loc = other.as == at.name and follow(idx, at.file, i)[1] or loc
+      loc = other.as == at.name and step(follow(idx, at.file, i)) or loc
     end
     -- ponytail: read from the text, when both names are on one line
     local line = exported and own and M.read_lines(at.file, at.bufnr, at.row, at.row)[1] or ''
@@ -1686,11 +1695,11 @@ local function source_of(idx, loc)
     for _, sym in ipairs(name and index.at(idx, at.file, name) or {}) do
       if sym.ns ~= 'module' and sym.vis ~= 'member' and sym.defs[1] then
         local i = sym.defs[1].imp
-        loc = i and follow(idx, at.file, i)[1] or collect({}, at.file, at.bufnr, { sym }, is_def)[1]
+        loc = step(i and follow(idx, at.file, i) or collect({}, at.file, at.bufnr, { sym }, is_def))
       end
     end
   end
-  return loc, way
+  return loc, way, all
 end
 
 --- The file of the import whose module path is under `pos`.
@@ -1992,15 +2001,17 @@ function M.definition(bufnr, pos, cb, class, all, known)
         return loc.vis == 'member' and loc.recv ~= nil and is_function(loc.kind) and loc.group.decl
       end, decls))
     end
-    for n, loc in ipairs(idx and defs or {}) do
-      defs[n] = source_of(idx, loc)
+    local sources = {}
+    for _, loc in ipairs(idx and defs or {}) do
+      vim.list_extend(sources, (select(3, source_of(idx, loc))))
       local on = occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col
       local bodies = on and body_of(idx, loc, file) or {}
       if #bodies > 0 then
-        defs = bodies
+        sources = bodies
         break
       end
     end
+    defs = idx and sorted(sources, file) or defs
     if occ.range and not occ.def and not occ.kind and not class then -- the name of a Java constructor
       return cb(vim.tbl_filter(function(loc)
         return loc.file == file and loc.row == occ.row and loc.col == occ.col
