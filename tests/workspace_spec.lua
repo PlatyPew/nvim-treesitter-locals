@@ -2239,7 +2239,7 @@ describe('imports', function()
       ['sq/sq.go'] = 'package sq\ntype base struct{}\nfunc (base) Name() string { return "" }\n'
         .. 'type Sq struct{ *base }\nfunc (s *Sq) Area(a int, f func(x, y int)) int { return 1 }\n'
         .. 'type Tri struct{ base }\nfunc (t Tri) Area(a int) int { return 1 }\n'
-        .. 'type Half struct{}\nfunc (h Half) Area(a, b int) int { return 1 }\n',
+        .. 'type Half struct{}\nfunc (h Half) Area(a, b int) int { return 1 }\ntype Odd struct { *shape /* x */ .Sq }\n',
       ['main.go'] = 'package main\nimport (\n\t"ex.com/m/shape"\n\t"ex.com/m/sq"\n)\nvar s shape.Shape\ntype Big struct{ sq.Sq }\n'
         .. 'func f(t sq.Tri) { t.Area(1) }\n',
     })

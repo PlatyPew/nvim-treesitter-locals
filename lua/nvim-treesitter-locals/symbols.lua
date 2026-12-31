@@ -3227,8 +3227,8 @@ local function holders(idx, name, want)
       for _, ref in ipairs(collect({}, path, nil, syms, function(occ)
         return occ.embed ~= nil
       end)) do
-        local as = ref.vis == 'member' and ref.recv .. '.' .. ref.name or ref.name
-        if vim.iter(type_places(idx, path, as, {})):any(function(place)
+        local as = ref.vis ~= 'member' and ref.name or ref.recv and ref.recv .. '.' .. ref.name -- (none in `a /* b */ .C`)
+        if as and vim.iter(type_places(idx, path, as, {})):any(function(place)
           return home(idx, place.file) == home(idx, type.file)
         end) then
           local outer, new = add(path, ref.occ.embed)
