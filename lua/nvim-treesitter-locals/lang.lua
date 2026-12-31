@@ -231,7 +231,8 @@ function M.query(lang, field)
 end
 
 --- The locals query of a language: the installed one, else the plugin's own, because a bare parser
---- (bundled with Neovim, or downloaded by parsers.lua) comes without one. The plugin's are deliberately not in a `queries/` directory, where they could come before an installed one on the
+--- (bundled with Neovim, or downloaded by parsers.lua) comes without one. The plugin's are
+--- deliberately not in a `queries/` directory, where they could come before an installed one on the
 --- runtimepath.
 ---@param lang string
 ---@return vim.treesitter.Query?
