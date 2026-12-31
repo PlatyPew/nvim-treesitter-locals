@@ -1756,7 +1756,8 @@ local function resolve(index, from, import_path)
     end
     local name = import_path:match('^@[^/]+/[^/]+') or import_path:match('^[^/]+') or ''
     local json, dir = package_of(index, here, name)
-    local starts = { import_path:sub(#name + 2) }
+    local part = import_path:sub(#name + 2)
+    local starts = { part, 'src/' .. part }
     if json and name == import_path then
       starts = { json.source or 0, json.types or 0, json.module or 0, json.main or 0, 'index', 'src/index' }
     end

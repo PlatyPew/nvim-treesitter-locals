@@ -522,8 +522,8 @@ leaves them alone and tells you how many.
   The name of a package of the project leads to what `exports` in its
   package.json gives that is there (under any condition), else to its `source`,
   `types`, `module` or `main`, else to `index` or `src/index`, and
-  `package/a` to what `exports` gives for it, else to `a` in the package. When
-  a file moves, imports by such a name are left alone.
+  `package/a` to what `exports` gives for it, else to `a` or `src/a` in the
+  package. When a file moves, imports by such a name are left alone.
 - In Zig, `@import("name")` leads to the file that `build.zig` gives as the
   `root_source_file` in `addModule("name", ...)`, or as one called `name.zig`.
 - The importers of a file are the imports that certainly lead to it. Left out
