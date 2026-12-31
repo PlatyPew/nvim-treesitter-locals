@@ -407,6 +407,14 @@ function recv_of(tbl, source)
   end
 end
 
+--- Owner of the list a value is put into; lists that locals of the same name stand for are not the same one.
+---@param at? integer byte where the local is known
+local function listed(list, source, at)
+  local owner = recv_of(list, source) or ''
+  local binding = list:type() == 'identifier' and owner == get_text(list, source) and find(owner, at or start_of(list))
+  return binding and owner .. '@' .. binding.s or owner
+end
+
 --- Where a value without a name stands: the function it is given to and as which argument, the one that returns it, or
 --- the owner of the list it is in. Tables that stand in the same place have the same keys.
 local function place(node, source)
@@ -416,7 +424,9 @@ local function place(node, source)
   end
   local ptype = parent and parent:type()
   if ptype == 'field' then
-    return (made(parent:parent(), source):gsub('^@', ''))
+    local ctor = parent:parent()
+    local var, stmt = target(ctor:type() == 'table_constructor' and ctor or node)
+    return var and listed(var, source, end_of(stmt)) or (made(ctor, source):gsub('^@', ''))
   elseif ptype == 'arguments' then
     local i = 1
     while not parent:named_child(i - 1):equal(node) do
@@ -424,14 +434,17 @@ local function place(node, source)
     end
     local name = parent:parent():field('name')[1]
     name = name and (name:field('field')[1] or name:field('method')[1] or name:type() == 'identifier' and name)
-    return (name and get_text(name, source) or '') .. '#' .. i
+    name = name and get_text(name, source) or ''
+    return name == 'insert' and i > 1 and listed(parent:named_child(0), source) or name .. '#' .. i
   elseif ptype == 'expression_list' and parent:parent():type() == 'return_statement' then
     local fn = enclosing(parent)
     local name = fn and (fn:field('name')[1] or target(fn))
     name = name and (name:field('field')[1] or name:field('method')[1] or name)
     return name and get_text(name, source) or fn and place(fn, source) or ''
   end
-  return ''
+  local var = parent and target(node)
+  local list = var and var:field('table')[1] -- `list[1] = {}`
+  return list and listed(list, source) or ''
 end
 
 --- Owner of the fields in a table constructor: the name the table is stored under, or its class.

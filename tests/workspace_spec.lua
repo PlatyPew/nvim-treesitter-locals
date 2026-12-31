@@ -236,6 +236,15 @@ local IMPORTS = {
     "m.lua:1:8 m.lua:2:18 m.lua:2:8",
   },
   {
+    "lua: the keys of what is put into one list are the same, those of another list are not",
+    {
+      ["m.lua"] = "local list, more = { { on = 1 } }, {}\ntable.insert(list, { on = 2 })\nlist[#list + 1] = { on = 3 }\n"
+        .. "table.insert(more, { on = 4 })\nmore[1] = { on = 5 }\nlocal function f(list) list[1] = { on = 6 } end\n",
+    },
+    "m.lua", 1, 21, "rename",
+    "m.lua:0:23 m.lua:1:21 m.lua:2:20",
+  },
+  {
     "lua: a global set as a field of `_G` is the global, its uses without `_G` too",
     {
       ["a.lua"] = "_G.App = {}\nApp.x = 1\nfunction _G.run() end\n",

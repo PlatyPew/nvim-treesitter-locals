@@ -179,7 +179,7 @@ local function rest_of(first, last, was, start)
   -- an owner told by a position (`t@120`, `@7:4`) below is not the one that has this position now
   local function owner(name)
     local at = tonumber(name and name:match('[@:](%d+)'))
-    return at and at >= (name:find('^@') and first or start) and name .. '?' or name -- (a row there, else a byte)
+    return at and at >= (name:find('^@%d') and first or start) and name .. '?' or name -- (a row there, else a byte)
   end
   local function moved(def)
     if def.row < first then
