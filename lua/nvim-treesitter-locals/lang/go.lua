@@ -236,6 +236,28 @@ return {
   -- `_` alone is no name (this also refuses `__` and `_1`, which nobody misses)
   ident = '^_*[%a\128-\255][%w_\128-\255]*$',
 
+  interface = function(root, name, source)
+    local decl = declared(root, name, source)
+    local node = decl and decl:field('type')[1]
+    if not node or node:type() ~= 'interface_type' then
+      return
+    end
+    local methods, embeds = {}, {}
+    for _, child in ipairs(node:named_children()) do
+      local ctype = child:type()
+      if ctype == 'method_elem' then
+        local params = child:field('parameters')[1]
+        methods[vim.treesitter.get_node_text(child:field('name')[1], source)] = params and vim.treesitter.get_node_text(params, source) or ''
+      elseif ctype ~= 'comment' then
+        local base = child:named_child_count() == 1 and child:named_child(0)
+        base = base and base:type() == 'generic_type' and base:field('type')[1] or base
+        local named = base and (base:type() == 'type_identifier' or base:type() == 'qualified_type')
+        embeds[#embeds + 1] = named and vim.treesitter.get_node_text(base, source) or '' -- (`~int`)
+      end
+    end
+    return methods, embeds
+  end,
+
   -- Parameters and the function body are one scope: `ctx, cancel := f(ctx)` reuses the parameter.
   scope = function(node)
     if node:type() == 'block' and up(node, 1) and FUNCS[node:parent():type()] then

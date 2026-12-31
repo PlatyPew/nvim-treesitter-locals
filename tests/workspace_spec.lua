@@ -2141,6 +2141,33 @@ describe('imports', function()
     assert.equals(doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(14) .. '…', table.concat(lines, '\n'))
   end)
 
+  it('goes from an interface of Go to the types that have methods of all its names', function()
+    project({
+      ['go.mod'] = 'module ex.com/m\n',
+      ['shape/shape.go'] = 'package shape\nimport "ex.com/m/named"; type Shape interface {\n\tnamed.Named\n\tArea(scale, by int) int\n}\n'
+        .. 'type Closer interface { io.Closer; Name() string }\ntype Any interface{}\ntype Num interface { ~int; Name() string }\ntype Box struct { Shape int }\n',
+      ['named/named.go'] = 'package named\ntype Named interface { Name() string }\ntype Box struct { Named int }\n',
+      ['sq/sq.go'] = 'package sq\ntype base struct{}\nfunc (base) Name() string { return "" }\n'
+        .. 'type Sq struct{ *base }\nfunc (s *Sq) Area(a int, f func(x, y int)) int { return 1 }\n'
+        .. 'type Tri struct{ base }\nfunc (t Tri) Area(a int) int { return 1 }\n'
+        .. 'type Half struct{}\nfunc (h Half) Area(a, b int) int { return 1 }\n',
+      ['main.go'] = 'package main\nimport (\n\t"ex.com/m/shape"\n\t"ex.com/m/sq"\n)\nvar s shape.Shape\ntype Big struct{ sq.Sq }\n'
+        .. 'func f(t sq.Tri) { t.Area(1) }\n',
+    })
+    local function implementation(file, row, col)
+      return fmt(await(symbols.implementation, open(file), { row, col }))
+    end
+    assert.equals('main.go:6:5 sq.go:3:5', implementation('shape/shape.go', 1, 32))
+    assert.equals('main.go:6:5 sq.go:3:5', implementation('main.go', 5, 12))
+    assert.equals('sq.go:4:13', implementation('shape/shape.go', 3, 1))
+    assert.equals('main.go:6:5 sq.go:1:5 sq.go:3:5 sq.go:5:5', implementation('named/named.go', 1, 5))
+    assert.equals('', implementation('shape/shape.go', 5, 5)) -- `Close` is not all that io.Closer may have
+    assert.equals('', implementation('shape/shape.go', 6, 5))
+    assert.equals('', implementation('shape/shape.go', 7, 5)) -- a constraint
+    assert.equals('sq.go:4:13 sq.go:6:13 sq.go:8:14', implementation('main.go', 7, 21)) -- of any type
+    assert.equals('shape.go:8:18', implementation('shape/shape.go', 8, 18)) -- a field
+  end)
+
   it('goes from a typedef without a body to the struct it names', function()
     for _, ext in ipairs({ 'c', 'cpp' }) do
       project({

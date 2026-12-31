@@ -3046,6 +3046,142 @@ function M.subtypes(bufnr, pos, cb)
   hierarchy(bufnr, pos, 'subs', cb)
 end
 
+--- How many parameters the list has that `text` starts with, nil when it starts with none.
+---@param text string
+---@return integer?
+local function arity(text)
+  local list = text:gsub('/%*.-%*/', ''):gsub('//[^\n]*', ''):match('^%s*(%b())')
+  if list then
+    list = list:sub(2, -2):gsub('%b()', ''):gsub('%b{}', ''):gsub('%b[]', ''):gsub(',%s*$', '')
+    return list:find('%S') and select(2, list:gsub(',', '')) + 1 or 0
+  end
+end
+
+--- Add the methods of the interface at `place`, and of those it embeds, to `out`.
+---@param idx tsl.Index
+---@param place tsl.Place
+---@param out table<string, { home: string, count?: integer }>
+---@param seen table<string, true>
+---@return boolean? whole false: it embeds something else than interfaces of the project; nil: it is no interface
+local function interface_methods(idx, place, out, seen)
+  local key = place.file .. '\0' .. place.name
+  if seen[key] then
+    return true
+  end
+  seen[key] = true
+  local text = table.concat(M.read_lines(place.file, nil, 0, 1e7), '\n')
+  local root = vim.treesitter.get_string_parser(text, idx.files[place.file].lang):parse()[1]:root()
+  local methods, embeds = pack_of(idx, place.file).interface(root, place.name, text)
+  if not methods then
+    return nil
+  end
+  for name, params in pairs(methods) do
+    out[name] = { home = home(idx, place.file), count = arity(params) }
+  end
+  for _, base in ipairs(embeds) do
+    local places = type_places(idx, place.file, base, {}) -- (one twice when a field there has its name)
+    if #places == 0 or not vim.iter(places):all(function(at)
+      return interface_methods(idx, at, out, seen)
+    end) then
+      return false
+    end
+  end
+  return true
+end
+
+---@class tsl.Holder a type and the definitions of one of its methods, none when that does not fit
+---@field file string
+---@field name string
+---@field abstract? boolean it is an interface
+---@field [integer] tsl.Location
+
+--- The types of Go that have the method `name`, their own or that of a type they embed.
+---@param idx tsl.Index
+---@param name string
+---@param want { home: string, count?: integer }
+---@return table<string, tsl.Holder>
+local function holders(idx, name, want)
+  idx.links = idx.links or {}
+  local links, id = idx.links, table.concat({ name, want.count or '', is_exported(name) and '' or want.home }, '\0')
+  links.holders = links.holders or {}
+  if links.holders[id] then
+    return links.holders[id]
+  end
+  local out, list = {}, {}
+  links.holders[id] = out
+  local function add(file, owner)
+    local key = home(idx, file) .. '\0' .. owner
+    if not out[key] then
+      out[key] = { file = file, name = owner }
+      list[#list + 1] = out[key]
+      return out[key], true
+    end
+    return out[key], false
+  end
+  for path, syms in index.each(idx, name, true) do
+    local visible = pack_of(idx, path).interface and (is_exported(name) or home(idx, path) == want.home)
+    local lines = visible and M.read_lines(path, nil, 0, 1e7)
+    for _, def in ipairs(lines and collect({}, path, nil, syms, is_def) or {}) do
+      if def.vis == 'member' and def.recv then
+        local type = add(path, def.recv) -- (a field hides the method of an embedded type)
+        type.abstract = type.abstract or def.decl
+        local head = vim.list_slice(lines, def.row + 1, (def.range and def.range[2] or def.row) + 1)
+        local count = arity(table.concat(head, '\n'):sub(def.end_col + 1))
+        if is_function(def.kind) and (not count or not want.count or count == want.count) then
+          type[#type + 1] = def
+        end
+      end
+    end
+  end
+  for _, type in ipairs(list) do -- (it grows meanwhile)
+    for path, syms in index.each(idx, #type > 0 and type.name or '') do
+      for _, ref in ipairs(collect({}, path, nil, syms, function(occ)
+        return occ.embed ~= nil
+      end)) do
+        local as = ref.vis == 'member' and ref.recv .. '.' .. ref.name or ref.name
+        if vim.iter(type_places(idx, path, as, {})):any(function(place)
+          return home(idx, place.file) == home(idx, type.file)
+        end) then
+          local outer, new = add(path, ref.occ.embed)
+          vim.list_extend(outer, new and type or {})
+        end
+      end
+    end
+  end
+  return out
+end
+
+--- What implements the interfaces at `places`, in a language whose types do not say so (Go): the types that
+--- have methods of all their names, or with `method` those methods.
+-- ponytail: names and numbers of parameters are compared, not their types, which nothing here knows.
+---@param idx tsl.Index
+---@param places tsl.Place[]
+---@param method string?
+---@param file string listed first
+---@return tsl.Location[]? locs nil: there is no interface at `places`
+local function implicit(idx, places, method, file)
+  local types, methods, any = {}, {}, false
+  for _, place in ipairs(places) do
+    local wanted, common = {}, nil
+    local whole = interface_methods(idx, place, wanted, {})
+    any = any or whole ~= nil
+    for name, want in pairs(whole and wanted or {}) do
+      local has = holders(idx, name, want)
+      common = common or vim.tbl_extend('force', {}, has)
+      for key in pairs(common) do
+        common[key] = has[key] and #has[key] > 0 and (name == method and has or common)[key] or nil
+      end
+    end
+    for _, type in pairs(common or {}) do
+      types[type] = not type.abstract or nil
+      for _, def in ipairs(type) do
+        methods[#methods + 1] = not def.decl and def or nil
+      end
+    end
+  end
+  return any and (method and sorted(methods, file) or declared(idx, types, file)) or nil
+end
+
 --- What implements the symbol under `pos`: the `impl` blocks of a trait, every subtype of another type, or
 --- the methods of that name in the subtypes of the one a method belongs to. Without any, the symbol itself where it has a body.
 ---@param bufnr integer
@@ -3084,6 +3220,20 @@ function M.implementation(bufnr, pos, cb)
       return real_def(loc) and loc.vis == 'member' and (rust or is_function(loc.kind)) and loc.recv ~= nil
     end
     local methods = vim.tbl_filter(is_method, locs or {})
+    if idx and pack_of(idx, file).interface then
+      local places = {}
+      for _, loc in ipairs(vim.tbl_filter(real_def, locs or {})) do
+        if loc.vis == 'member' and not (loc.decl and is_method(loc)) then
+          places = {} -- a field, or `x.name()` that may mean the method of any type
+          break
+        end
+        places[#places + 1] = { file = loc.file, name = loc.vis == 'member' and loc.recv or loc.name }
+      end
+      local found = implicit(idx, places, #methods > 0 and occ.sym.name or nil, file)
+      if found then
+        return cb(found)
+      end
+    end
     if not occ or not idx or not links or #methods == 0 then
       return by_type()
     end

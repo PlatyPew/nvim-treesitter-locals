@@ -416,13 +416,21 @@ leaves them alone and tells you how many.
   its own implementation: the body, not a prototype. Methods are matched by
   name only, overloads too; a field set in a subclass is not listed. For
   `obj.name` with an unknown `obj` the overrides of every candidate are. Types
-  of one name in the same file count as one. Bases outside the project,
-  anonymous classes in Java, and the implicit interfaces of Go are not found.
+  of one name in the same file count as one. Bases outside the project
+  and anonymous classes in Java are not found.
   Nor is a base class named through an alias made in the code (`using Al =
   Base;`, `typedef`, `type Al = Base`, `Al = Base`); an alias made in an
   import works. Nor one taken from a call (`require('./a').Base`) or, in
   Python, from a module inside a package (`pkg.mod.Base`); a rename counts the
   methods of such classes.
+- Go types do not say which interfaces they implement: implementation on an
+  interface, or on a method of one, lists the types (or their methods) that
+  have methods of all its names with as many parameters, those of embedded
+  structs included. The types of parameters and results are not compared.
+  Nothing is found for an empty interface, for a constraint, and for one that
+  embeds something from outside the project (`io.Reader`, `error`). Type
+  hierarchy knows nothing of these interfaces, and a rename leaves such
+  methods alone and counts them.
 - Signature help shows the text of the declaration. Among overloads it
   picks the one that takes as many arguments as are written; types are not
   compared. A call that creates an object shows the constructor. Calls through

@@ -76,6 +76,9 @@
 ---@field member_scopes? table<string, 'member'|'both'> scope node types whose definitions are
 ---  members. 'both': also visible by bare name inside (Java, C++). 'member': only in the body itself.
 ---@field dir_package? boolean the files of a directory are one module, seeing each other's names (Go)
+---@field interface? fun(root: TSNode, name: string, source: string): table<string, string>?, string[]? the methods the
+---  interface `name` lists, with their parameters as written, and what it embeds, '' for what is no name. For a
+---  language whose types do not say what they implement (Go)
 ---@field packages? boolean an import path without a `/` names an external package, never a file
 ---@field globals? boolean false: a top-level name reaches other files through imports only, so a name
 ---  nothing in a file binds is a builtin and never the one another file defines
