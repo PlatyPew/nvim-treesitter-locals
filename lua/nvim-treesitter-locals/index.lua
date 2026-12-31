@@ -1152,6 +1152,12 @@ function M.update(root, cb, fresh, typing, unasked)
   end
 
   local function listed(paths)
+    for lang, missing in pairs(unusable) do
+      if missing and usable(lang) then -- its parser is there by now, whatever installed it
+        ext_lang, unusable = {}, {}
+        break
+      end
+    end
     local function wanted(rel)
       if #globs == 0 then
         return true

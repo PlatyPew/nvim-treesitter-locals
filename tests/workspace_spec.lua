@@ -1959,6 +1959,25 @@ describe('workspace', function()
     assert(ok, err)
   end)
 
+  it('reads the files of a language once something has installed the parser for it', function()
+    local index, language = require('nvim-treesitter-locals.index'), vim.treesitter.language
+    local add, seen = language.add, {}
+    index.recheck()
+    language.add = function(lang, ...)
+      return lang ~= 'python' and add(lang, ...) or nil
+    end
+    for n = 1, 2 do
+      index.update(root, function(idx)
+        seen[n] = idx.files[root .. '/k.py'] ~= nil
+      end, true)
+      vim.wait(5000, function()
+        return seen[n] ~= nil
+      end)
+      language.add = add
+    end
+    assert.same({ false, true }, seen)
+  end)
+
   it('leaves nobody waiting when a file pattern is malformed or the project is gone', function()
     local index = require('nvim-treesitter-locals.index')
     require('nvim-treesitter-locals').setup({ cross_file = { file_patterns = { true } } })
