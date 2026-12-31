@@ -2924,12 +2924,26 @@ describe('imports', function()
       { 'a.py', 'class A: m = 1\nclass B(A):\n  def item(self): return self.m\n', 9, 'B' },
       { 'A.java', 'class A extends B { int m() { return 1; } }\nclass B { private int item() { return 1; } }\n', 24 }, -- not inherited
       { 'a.js', 'class A { m() {} }\nclass B { item() {} }\n', 10 },
+      -- fields and methods are apart
+      { 'A.java', 'record A(int m) implements B {}\ninterface B { int item(); }\n', 13 },
+      { 'A.java', 'class A extends B { int m() { return 1; } }\nclass B { int item() { return 1; } }\n', 24, 'B' },
+      { 'a.rs', 'struct A { m: i32 }\ntrait B { fn item(&self) {} }\nimpl B for A {}\n', 11 },
     }) do
       local file, text, col, owner = unpack(case)
       project({ [file] = text })
       assert.equals(owner and ('"item" already exists in %s'):format(owner), (await(symbols.rename, open(file), { 0, col }, 'item')))
       vim.cmd('silent! %bwipeout!')
     end
+  end)
+
+  it('gives a method the name that a rename gave the one it overrides, which left it behind', function()
+    project({ ['a.py'] = 'from lib import X\nclass A(X):\n  def go(self): pass\nclass B(A):\n  def go(self): pass\n  def run(self): pass\n' })
+    local buf = open('a.py')
+    local _, locs, _, _, overrides = await(symbols.rename, buf, { 2, 6 }, 'item')
+    assert.same({ 'a.py:2:6', 1 }, { fmt(locs), overrides })
+    vim.api.nvim_buf_set_text(buf, 2, 6, 2, 8, { 'item' })
+    assert.equals('"item" already exists in A', (await(symbols.rename, buf, { 5, 6 }, 'item')))
+    assert.equals('a.py:4:6', fmt(select(2, await(symbols.rename, buf, { 4, 6 }, 'item'))))
   end)
 
   it('leaves uses on something of unknown type when it renames a method with its overrides', function()

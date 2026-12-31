@@ -2521,6 +2521,10 @@ local function through_globals(idx, name)
   return count
 end
 
+-- The old and new name of each rename that left overrides behind: these may get the new name as well, though
+-- the class they are based on has it by then.
+local half_renamed = {} ---@type table<string, true>
+
 --- The places to edit to rename the symbol under `pos`, or the reason it cannot be renamed.
 --- `skipped` counts occurrences left alone because they might belong to another definition, and
 --- other definitions that may have to be renamed as well,
@@ -2644,7 +2648,7 @@ function M.rename(bufnr, pos, new_name, cb)
           end
         end
       end
-      local kin = group.member and links:taken(new_name, sym.ns)
+      local kin = group.member and not half_renamed[sym.name .. '\0' .. new_name] and links:taken(new_name, sym.ns)
       if kin then
         return cb(('"%s" already exists in %s'):format(new_name, kin))
       end
@@ -2698,6 +2702,9 @@ function M.rename(bufnr, pos, new_name, cb)
       return modifiers and modifiers:type() == 'modifiers' and langs.has(modifiers, 'public')
     end)
     local macros = langs.group(analysis.lang) == 'c' and in_macros(idx, file, bufnr, sym) or 0
+    if overrides > 0 then
+      half_renamed[sym.name .. '\0' .. new_name] = true
+    end
     cb(nil, edits, skipped + macros, idx and unread_of(idx, analysis.lang) or 0, overrides, named and named.file, macros)
   end, false, true)
 end
@@ -3106,19 +3113,25 @@ function Links:taken(name, ns)
   if self.pack.dir_package or name:find('^__') or name:find('^#') then -- see `join_overrides`
     return nil
   end
-  local idx, supers, subs = self.idx, {}, {}
+  local idx, supers, subs, kinds = self.idx, {}, {}, {}
   local _, resolve = types_of(idx)
   for _, group in pairs(self.groups) do
     local owned = group.member and (group.owner or '') ~= '' and self.targets[root_of(group)]
+    for _, loc in ipairs(owned and group.defs or {}) do
+      kinds[is_function(loc.kind)] = true
+    end
     for _, type in ipairs(owned and resolve(group.file, group.owner) or {}) do
       reach(type, 'supers', supers)
       reach(type, 'subs', subs)
     end
   end
   for path, syms in index.each(idx, name) do
+    local lang = idx.files[path].lang
+    local apart = lang == 'java' or lang == 'rust' -- a field and a method may share a name
     for _, sym in ipairs(syms) do
       for _, def in ipairs(sym.vis == 'member' and same_ns(sym.ns, ns, true) and sym.defs or {}) do
-        for _, type in ipairs((def.recv or '') ~= '' and resolve(path, def.recv) or {}) do
+        local clash = (def.recv or '') ~= '' and (not apart or kinds[is_function(def.kind or sym.kind)])
+        for _, type in ipairs(clash and resolve(path, def.recv) or {}) do
           if subs[type] or supers[type] and not def.private then
             return def.recv
           end
