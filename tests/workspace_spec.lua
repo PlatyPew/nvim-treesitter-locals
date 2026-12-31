@@ -670,11 +670,13 @@ local IMPORTS = {
     "javascript: a getter that only returns another module leads on to what that exports",
     {
       ["A.js"] = "class A {}\nmodule.exports = A;\n",
-      ["index.js"] = "module.exports = merge(fn, {\n  get A() {\n    return require('./A');\n  }\n});\n",
-      ["use.js"] = "const all = require('.');\nnew all.A();\n",
+      ["index.js"] = "module.exports = merge(fn, {\n  get A() {\n    return require('./A');\n  }, get B() { return require('./B'); }, get C() { return require('./C'); }\n});\n",
+      ["B.js"] = "class B {}\nmodule.exports = B;\n",
+      ["C.js"] = "class C {}\nmodule.exports = C;\n",
+      ["use.js"] = "const all = require('.');\nnew all.B();\n",
     },
     "use.js", 1, 8, "definition",
-    "A.js:0:6",
+    "B.js:0:6",
   },
   {
     "typescript: a variable exported again under another name is not the field of its name",

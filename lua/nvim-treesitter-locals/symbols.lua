@@ -1755,8 +1755,11 @@ local function source_of(idx, loc)
       and table.concat(M.read_lines(at.file, at.bufnr, at.row, math.min(at.row + 2, at.range[2])), '\n')
     if getter and getter:sub(1, at.col):find('%f[%w]get%s+$') and getter:sub(at.end_col + 1):find('^%(%)%s*{%s*return%s+require(%b());?%s*}') then
       for i, import in ipairs(idx.files[at.file].imports) do
-        local row = import.path_pos and import.path_pos[1] or -1
-        loc = at.row <= row and row <= at.range[2] and step(follow(idx, at.file, i)) or loc
+        local row, col = unpack(import.path_pos or { -1 })
+        if row > at.row or row == at.row and col > at.col then -- the first one behind the name
+          loc = step(follow(idx, at.file, i)) or loc
+          break
+        end
       end
     end
     -- ponytail: read from the text, when both names are on one line
