@@ -2812,6 +2812,12 @@ describe('imports', function()
     end
   end)
 
+  it('does not rename `self` of Rust', function()
+    project({ ['a.rs'] = 'struct A;\nimpl A { fn me(&self) -> &A { self } }\n' })
+    assert.equals('No symbol under the cursor', (await(symbols.rename, open('a.rs'), { 1, 16 }, 'zz')))
+    assert.is_nil(symbols.prepare_rename(open('a.rs'), { 1, 16 }))
+  end)
+
   it('refuses to give a variable in a format string the name of an argument there (Rust)', function()
     for _, case in ipairs({
       { 'let x = 1; println!("{x} {y}", y = 2);' },

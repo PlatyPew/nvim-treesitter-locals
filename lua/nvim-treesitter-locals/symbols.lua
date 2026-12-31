@@ -2106,13 +2106,20 @@ function M.highlights(bufnr, pos)
   return sorted(locs, file)
 end
 
+--- Whether a symbol has no name of its own: an operator of C++, `self` in Rust.
+---@param sym tsl.Symbol
+---@param lang string
+local function is_fixed(sym, lang)
+  return langs.is_operator(sym.name) or sym.vis == 'local' and langs.is_keyword(langs.get(lang), sym.name)
+end
+
 --- The name under `pos`, if it is something rename can handle.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@return tsl.Location?
 function M.prepare_rename(bufnr, pos)
-  local occ = origin(bufnr, pos)
-  return occ and not langs.is_operator(occ.sym.name) and collect({}, index.path(bufnr), bufnr, { occ.sym }, function(o)
+  local occ, analysis = origin(bufnr, pos)
+  return occ and analysis and not is_fixed(occ.sym, analysis.lang) and collect({}, index.path(bufnr), bufnr, { occ.sym }, function(o)
     return o == occ
   end)[1] or nil
 end
@@ -2414,7 +2421,7 @@ function M.rename(bufnr, pos, new_name, cb)
     if not api.nvim_buf_is_valid(bufnr) or api.nvim_buf_get_changedtick(bufnr) ~= tick then
       return cb('the buffer changed, rename cancelled')
     end
-    if not occ or not analysis or not locs or langs.is_operator(occ.sym.name) then
+    if not occ or not analysis or not locs or is_fixed(occ.sym, analysis.lang) then
       return cb('No symbol under the cursor')
     end
     local sym, pack = occ.sym, langs.get(analysis.lang)
