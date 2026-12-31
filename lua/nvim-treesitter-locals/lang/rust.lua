@@ -6,24 +6,13 @@ local KEYWORDS =
   'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv try typeof unsized virtual yield'
 
 -- what a name is climbed out of to find the attribute or `use` list it sits in
-local UP = {
-  token_tree = true,
-  scoped_identifier = true,
-  use_as_clause = true,
-  use_wildcard = true,
-  scoped_use_list = true,
-}
+local UP = langs.set('token_tree scoped_identifier use_as_clause use_wildcard scoped_use_list')
 -- ponytail: `None` / `MAX` in these parse like a binding; where a pattern may fail to match, upper
 -- case is taken as a constant or unit variant, lower case as a binding
-local CONST_PATTERN = {
-  tuple_pattern = true,
-  tuple_struct_pattern = true,
-  slice_pattern = true,
-  reference_pattern = true,
-  field_pattern = true,
-  match_pattern = true,
-  or_pattern = true,
-}
+local CONST_PATTERN = langs.set(
+  'tuple_pattern tuple_struct_pattern slice_pattern reference_pattern field_pattern match_pattern'
+    .. ' or_pattern'
+)
 
 -- the attributes that name lints: `#[allow(clippy::pedantic)]`
 local LINTS = langs.set('allow deny expect forbid warn')

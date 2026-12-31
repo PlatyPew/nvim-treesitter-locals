@@ -5,15 +5,11 @@ local is_field = langs.is_field
 local EXPR_KEYS =
   { map_type = true, slice_type = true, array_type = true, implicit_length_array_type = true }
 
-local WRAPPERS = {
-  pointer_type = true,
-  generic_type = true,
-  parenthesized_type = true,
-  type_constraint = true, -- a literal of a type parameter: `S ~[]int`
-  negated_type = true,
-  interface_type = true, -- a constraint: `interface{ ~[]int }`
-  type_elem = true,
-}
+-- `type_constraint` is a literal of a type parameter (`S ~[]int`), `interface_type` a constraint
+-- (`interface{ ~[]int }`)
+local WRAPPERS = langs.set(
+  'pointer_type generic_type parenthesized_type type_constraint negated_type interface_type type_elem'
+)
 
 --- The `n`th ancestor. Unfinished code is one big ERROR node: any ancestor may be missing there.
 local function up(node, n)

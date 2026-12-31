@@ -137,15 +137,7 @@ local RANK = { var = 1, parameter = 2, method = 4, field = 4 }
 local STAYS = { var = true, parameter = true, field = true, import = true }
 local MEMBER_NODES = { field_identifier = true, property_identifier = true }
 -- First word of scope node types that own their members (`struct_specifier`, `class_declaration`).
-local OWNERS = {
-  class = true,
-  struct = true,
-  union = true,
-  enum = true,
-  interface = true,
-  trait = true,
-  impl = true,
-}
+local OWNERS = langs.set('class struct union enum interface trait impl')
 -- Nodes in the head of a declaration that hold no base class; the bodies are those of class expressions.
 local NO_BASE = {
   'comment',
