@@ -153,6 +153,23 @@ end
 -- Nodes in front of a declaration that belong to it (Rust; TypeScript has those of a method there).
 local ATTRIBUTES = { attribute_item = true, decorator = true }
 
+local lists = {} ---@type table<string, { nodes: TSNode[], at: table<string, integer> }> of the tree that is being analyzed
+
+--- The nodes in `parent`, and the number of each by id. From one to the one before it, `prev_sibling()` would go
+--- through all of them again: slow where there are thousands of comments.
+local function children(parent)
+  local list = lists[parent:id()]
+  if not list then
+    list = { nodes = {}, at = {} }
+    for child in parent:iter_children() do
+      list.nodes[#list.nodes + 1] = child
+      list.at[child:id()] = #list.nodes
+    end
+    lists[parent:id()] = list
+  end
+  return list
+end
+
 --- Rows of the whole declaration around a definition, pulling in comments and attributes directly above.
 ---@param node TSNode
 ---@param exact? boolean `node` is the declaration already
@@ -160,20 +177,22 @@ local ATTRIBUTES = { attribute_item = true, decorator = true }
 ---@return { [1]: integer, [2]: integer, error: boolean } cols {start_col, end_col}; `error`: all of an error, not only it
 local function decl_range(node, exact)
   -- down from the root: every `parent()` would start there again
-  local at, decl = not exact and node:tree():root() or nil, node
+  local at, decl, parent = not exact and node:tree():root() or nil, node, nil
   while at and not at:equal(node) do
     local below = at:child_with_descendant(node)
     if decl == node or is_container(at:type()) then
-      decl = below or node
+      decl, parent = below or node, at
     end
     at = below
   end
   node = decl
   local sr, sc, er, ec = node:range()
   er = ec == 0 and er > sr and er - 1 or er -- a `#define` ends with its line break
-  local prev = node:prev_sibling()
+  local prev, list, n = node:prev_sibling(), nil, nil
   while prev and (ATTRIBUTES[prev:type()] or prev:type():find('comment')) and select(3, prev:range()) >= sr - 1 do
-    local before, start, start_col = prev:prev_sibling(), prev:range()
+    list = list or children(parent or node:parent())
+    n = (n or list.at[prev:id()]) - 1
+    local before, start, start_col = list.nodes[n], prev:range()
     local row, col = (before or prev):end_()
     if before and row == start and col > 0 and not ATTRIBUTES[before:type()] then
       break -- behind other code: `a = 1, -- about a`
@@ -214,7 +233,7 @@ end
 
 --- Whether a node is variable and key at once: `{ x }` in JavaScript, `S { x }` in Rust.
 local function is_shorthand(node)
-  local parent = node:parent()
+  local parent = langs.parent(node)
   return (node:type():find('^shorthand_') or parent and parent:type():find('^shorthand_')) ~= nil
 end
 
@@ -373,6 +392,7 @@ function M.analyze(root, source, lang, part)
   if not stock then
     return nil
   end
+  lists = {}
   local pack, shorthand, colons = langs.get(lang), grammar_has(lang, 'shorthand_'), grammar_has(lang, '"::"')
 
   local first, stop = part and part.first, part and part.last + 1
@@ -743,7 +763,7 @@ function M.analyze(root, source, lang, part)
       end
       local name = left and first or not left and given
       -- (`order::name` in Java stands behind a value)
-      local path = left and sep == '::' and item.node:parent():type() ~= 'method_reference'
+      local path = left and sep == '::' and langs.parent(item.node):type() ~= 'method_reference'
       -- the first name was judged already, and may be looked up from further out than `item`:
       -- `def f(cfg: cfg.Cfg)`
       local head = left and not path and bound[r.left[1]] or nil

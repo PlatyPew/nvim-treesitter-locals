@@ -10,6 +10,9 @@ local UP = { token_tree = true, scoped_identifier = true, use_as_clause = true, 
 -- case is taken as a constant or unit variant, lower case as a binding
 local CONST_PATTERN = { tuple_pattern = true, tuple_struct_pattern = true, slice_pattern = true, reference_pattern = true, field_pattern = true, match_pattern = true, or_pattern = true }
 
+-- the attributes that name lints: `#[allow(clippy::pedantic)]`
+local LINTS = langs.set('allow deny expect forbid warn')
+
 -- what `Self` stands for: the field with the name, by item
 local SELF = { impl_item = 'type', trait_item = 'name', struct_item = 'name', enum_item = 'name', union_item = 'name' }
 
@@ -23,14 +26,15 @@ end
 
 --- What `Self` stands for at `node`: the name of the `impl` type or trait around it.
 local function self_type(node, source)
-  local list = node:parent()
-  while list do
-    local ptype = list:type() == 'declaration_list' and list:parent():type()
-    if ptype == 'impl_item' or ptype == 'trait_item' then
-      return owner(list, source)
+  local at, list, around = node:tree():root(), nil, nil
+  while at and not at:equal(node) do -- down from the root: every `parent()` would start there again
+    local atype = at:type()
+    if atype == 'declaration_list' and (around == 'impl_item' or around == 'trait_item') then
+      list = at
     end
-    list = list:parent()
+    at, around = at:child_with_descendant(node), atype
   end
+  return list and owner(list, source)
 end
 
 --- Owner of the fields in a struct literal or pattern: `A` in `m::A { x: 1 }`, and the enum in
@@ -94,7 +98,7 @@ end
 --- name (`fn lex` next to `mod lex;`), and then a type or an import. A lower-case name further on
 --- (`crate::lex::x`) is a module only, so without `fallback`.
 local function in_path(node, source, rule)
-  local parent = node:parent()
+  local parent = langs.parent(node)
   local ptype = parent:type()
   local last = ptype == 'scoped_identifier'
     and (is_field(parent, 'path') or parent:parent():type() == 'use_wildcard') and parent or node
@@ -128,6 +132,12 @@ end
 local function names_argument(node)
   local prev, next = node:prev_sibling(), node:next_sibling()
   return next ~= nil and next:type() == '=' and prev ~= nil and prev:type():find('^[,(%[{]$') ~= nil
+end
+
+--- Whether `node`, directly in the arguments of a macro or attribute, is part of a path `a::b`.
+local function in_a_path(node)
+  local prev, next = node:prev_sibling(), node:next_sibling()
+  return prev ~= nil and prev:type() == '::' or next ~= nil and next:type() == '::'
 end
 
 --- Whether the braces behind a path in a macro call are a block, `at` being what stands before that path: those of
@@ -426,7 +436,7 @@ return {
   end,
 
   def = function(node, kind, name, source)
-    local parent = node:parent()
+    local parent = langs.parent(node)
     local ptype = parent:type()
     local rule = {}
     local binder = parent -- what the pattern around a binding belongs to
@@ -510,15 +520,13 @@ return {
     if langs.is_keyword({ keywords = KEYWORDS }, name) or name == '_' then
       return false -- `Self`, `'static`, keywords inside macro arguments
     end
-    local parent = node:parent()
+    local parent = langs.parent(node)
     local ptype = parent:type()
     local top = parent
     while UP[top:type()] do
       top = top:parent()
     end
-    local after, before = node:next_sibling(), node:prev_sibling()
-    local in_a_path = ptype == 'token_tree' and (after and after:type() == '::' or before and before:type() == '::')
-    if top:type() == 'attribute' and not in_a_path then
+    if top:type() == 'attribute' and not (ptype == 'token_tree' and in_a_path(node) and not LINTS[text(top:child(0), source)]) then
       return false -- `#[cfg(test)]`, `#[test]` never name an item of the file, unlike `#[serde(with = a::b)]`
     elseif ptype == 'scoped_identifier' or ptype == 'scoped_type_identifier' then
       if is_field(node, 'name') then

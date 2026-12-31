@@ -248,14 +248,26 @@ function M.set(words)
   return set
 end
 
+local child, parent ---@type TSNode?, TSNode?
+
+--- `node:parent()`, which is slow in a node with many children, for one that is asked for several times in a row.
+---@param node TSNode
+---@return TSNode?
+function M.parent(node)
+  if node ~= child then
+    child, parent = node, node:parent()
+  end
+  return parent
+end
+
 --- True when `node` is the child of its parent stored under `field` (e.g. the `field` of `a.b`).
 ---@param node TSNode
 ---@param field string
 ---@return boolean
 function M.is_field(node, field)
-  local parent = node:parent()
-  local child = parent and parent:field(field)[1]
-  return child ~= nil and child:equal(node)
+  local around = M.parent(node)
+  local first = around and around:field(field)[1]
+  return first ~= nil and first:equal(node)
 end
 
 --- Whether `node` has a child of one of the given types, such as a keyword: the `class` of
