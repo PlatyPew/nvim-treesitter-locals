@@ -2720,14 +2720,18 @@ describe('imports', function()
         { ['a.py'] = 'class A:\n  @staticmethod\n  def m(): pass\nclass B(A):\n  @classmethod\n  def m(cls): super().m()\nB.m()\n' },
         'a.py', 2, 6, 'a.py:2:6 a.py:5:22 a.py:5:6 a.py:6:2', 0,
       },
+      { -- what a trait of a library asks for keeps its name there
+        { ['src/lib.rs'] = 'use std::fmt;\nstruct A;\nimpl fmt::Display for A { fn fmt(&self) {} }\nimpl A { fn own(&self) {} }\n' },
+        'src/lib.rs', 2, 29, 'lib.rs:2:29', 1, 1,
+      },
       { -- two classes of one name: which one is based on `A`?
         { ['a.py'] = 'class A:\n  def m(self): pass\ndef f():\n  class L(A):\n    pass\ndef g():\n  class L:\n    def m(self): pass\n' },
         'a.py', 1, 6, 'a.py:1:6', 0,
       },
     }
     for _, case in ipairs(cases) do
-      local files, file, row, col, edits, count = unpack(case)
-      assert.same({ edits, count }, vim.list_slice(rename(files, file, row, col), 1, 2))
+      local files, file, row, col, edits, count, overrides = unpack(case)
+      assert.same({ edits, count, overrides }, vim.list_slice(rename(files, file, row, col), 1, overrides and 3 or 2))
     end
   end)
 

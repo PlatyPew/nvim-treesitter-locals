@@ -2360,7 +2360,8 @@ local function left_behind(links, weak)
     count = count + (left and #group.defs or 0)
     overrides = overrides + (kin and #group.defs or 0)
   end
-  return count, overrides
+  local foreign = links:foreign()
+  return count + foreign, overrides + foreign
 end
 
 --- Whether `locs` have their name from `export { a as name } from './m'`.
@@ -2968,6 +2969,22 @@ local function traits_around(idx, resolve, loc)
     end
   end
   return out
+end
+
+--- How many methods of the targets stand in the `impl` of a trait from outside of the project (Rust).
+---@return integer
+function Links:foreign()
+  local count = 0
+  for _, group in pairs(self.groups) do
+    for _, loc in ipairs(group.member and self.targets[root_of(group)] and group.defs or {}) do
+      local own = self.idx.files[loc.file].bases[loc.recv]
+      for _, impl in ipairs(own and own.impls or {}) do
+        local here = in_scope(impl, loc.row, loc.col)
+        count = count + (here and #select(2, types_of(self.idx))(loc.file, impl.trait) == 0 and 1 or 0)
+      end
+    end
+  end
+  return count
 end
 
 --- Make one group of the methods that override or implement each other, so that a rename takes all of them.
