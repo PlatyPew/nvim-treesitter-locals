@@ -1011,16 +1011,22 @@ function Links:member(file, owner, seen)
   return group or nil
 end
 
---- The group of the top-level name in the module `file`, or of the member of the table it exports.
----@return tsl.Group?
+--- The groups of the top-level name in the module `file`, or of the member of the table it exports: several when it
+--- may have the name from more than one other module.
+---@return table<tsl.Group, true>
 function Links:in_module(file, mod)
   local group = self.pack.merge_exports and mod and self.groups[home(self.idx, file) .. '\0' .. mod] or self:exported(file)
-  if not group then
-    for _, place in ipairs((find(self.idx, file, self.name))) do
-      group = group or self:at(place)
+  if group then
+    return { [root_of(group)] = true }
+  end
+  local out = {}
+  for _, place in ipairs((find(self.idx, file, self.name))) do
+    group = self:at(place)
+    if group then
+      out[group] = true
     end
   end
-  return group and root_of(group)
+  return out
 end
 
 --- The group of the top-level name in `file`, or of the member of the table it exports.
@@ -1443,7 +1449,7 @@ function Links:reached(loc, add, found, import_id)
       add(self:member(place.file, place.name))
       sure = sure or is_type(idx, place.file, place.name)
     else
-      add(self:in_module(place.file, place.mod))
+      vim.iter(pairs(self:in_module(place.file, place.mod))):each(add)
       sure = true
     end
   end
@@ -1541,13 +1547,13 @@ function Links:reached(loc, add, found, import_id)
     end
     -- `other_crate::name` without a `use`
     for path in pairs(not sure and idx.files[file].lang == 'rust' and index.resolve(idx, file, recv) or {}) do
-      add(self:in_module(path))
+      vim.iter(pairs(self:in_module(path))):each(add)
       sure = true
     end
     if not next(found) and not self.pack.dir_package then -- `x.get` -> x.lua
       for key, group in pairs(self.groups) do
         local module = group.file and module_name(group.file) == recv and group.file ~= file and group.file
-        if module and (not group.member or self:in_module(module) == root_of(group)) and self.groups[key] == group then
+        if module and (not group.member or self:in_module(module)[root_of(group)]) and self.groups[key] == group then
           add(root_of(group))
         end
       end

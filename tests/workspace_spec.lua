@@ -109,6 +109,17 @@ local IMPORTS = {
     "a.py:2:13",
   },
   {
+    "python: a name that a package may have from two of its modules leads to both",
+    {
+      ["pkg/__init__.py"] = "from .a import *\nfrom .b import *\n",
+      ["pkg/a.py"] = "def f(): pass\n",
+      ["pkg/b.py"] = "def f(): pass\n",
+      ["use.py"] = "import pkg\npkg.f()\n",
+    },
+    "use.py", 1, 4, "definition",
+    "a.py:0:4 b.py:0:4",
+  },
+  {
     "python: an import is a usage, even the only one, and a definition is not",
     {
       ["a.py"] = "def f(): pass\n",
