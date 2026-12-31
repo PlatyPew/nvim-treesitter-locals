@@ -452,11 +452,14 @@ function M.analyze(root, source, lang, part)
   local root_scope = { node = root, s = -1, e = math.huge, syms = {} }
   local scopes, scope_by_id = {}, { [root:id()] = root_scope }
   for nid, node in pairs(scope_nodes) do
-    local verdict = pack.scope and pack.scope(node, source)
+    local verdict, called
+    if pack.scope then
+      verdict, called = pack.scope(node, source)
+    end
     local member = verdict or (pack.member_scopes or {})[node:type()]
     if nid ~= root:id() and verdict ~= false then
       local _, _, s, _, _, e = node:range(true)
-      local scope = { node = node, s = s, e = e, syms = {}, member = member }
+      local scope = { node = node, s = s, e = e, syms = {}, member = member, called = called }
       scopes[#scopes + 1], scope_by_id[nid] = scope, scope
     end
   end
@@ -703,7 +706,7 @@ function M.analyze(root, source, lang, part)
   --- Name of the class-like thing whose body `scope` is.
   local function owner_name(scope)
     if scope.recv == nil then
-      local owner = scope.node:field('name')[1] or scope.node:field('type')[1] -- `impl Type`
+      local owner = scope.called or scope.node:field('name')[1] or scope.node:field('type')[1] -- `impl Type`
       scope.recv = owner and ts.get_node_text(owner, source):match('^[%w_$]+') or false
     end
     return scope.recv or nil
@@ -728,7 +731,7 @@ function M.analyze(root, source, lang, part)
     if scope.implicit == nil then
       local outer = scope.parent and implicit_owners(scope.parent)
       if scope.member == 'both' and not scope.recv then -- a namespace body with out-of-line definitions only
-        local name = scope.node:field('name')[1] or scope.node:parent():field('name')[1]
+        local name = scope.called or scope.node:field('name')[1] or scope.node:parent():field('name')[1]
         scope.recv = name and ts.get_node_text(name, source):match('[%w_$]+$')
       end
       local own = (scope.member == 'both' or scope.outside or scope == root_scope) and scope.recv
@@ -1094,6 +1097,7 @@ function M.analyze(root, source, lang, part)
     -- (`impl T for A` is a scope as well as its body)
     if not decl:equal(body) and (name and not impl or not decl:equal(scope.node)) then
       local start = select(3, (name or decl):start())
+      name = name or scope.called
       local inner = name
       while inner do -- `A` of `ns::A<T>`, `&A`
         name, inner = inner, inner:field('name')[1] or inner:field('type')[1] or inner:field('trait')[1]

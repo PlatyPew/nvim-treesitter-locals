@@ -63,9 +63,12 @@ local function whole(node)
   return node
 end
 
+-- Words the parser takes for a name behind a macro, and what they begin.
+local BEGINS = { namespace = 'namespace', class = 'class', struct = 'class', union = 'class' }
+
 --- The parser reads a class or namespace after an unknown macro as a function: `class API A {}`,
---- `class API A : public B {}`, `NS_BEGIN namespace n {}`. Kind and name of such a "function" (no name:
---- `NS_BEGIN namespace {}`).
+--- `class API A : public B {}`, `NS_BEGIN class A : public B {}`, `NS_BEGIN namespace n {}`. Kind and name
+--- of such a "function" (no name: `NS_BEGIN namespace {}`).
 -- ponytail: a class with a macro and several bases is no function either, but an initializer; only
 -- a grammar that knows the macro can read that one.
 ---@return 'class'|'namespace'|nil, TSNode?
@@ -73,24 +76,38 @@ local function misparsed(node, source)
   if node:type() ~= 'function_definition' then
     return nil
   end
-  local kind, head = 'class', node:field('type')[1]
-  if not (head and CLASS[head:type()] and #head:field('body') == 0) then
-    kind, head = 'namespace', node:field('declarator')[1]
-    if not head or head:type() ~= 'identifier' then
-      return nil
+  local head = node:field('type')[1]
+  if head and CLASS[head:type()] and #head:field('body') == 0 then
+    local name = head:next_sibling()
+    if name and name:type() == 'ERROR' then
+      name = name:named_child(0)
     end
-    local before = head:prev_sibling() -- the shorter one of `namespace` and the name is in the error
-    if before and before:type() == 'ERROR' and vim.treesitter.get_node_text(before, source) == kind then
-      return kind, head
-    elseif vim.treesitter.get_node_text(head, source) ~= kind then
-      return nil
+    if name and name:type() == 'identifier' then
+      return 'class', name
+    end
+    return nil
+  end
+  head = node:field('declarator')[1]
+  if not head or head:type() ~= 'identifier' then
+    return nil
+  end
+  local kind, name -- one of the words is the declarator, those before or behind it are in an error
+  for part in node:iter_children() do
+    local err = part:type() == 'ERROR'
+    for i = 0, (err or part:equal(head)) and math.max(part:child_count(), 1) - 1 or -1 do
+      local word_node = err and part:child(i) or part
+      local begins = word_node:type() == 'identifier' and BEGINS[vim.treesitter.get_node_text(word_node, source)]
+      if word_node:type() == ':' then
+        return kind, name
+      elseif not kind and not begins then
+        return nil
+      elseif begins then
+        kind = begins
+      elseif word_node:type() == 'identifier' then
+        name = word_node
+      end
     end
   end
-  local name = head:next_sibling()
-  if name and name:type() == 'ERROR' then
-    name = name:named_child(0)
-  end
-  name = name and name:type() == 'identifier' and name or nil
   if name or kind == 'namespace' then
     return kind, name
   end
@@ -217,7 +234,7 @@ return vim.tbl_extend('force', c, {
     (operator_cast "operator" @local.definition.method) ; its type is a name of its own
     (union_specifier) @local.scope
     (function_definition declarator: (identifier) @local.definition.type)
-    (function_definition (ERROR . (identifier) @local.definition.type))
+    (function_definition (ERROR (identifier) @local.definition.type))
     (friend_declaration (type_identifier) @local.definition.type)
     (nested_namespace_specifier (namespace_identifier) @local.definition.namespace)
     (namespace_alias_definition name: (namespace_identifier) @local.definition.namespace)
@@ -253,7 +270,7 @@ return vim.tbl_extend('force', c, {
       return false
     elseif ntype == 'compound_statement' then
       local kind, called = home(node, source)
-      return kind and (called and 'both' or false) -- (`NS_BEGIN namespace {}`: as below)
+      return kind and (called and 'both' or false), called -- (`NS_BEGIN namespace {}`: as below)
     elseif CLASS[ntype] and #node:field('name') == 0 and #node:parent():field('declarator') == 0 then
       return false -- `union { int a; };`: its members belong to the class around it
     end

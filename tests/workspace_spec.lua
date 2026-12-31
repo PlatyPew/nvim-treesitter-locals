@@ -226,6 +226,16 @@ local IMPORTS = {
     "g.cpp:3:4 g.cpp:5:22",
   },
   {
+    "cpp: a class behind the macro that opens a namespace is one",
+    {
+      ["g.hpp"] = "namespace geo {\nNS_BEGIN\nclass Shapes : public Base {\n public:\n int area();\n int w;\n};\nNS_END\n}\n",
+      ["g.cpp"] = "#include \"g.hpp\"\nnamespace geo {\nNS_BEGIN\nint Shapes::area() { return w; }\nNS_END\n}\n",
+      ["m.cpp"] = "#include \"g.hpp\"\nint f(geo::Shapes &s) { return s.w + s.area(); }\n",
+    },
+    "m.cpp", 1, 39, "references",
+    "g.cpp:3:12 g.hpp:4:5 m.cpp:1:39",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",

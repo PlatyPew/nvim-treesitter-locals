@@ -73,8 +73,9 @@
 ---  top-level name that is only another one for `@import.item` in there (`const T = m.T;` in Zig).
 ---@field tree? fun(root: TSNode, text: string): TSNode the tree to analyze for the one the parser made of a text, with every
 ---  name at its place, when that one leaves out something
----@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil judge a
----  scope of the stock query: false drops it, 'member'/'both' as in member_scopes
+---@field scope? fun(node: TSNode, source: integer|string): false|'member'|'both'|nil, TSNode? judge a
+---  scope of the stock query: false drops it, 'member'/'both' as in member_scopes; then the name of it, where
+---  no node has it in its field `name`
 ---@field ordered? table<string, true> set for declare-before-use languages. Keys are declaration
 ---  node types: a variable becomes visible only after the end of such an ancestor.
 ---@field ordered_root? boolean whether top-level variables are ordered too
