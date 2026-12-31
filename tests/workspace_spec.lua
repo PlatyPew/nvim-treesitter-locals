@@ -2198,6 +2198,8 @@ describe('imports', function()
     })
     assert.is_nil(symbols.prepare_rename(buf, { 2, 34 }))
     assert.is_string((await(symbols.rename, buf, { 2, 34 }, 'Q')))
+    project({ ['a.rs'] = 'struct A(i32);\nimpl A { fn new() -> Self { Self(1) } }\n' })
+    await(require('nvim-treesitter-locals.signature').signature, open('a.rs'), { 1, 34 }) -- (raised an error)
   end)
 
   it('shows the comment above the prototype on hover when the body has none (C and C++)', function()

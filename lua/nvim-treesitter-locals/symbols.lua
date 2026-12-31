@@ -1398,7 +1398,7 @@ local function linked(bufnr, pos, cb, defs_only, rename, known)
   end
   local occ, analysis = origin(bufnr, pos, known)
   local stands_for = not occ and defs_only and analysis and langs.get(analysis.lang).stands_for
-  local at = stands_for and stands_for(vim.treesitter.get_node({ bufnr = bufnr, pos = pos }), bufnr)
+  local at = stands_for and stands_for(vim.treesitter.get_node({ bufnr = bufnr, pos = { pos[1], pos[2] } }), bufnr)
   if at then
     occ, analysis = origin(bufnr, at, known)
   end
