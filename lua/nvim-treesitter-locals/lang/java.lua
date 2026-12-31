@@ -172,7 +172,7 @@ local function is_private(node, name, source)
   return not names[(decl:type() == 'field_declaration' and '.' or '') .. name]
 end
 
-local METHOD = 'method' -- the namespace of methods: `size` is never `size()`, but for a record (see `link` in symbols.lua)
+local METHOD = 'method' -- the namespace of methods: `size` is never `size()`, but for a record (see `link` in lookup.lua)
 
 -- types whose `case` labels are constants looked up like any other name
 local CONSTANT_TYPES =

@@ -1,7 +1,7 @@
 local api = vim.api
 local index = require('nvim-treesitter-locals.index')
 local locations = require('nvim-treesitter-locals.locations')
-local symbols = require('nvim-treesitter-locals.symbols')
+local lookup = require('nvim-treesitter-locals.lookup')
 
 local M = {}
 
@@ -14,7 +14,7 @@ local group = api.nvim_create_augroup('NvimTreesitterLocalsHighlight', { clear =
 function M.highlight_definitions(bufnr)
   bufnr = (not bufnr or bufnr == 0) and api.nvim_get_current_buf() or bufnr
   M.clear_highlights(bufnr)
-  for _, loc in ipairs(symbols.highlights(bufnr, locations.cursor(bufnr))) do
+  for _, loc in ipairs(lookup.highlights(bufnr, locations.cursor(bufnr))) do
     api.nvim_buf_set_extmark(bufnr, ns, loc.row, loc.col, {
       end_col = loc.end_col,
       hl_group = loc.def and 'TSDefinition' or 'TSDefinitionUsage',

@@ -7,6 +7,7 @@ local uv = vim.uv
 local index = require('nvim-treesitter-locals.index')
 local move = require('nvim-treesitter-locals.move')
 local locations = require('nvim-treesitter-locals.locations')
+local lookup = require('nvim-treesitter-locals.lookup')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -196,7 +197,7 @@ end
 
 handlers['textDocument/references'] = function(bufnr, params, reply)
   local kind = params.context and params.context.includeDeclaration and 'references' or 'usages'
-  symbols[kind](bufnr, { params.position.line, params.position.character }, function(locs)
+  lookup[kind](bufnr, { params.position.line, params.position.character }, function(locs)
     reply(vim.tbl_map(M.location, locs))
   end)
 end
@@ -204,7 +205,7 @@ end
 handlers['textDocument/documentHighlight'] = function(bufnr, params, reply)
   reply(vim.tbl_map(function(loc)
     return { range = range_of(loc), kind = loc.def and 3 or 2 }
-  end, symbols.highlights(bufnr, { params.position.line, params.position.character })))
+  end, lookup.highlights(bufnr, { params.position.line, params.position.character })))
 end
 
 handlers['textDocument/prepareRename'] = function(bufnr, params, reply)
