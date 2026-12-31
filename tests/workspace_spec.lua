@@ -1584,6 +1584,15 @@ local IMPORTS = {
     "a.ts:1:20 b.ts:1:109 b.ts:1:37 b.ts:1:60 b.ts:1:76 c.ts:1:44",
   },
   {
+    "javascript: variables that are set to each other in another file have no type",
+    {
+      ["a.js"] = "export class Text { split() {} }\nexport let a = b;\nexport let b = a;\n",
+      ["c.js"] = "import { a } from './a';\na.split();\n",
+    },
+    "a.js", 0, 20, "rename",
+    "a.js:0:20",
+  },
+  {
     "typescript: a prop called `size` that a component takes apart is no size of a map",
     { ["a.tsx"] = "interface Props { size: number }\nexport const A = ({ size }: Props) => size;\nexport const n = (m) => m.size;\n" },
     "a.tsx", 0, 18, "rename",

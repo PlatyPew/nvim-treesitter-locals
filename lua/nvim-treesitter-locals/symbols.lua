@@ -4911,7 +4911,10 @@ function M.type_definition(bufnr, pos, cb, known, all)
     end
 
     local types, places_of
-    local busy = {} ---@type table<tsl.Occ, true> what is being looked at: `x = x.y`
+    local busy = {} ---@type table<string, true> what is being looked at: `x = x.y`
+    local function spot(file, occ) -- (what is made from the index is another table each time)
+      return ('%s:%d:%d'):format(file, occ.row, occ.col)
+    end
 
     --- Where the members of `type` are: with it and all it is based on. `open`: there may be more.
     function places_of(type)
@@ -4943,8 +4946,8 @@ function M.type_definition(bufnr, pos, cb, known, all)
           end
         end
       end
-      if lang == 'go' and type.occ and not busy[type.occ] then
-        busy[type.occ] = true
+      if lang == 'go' and type.occ and not busy[spot(type.file, type.occ)] then
+        busy[spot(type.file, type.occ)] = true
         local decl = node_of(type):parent()
         local body = decl and decl:field('type')[1]
         body = body and body:type() == 'struct_type' and body:named_child(0) or body
@@ -4959,7 +4962,7 @@ function M.type_definition(bufnr, pos, cb, known, all)
             open = open or unclear
           end
         end
-        busy[type.occ] = nil
+        busy[spot(type.file, type.occ)] = nil
       end
       if lang == 'rust' then -- (nearly all there have traits of the library)
         open = vim.iter(places):any(function(place)
@@ -5090,12 +5093,12 @@ function M.type_definition(bufnr, pos, cb, known, all)
       local to = field and decl:field(field)[1]
       if not to or to:type() == 'struct_type' or to:type() == 'interface_type' or to:type() == 'object_type' then
         return { loc }
-      elseif busy[loc.occ] then
+      elseif busy[spot(loc.file, loc.occ)] then
         return {}
       end
-      busy[loc.occ] = true
+      busy[spot(loc.file, loc.occ)] = true
       local out = types(source(loc.file), to)
-      busy[loc.occ] = nil
+      busy[spot(loc.file, loc.occ)] = nil
       if decl:type() == 'type_spec' then -- (Go: a type of its own, with the fields of the other)
         return #out == 0 and to:type() ~= 'qualified_type' and { loc } or {}
       end
@@ -5198,10 +5201,11 @@ function M.type_definition(bufnr, pos, cb, known, all)
     function of(src, node, element, how)
       local at = src.analysis:at((node:start()), (select(2, node:start())))
       local out = {}
-      if not at or busy[at] then
+      local key = at and spot(src.file, at)
+      if not key or busy[key] then
         return out
       end
-      busy[at] = true
+      busy[key] = true
       for _, loc in ipairs(meant(src, node)) do
         local is = is_type(loc)
         if known and (is and not how or not is and is_function(loc.kind) ~= (how == 'called')) then
@@ -5210,7 +5214,7 @@ function M.type_definition(bufnr, pos, cb, known, all)
         end
         vim.list_extend(out, is and (known and original(loc) or { loc }) or types_of_def(loc, nil, element))
       end
-      busy[at] = nil
+      busy[key] = nil
       return out
     end
 
