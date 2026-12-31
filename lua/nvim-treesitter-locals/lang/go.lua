@@ -250,8 +250,8 @@ return {
     for _, child in ipairs(node:named_children()) do
       local ctype = child:type()
       if ctype == 'method_elem' then
-        local params = child:field('parameters')[1]
-        methods[vim.treesitter.get_node_text(child:field('name')[1], source)] = params and vim.treesitter.get_node_text(params, source) or ''
+        local mname = vim.treesitter.get_node_text(child:field('name')[1], source)
+        methods[mname] = vim.treesitter.get_node_text(child, source):sub(#mname + 1)
       elseif ctype ~= 'comment' then
         local base = child:named_child_count() == 1 and child:named_child(0)
         base = base and base:type() == 'generic_type' and base:field('type')[1] or base

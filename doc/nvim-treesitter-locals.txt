@@ -430,8 +430,8 @@ leaves them alone and tells you how many.
   methods of such classes.
 - Go types do not say which interfaces they implement: implementation on an
   interface, or on a method of one, lists the types (or their methods) that
-  have methods of all its names with as many parameters, those of embedded
-  structs included. The types of parameters and results are not compared.
+  have methods of all its names with as many parameters and results, those of
+  embedded types included. The types of these are not compared.
   Nothing is found for an empty interface, for a constraint, and for one that
   embeds something from outside the project (`io.Reader`, `error`). Type
   hierarchy knows nothing of these interfaces, and a rename leaves such

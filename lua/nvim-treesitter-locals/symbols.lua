@@ -3318,21 +3318,26 @@ function M.subtypes(bufnr, pos, cb)
   hierarchy(bufnr, pos, 'subs', cb)
 end
 
---- How many parameters the list has that `text` starts with, nil when it starts with none.
+--- How many parameters and results a method of Go has, as `2 1`, when `text` starts with the list of its
+--- parameters.
 ---@param text string
----@return integer?
+---@return string?
 local function arity(text)
-  local list = text:gsub('/%*.-%*/', ''):gsub('//[^\n]*', ''):match('^%s*(%b())')
-  if list then
+  local function size(list)
     list = list:sub(2, -2):gsub('%b()', ''):gsub('%b{}', ''):gsub('%b[]', ''):gsub(',%s*$', '')
     return list:find('%S') and select(2, list:gsub(',', '')) + 1 or 0
+  end
+  local params, rest = text:gsub('/%*.-%*/', ''):gsub('//[^\n]*', ''):match('^%s*(%b())[ \t]*(.*)')
+  if params then
+    local results = rest:match('^%b()')
+    return size(params) .. ' ' .. (results and size(results) or rest:find('^[^%s{;}]') and 1 or 0)
   end
 end
 
 --- Add the methods of the interface at `place`, and of those it embeds, to `out`.
 ---@param idx tsl.Index
 ---@param place tsl.Place
----@param out table<string, { home: string, count?: integer }>
+---@param out table<string, { home: string, count?: string }>
 ---@param seen table<string, true>
 ---@return boolean? whole false: it embeds something else than interfaces of the project; nil: it is no interface
 local function interface_methods(idx, place, out, seen)
@@ -3370,7 +3375,7 @@ end
 --- The types of Go that have the method `name`, their own or that of a type they embed.
 ---@param idx tsl.Index
 ---@param name string
----@param want { home: string, count?: integer }
+---@param want { home: string, count?: string }
 ---@return table<string, tsl.Holder>
 local function holders(idx, name, want)
   idx.links = idx.links or {}
@@ -3426,7 +3431,7 @@ end
 
 --- What implements the interfaces at `places`, in a language whose types do not say so (Go): the types that
 --- have methods of all their names, or with `method` those methods.
--- ponytail: names and numbers of parameters are compared, not their types, which nothing here knows.
+-- ponytail: names and numbers of parameters and results are compared, not their types, which nothing here knows.
 ---@param idx tsl.Index
 ---@param places tsl.Place[]
 ---@param method string?
