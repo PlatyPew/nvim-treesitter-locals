@@ -64,7 +64,8 @@ local function whole(node)
 end
 
 --- The parser reads a class or namespace after an unknown macro as a function: `class API A {}`,
---- `class API A : public B {}`, `NS_BEGIN namespace n {}`. Kind and name of such a "function".
+--- `class API A : public B {}`, `NS_BEGIN namespace n {}`. Kind and name of such a "function" (no name:
+--- `NS_BEGIN namespace {}`).
 -- ponytail: a class with a macro and several bases is no function either, but an initializer; only
 -- a grammar that knows the macro can read that one.
 ---@return 'class'|'namespace'|nil, TSNode?
@@ -75,7 +76,13 @@ local function misparsed(node, source)
   local kind, head = 'class', node:field('type')[1]
   if not (head and CLASS[head:type()] and #head:field('body') == 0) then
     kind, head = 'namespace', node:field('declarator')[1]
-    if not (head and head:type() == 'identifier' and vim.treesitter.get_node_text(head, source) == kind) then
+    if not head or head:type() ~= 'identifier' then
+      return nil
+    end
+    local before = head:prev_sibling() -- the shorter one of `namespace` and the name is in the error
+    if before and before:type() == 'ERROR' and vim.treesitter.get_node_text(before, source) == kind then
+      return kind, head
+    elseif vim.treesitter.get_node_text(head, source) ~= kind then
       return nil
     end
   end
@@ -83,7 +90,8 @@ local function misparsed(node, source)
   if name and name:type() == 'ERROR' then
     name = name:named_child(0)
   end
-  if name and name:type() == 'identifier' then
+  name = name and name:type() == 'identifier' and name or nil
+  if name or kind == 'namespace' then
     return kind, name
   end
 end
@@ -243,8 +251,9 @@ return vim.tbl_extend('force', c, {
     local ntype = node:type()
     if ntype == 'function_definition' and misparsed(node, source) then
       return false
-    elseif ntype == 'compound_statement' and home(node, source) then
-      return 'both'
+    elseif ntype == 'compound_statement' then
+      local kind, called = home(node, source)
+      return kind and (called and 'both' or false) -- (`NS_BEGIN namespace {}`: as below)
     elseif CLASS[ntype] and #node:field('name') == 0 and #node:parent():field('declarator') == 0 then
       return false -- `union { int a; };`: its members belong to the class around it
     end

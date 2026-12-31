@@ -207,6 +207,25 @@ local IMPORTS = {
     "g.cpp:0:15 g.cpp:1:13 g.hpp:0:26",
   },
   {
+    "cpp: a namespace behind a macro is one, however the parser reads it",
+    {
+      ["g.hpp"] = "namespace geo {\nNS_BEGIN\nnamespace geometry_impl {\nint area();\nint side();\n}\nNS_END\n}\n",
+      ["g.cpp"] = "#include \"g.hpp\"\nnamespace geo {\nNS_BEGIN\nnamespace geometry_impl {\nint area() { return 1; }\nint side() { return area(); }\n}\nNS_END\n}\n",
+      ["m.cpp"] = "#include \"g.hpp\"\nint z = geo::geometry_impl::area();\n",
+    },
+    "g.cpp", 4, 4, "references",
+    "g.cpp:4:4 g.cpp:5:20 g.hpp:3:4 m.cpp:1:28",
+  },
+  {
+    "cpp: a namespace without a name behind a macro has the names of the one around it",
+    {
+      ["g.cpp"] = "namespace geo {\nNS_BEGIN\nnamespace {\nint area() { return 1; }\n}\nint A::get() { return area(); }\nNS_END\n}\n",
+      ["o.cpp"] = "namespace geo {\nint area();\n}\n",
+    },
+    "g.cpp", 3, 4, "references",
+    "g.cpp:3:4 g.cpp:5:22",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",
