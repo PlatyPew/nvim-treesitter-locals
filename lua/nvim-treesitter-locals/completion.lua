@@ -603,7 +603,7 @@ function M.complete(bufnr, pos, cb, dropped)
         if path ~= file and langs.group(idx.files[path].lang) == group then
           found = true
           offer(starting(idx, path), function(sym)
-            return owned(sym, owner), 1
+            return owned(sym, owner, false, true), 1
           end, path, idx.root)
         end
       end
@@ -648,7 +648,7 @@ function M.complete(bufnr, pos, cb, dropped)
       local entry, syms = idx.files[path], index.syms(idx, path)
       if not whole then
         local function member(sym)
-          return owned(sym, item), 1
+          return owned(sym, item, false, true), 1
         end
         known = vim.iter(syms):any(member) or known
         offer(syms, member, path, idx.root)
