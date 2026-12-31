@@ -28,13 +28,8 @@ end
 
 --- Whether `name` is one of the words in the text of `node`.
 local function mentions(node, name, source)
-  return node ~= nil
-    and (' ' .. ts.get_node_text(node, source):gsub('[^%w_\128-\255]+', ' ') .. ' '):find(
-        ' ' .. name .. ' ',
-        1,
-        true
-      )
-      ~= nil
+  local word = '%f[%w_\128-\255]' .. name .. '%f[^%w_\128-\255]'
+  return node ~= nil and ts.get_node_text(node, source):find(word) ~= nil
 end
 
 ---@class tsl.python.Class
