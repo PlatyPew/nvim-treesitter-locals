@@ -130,6 +130,22 @@ local function names_argument(node)
   return next ~= nil and next:type() == '=' and prev ~= nil and prev:type():find('^[,(%[{]$') ~= nil
 end
 
+--- Whether the braces behind a path in a macro call are a block, `at` being what stands before that path: those of
+--- `if k == K::Open { x }` and `|| -> K { x }`, but not of `if let K { x } = k`.
+local function opens_block(at, source)
+  local assigned = false
+  while at and not text(at, source):find('^[,;{]') and at:type() ~= '=>' do
+    local word = text(at, source)
+    if word == 'let' or word == 'for' then
+      return assigned
+    elseif word == '->' or word == 'if' or word == 'while' or word == 'match' or word == 'in' then
+      return true
+    end
+    assigned, at = assigned or word == '=', at:prev_sibling()
+  end
+  return false
+end
+
 --- What `node`, directly in the braces `tree` of a macro call, is as the field of a struct literal or pattern:
 --- `x` in `S { x: 1 }` or `S { x }`. nil when it is none.
 ---@return tsl.RefRule?
@@ -145,7 +161,8 @@ local function literal_field(node, tree, source)
   end
   if after ~= ':' then
     local name = path:match('%f[%w_]%u%w*$')
-    return name and (#name == 1 or name:find('%l')) and { short = true } or nil -- not `if x == MAX { x }`
+    local literal = name and (#name == 1 or name:find('%l')) and text(node, source):find('^[%l_]') -- not `MAX { x }`, `enum E { A }`
+    return literal and not opens_block(at, source) and { short = true } or nil
   end
   local recv = literal_type(tree, source, path)
   return { member = true, recv = recv or '', loose = not recv } -- `json!({ x: 1 })`, `S<T> { x: 1 }`

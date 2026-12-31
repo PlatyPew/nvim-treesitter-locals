@@ -3031,6 +3031,29 @@ describe('imports', function()
     assert.equals(0, skipped)
   end)
 
+  it('takes the block behind a condition or a type in a macro call for no struct literal (Rust)', function()
+    for text, fields in pairs({
+      ['if k == K::Open { x } else { 1 }'] = 0,
+      ['if let Some(y) = K::Open { x }'] = 0,
+      ['match k { _ if a => 1, _ => if K::B { x } }'] = 0,
+      ['for i in Foo { x }'] = 0,
+      ['|| -> Foo { x }'] = 0,
+      ['if let P { x } = p { 1 }'] = 1,
+      ['for P { x } in p { 1 }'] = 1,
+      ['if a { 1 } else { 2 }, p == P { x }'] = 1,
+    }) do
+      project({ ['a.rs'] = 'fn f(x: i32) { m!(' .. text .. '); }\n' })
+      local _, locs = await(symbols.rename, open('a.rs'), { 0, 5 }, 'zz')
+      assert.same({ 2, fields }, { #locs, #vim.tbl_filter(function(loc)
+        return loc.text == 'x: zz'
+      end, locs) }, text)
+      vim.cmd('silent! %bwipeout!')
+    end
+    project({ ['a.rs'] = 'struct Error;\nm! { enum Level { Error, Note } }\n' })
+    local _, locs = await(symbols.rename, open('a.rs'), { 0, 7 }, 'zz')
+    assert.is_nil(locs[2] and locs[2].text)
+  end)
+
   it('does not rename `self` of Rust', function()
     project({ ['a.rs'] = 'struct A;\nimpl A { fn me(&self) -> &A { self } }\n' })
     assert.equals('No symbol under the cursor', (await(symbols.rename, open('a.rs'), { 1, 16 }, 'zz')))
