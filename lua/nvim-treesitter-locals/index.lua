@@ -1342,12 +1342,17 @@ local DIR_MODULES = { init = true, index = true, mod = true, __init__ = true }
 -- (`@/lib/x`, `~/lib/x`: by convention the source directory of a JavaScript project)
 local NO_NAME = { ['@'] = true, ['~'] = true, crate = true, self = true, super = true }
 
+--- Whether the file `path`, called `name`, stands for its directory. In Python only `__init__.py` does.
+local function is_dir_module(name, path)
+  return DIR_MODULES[name] and (name == '__init__' or not path:find('%.pyi?$')) or false
+end
+
 --- The name a file is usually imported under: `util` for util.lua and for util/init.lua.
 ---@param path string
 ---@return string
 function M.module_name(path)
   local name = vim.fs.basename(path):match('^[^.]*')
-  return DIR_MODULES[name] and vim.fs.basename(vim.fs.dirname(path)) or name
+  return is_dir_module(name, path) and vim.fs.basename(vim.fs.dirname(path)) or name
 end
 
 --- Paths of the project by the ways imports write them.
@@ -1376,7 +1381,7 @@ function modules_of(index)
     add(m.base, base, path)
     local parts = vim.list_extend({}, dir_parts[dir])
     local name = vim.fs.basename(stem)
-    if not (DIR_MODULES[name] and #parts > 0) then
+    if not (is_dir_module(name, base) and #parts > 0) then
       parts[#parts + 1] = name
     end
     add(m.file, parts[#parts], { path = path, parts = parts })
@@ -1672,7 +1677,7 @@ local function resolve(index, from, import_path)
     end
     local found = at(path)
     for name in pairs(found and {} or DIR_MODULES) do
-      found = found or at(path .. '/' .. name)
+      found = found or is_dir_module(name, from) and at(path .. '/' .. name) or nil
     end
     return found
   end
