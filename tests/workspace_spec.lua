@@ -1332,6 +1332,14 @@ local IMPORTS = {
     "a.cpp:0:32",
   },
   {
+    "c: a macro counts behind a declaration the parser cannot read",
+    {
+      ["a.h"] = "#define INIT(...) __VA_ARGS__\n#include \"" .. ("x"):rep(300) .. ".h\"\n\nEXTERN Map(int, int) ids INIT( = MAP);\nEXTERN Set(int) set INIT( = SET);\n",
+    },
+    "a.h", 0, 8, "references",
+    "a.h:0:8 a.h:3:25 a.h:4:20",
+  },
+  {
     "cpp: a member in front of a macro with arguments is called what stands first",
     { ["a.cpp"] = "class A {\n  void f() { ++n_; ++s_; }\n  int m;\n  int n_ GUARDED_BY(m) = 0;\n  T* s_ GUARDED_BY(m);\n};\n" },
     "a.cpp", 1, 21, "definition",

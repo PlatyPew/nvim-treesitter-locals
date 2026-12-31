@@ -284,7 +284,8 @@ local function readable(root, text, lang)
     local blank = s and gap:find('[ \t][^ \t]*$')
     local value = text:match('^%(%s*()=%s*[^{%s]', args)
     local list = sign == '=' and text:find('^%s*[={]', stop + 1) or not value and text:find('^%(%s*=', args)
-    if blank and not list and declares((text:sub(math.max(s - 300, 1), s):gsub('^.*[;{}]', ''))) then
+    local from = s and s > 300 and text:find('\n', s - 300, true) or 1
+    if blank and not list and declares((text:sub(from, s):gsub('^.*[;{}]', ''))) then
       put[at - #gap + blank - 1] = '='
       put[value or stop] = value and ' ' or sign == '=' and '+' or sign
       local call = text:sub(math.max(s - 100, 1), s):match('%)([ \t]+[%w_]+)$')
