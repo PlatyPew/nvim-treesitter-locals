@@ -3161,7 +3161,7 @@ function M.read_lines(file, bufnr, first, last)
   return ok and vim.list_slice(lines, first + 1, math.min(last + 1, #lines)) or {}
 end
 
---- The comment that `lines` start with, in C and C++.
+--- The comment that `lines` start with, written `//` or `/* */`.
 local function comment_of(lines)
   local out, open = {}, false
   for _, line in ipairs(lines) do
@@ -3200,7 +3200,7 @@ local function prototype_comment(idx, defs, decls)
   return comment_of(M.read_lines(decl.file, decl.bufnr, decl.range[1], decl.row - 1))
 end
 
-local HOVER_LINES = 16
+local HOVER_LINES = 16 -- of the declaration itself
 
 --- Source of the declaration of the symbol under `pos`, with the comment above it.
 ---@param bufnr integer
@@ -3213,14 +3213,17 @@ function M.hover(bufnr, pos, cb)
       return cb(nil)
     end
     local first, last = loc.range[1], loc.range[2]
-    local lines = M.read_lines(loc.file, loc.bufnr, first, math.min(last, first + HOVER_LINES - 1))
+    local lines = M.read_lines(loc.file, loc.bufnr, first, math.min(last, math.max(first, loc.row) + HOVER_LINES - 1))
     if #lines == 0 then
       return cb(nil)
     end
-    if last - first >= HOVER_LINES then
+    local comment = #comment_of(lines)
+    local most = comment + HOVER_LINES
+    if last - first >= most then
+      lines = vim.list_slice(lines, 1, most)
       lines[#lines + 1] = '…'
     end
-    if #comment_of(lines) == 0 then
+    if comment == 0 then
       lines = vim.list_extend(prototype_comment(idx, locs, decls), lines)
     end
     local ft = loc.bufnr and vim.bo[loc.bufnr].filetype or vim.filetype.match({ filename = loc.file })

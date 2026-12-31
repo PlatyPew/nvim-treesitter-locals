@@ -1928,6 +1928,13 @@ describe('imports', function()
     end
   end)
 
+  it('shows the declaration on hover below a comment of any length', function()
+    local doc = ('/// Line.\n'):rep(20)
+    project({ ['a.rs'] = doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(20) .. '}\n' })
+    local lines = await(symbols.hover, open('a.rs'), { 21, 3 }).lines
+    assert.equals(doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(14) .. '…', table.concat(lines, '\n'))
+  end)
+
   it('goes from a typedef without a body to the struct it names', function()
     for _, ext in ipairs({ 'c', 'cpp' }) do
       project({
