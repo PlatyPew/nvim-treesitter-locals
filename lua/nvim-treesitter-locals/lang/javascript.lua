@@ -67,7 +67,7 @@ local imports = [[
     source: (string) @import.path)
   (import_statement (import_clause (namespace_import (identifier) @import.alias)) source: (string) @import.path (#set! import.star))
   (export_statement
-    (export_clause (export_specifier . [(_) "default"] @import.name alias: (_)? @import.as))
+    (export_clause (export_specifier name: [(_) "default"] @import.name alias: (_)? @import.as))
     source: (string) @import.path)
   (export_statement (namespace_export (identifier) @import.alias) source: (string) @import.path (#set! import.star))
   (assignment_expression left: (_) @_l right: [(identifier) (object)] @export (#eq? @_l "module.exports"))

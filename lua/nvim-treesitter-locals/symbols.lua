@@ -1472,10 +1472,16 @@ local function follow(idx, file, i, module, ns)
       return { file = path, star = true }
     end, vim.tbl_keys(files))
   end
-  local out, modules = defs_at(idx, places, ns)
   local import = not module and not written and idx.files[file].imports[i] or { star = true }
+  local want = not import.star and (import.item or not import.alias and import.name or 'default')
+  if want and want ~= 'default' and langs.group(idx.files[file].lang) == 'ecma' then
+    places = vim.tbl_map(function(place) -- a name the module does not have is not its default export either
+      return (place.name or place.mod == want or not files[place.file]) and place or { file = place.file, star = true }
+    end, places)
+  end
+  local out, modules = defs_at(idx, places, ns)
   local rows = {}
-  if #out == 0 and not import.star and (import.item or not import.alias and import.name or 'default') == 'default' then
+  if #out == 0 and want == 'default' then
     out = defs_at(idx, vim.tbl_map(function(path) -- `export { a as default }`
       return { file = path, name = 'default' }
     end, modules), ns)
@@ -1537,10 +1543,11 @@ end
 ---@param idx tsl.Index
 ---@param loc tsl.Location
 ---@return tsl.Location
+---@return tsl.Location[] way all it leads through, `loc` first
 local function source_of(idx, loc)
-  local at, seen = nil, {}
+  local at, seen, way = nil, {}, {}
   while loc ~= at and not seen[loc.file .. '\0' .. loc.name] do
-    at = loc
+    at, way[#way + 1] = loc, loc
     seen[at.file .. '\0' .. at.name] = true
     local exported, own = at.sym and at.sym.ns == 'module', true
     for i, other in ipairs(exported and idx.files[at.file].imports or {}) do
@@ -1557,7 +1564,7 @@ local function source_of(idx, loc)
       end
     end
   end
-  return loc
+  return loc, way
 end
 
 --- The file of the import whose module path is under `pos`.
@@ -1916,13 +1923,14 @@ function M.references(bufnr, pos, cb)
     for _, i in ipairs(idx and occ and not def and (occ.imp and { occ.imp } or occ.sym.imports) or {}) do
       def = def or follow(idx, file, i, nil, occ.ns)[1]
     end
-    local from = idx and def and def.sym and source_of(idx, def)
-    local listed = vim.iter(locs):any(function(loc)
-      return from and loc.occ == from.occ
-    end)
-    if from and from.sym and not listed then
-      local others, other_links = link(idx, from, idx.files[from.file].lang)
-      vim.list_extend(locs, (with_aliases(others or {}, idx, other_links, true)))
+    for _, from in ipairs(idx and def and def.sym and select(2, source_of(idx, def)) or {}) do
+      local listed = vim.iter(locs):any(function(loc)
+        return loc.occ == from.occ
+      end)
+      if from.sym and not listed then
+        local others, other_links = link(idx, from, idx.files[from.file].lang)
+        vim.list_extend(locs, (with_aliases(others or {}, idx, other_links, true)))
+      end
     end
     cb(sorted(locs, file))
   end)

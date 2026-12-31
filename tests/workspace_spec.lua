@@ -492,6 +492,25 @@ local IMPORTS = {
     "one.ts:0:13",
   },
   {
+    "typescript: the uses of a name given in an export clause, and of what it stands for, are those of an alias too",
+    {
+      ["m.ts"] = "const v = 1;\nexport { v as vv };\n",
+      ["a.ts"] = "import { vv } from './m';\nvv;\n",
+      ["b.ts"] = "import { vv as w } from './m';\nw;\n",
+    },
+    "b.ts", 1, 0, "references",
+    "a.ts:0:9 a.ts:1:0 b.ts:0:15 b.ts:0:9 b.ts:1:0 m.ts:0:6 m.ts:1:14 m.ts:1:9",
+  },
+  {
+    "typescript: a name a module does not have is not its default export",
+    {
+      ["m.ts"] = "const a = 1;\nexport default a;\nexport { gone } from './gen';\n",
+      ["a.ts"] = "import { gone } from './m';\ngone;\n",
+    },
+    "a.ts", 1, 0, "definition",
+    "m.ts:0:0",
+  },
+  {
     "typescript: a default export is found behind an alias that does not spell the file name",
     {
       ["tsconfig.json"] = '{ "compilerOptions": { "paths": { "@button": ["./src/Button"] } } }',
