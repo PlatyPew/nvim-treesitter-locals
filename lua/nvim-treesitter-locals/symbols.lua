@@ -1782,7 +1782,10 @@ end
 local function construction(bufnr, pos)
   local analysis = not index.undecided(bufnr) and locals.get(bufnr, pos)
   local construct = analysis and langs.get(analysis.lang).construct
-  for col = pos[2], construct and math.max(pos[2] - 1, 0) or math.huge, -1 do
+  if not construct then
+    return nil
+  end
+  for col = pos[2], math.max(pos[2] - 1, 0), -1 do
     local range = { pos[1], col, pos[1], col + 1 }
     local tree = locals.parser(bufnr):language_for_range(range):tree_for_range(range)
     local node = tree and tree:root():named_descendant_for_range(unpack(range))
