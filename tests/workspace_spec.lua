@@ -4167,6 +4167,15 @@ describe('imports', function()
         ['b.lua'] = 'Run()\n_G.Run()\nx.Run()\n',
         ['c.lua'] = 'local function f(Run) _G.Run(Run) end\n',
       } },
+      { 'a.lua', 14, 'a.lua:1:14', 2, { -- the same key of a key of the same name, and the same global in another file
+        ['a.lua'] = '\nrun({ env = { PATH = 1 } })\n',
+        ['b.lua'] = 'run({ env = { PATH = 1 } })\nx = { env = { PATH = 1 } }\n',
+        ['c.lua'] = 'local env = { PATH = 1 }\n',
+      } },
+      { 'a.lua', 9, 'a.lua:1:9', 2, {
+        ['a.lua'] = '\nfunction Run() end\n',
+        ['b.lua'] = 'function Run() end\nfunction Run() end\n',
+      } },
       { 'a.lua', 3, 'a.lua:1:3', 2, {
         ['a.lua'] = 'local Run\n_G.Run = 1\n',
         ['b.lua'] = 'Run()\n_G.Run()\n',

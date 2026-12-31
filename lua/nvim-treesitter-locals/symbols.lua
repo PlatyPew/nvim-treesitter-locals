@@ -3154,6 +3154,14 @@ local function left_behind(links, weak)
   local function has_bases(group)
     return idx.files[group.file].bases[group.owner] ~= nil
   end
+  --- Whether both are tables under the same key of tables without a name: `{ env = { PATH = 1 } }` in two files (Lua).
+  local function same_key(a, b)
+    if a.owner ~= b.owner or a.file == b.file or idx.files[a.file].lang ~= 'lua' then
+      return false
+    end
+    local key, other = defined(idx, a.file, a.owner), defined(idx, b.file, b.owner)
+    return key ~= nil and other ~= nil and key.vis == 'member' and other.vis == 'member'
+  end
   local above = {}
   local function related(a, b)
     if (a.decl or b.decl) and not has_bases(a) and not has_bases(b) then
@@ -3178,7 +3186,7 @@ local function left_behind(links, weak)
     local left, kin = false, false
     for _, target in ipairs(group.member and not links.targets[root_of(group)] and targets or {}) do
       -- (`e.name = v` on a local `e` of unknown type)
-      local open = anonymous(group) or anonymous(target) or group.loose or target.loose
+      local open = anonymous(group) or anonymous(target) or group.loose or target.loose or same_key(group, target)
       -- (`int NS::d::f() {}`, with a macro for the namespace)
       left = left or target.space and not group.space and target.space:match('[^:]*$') == group.owner
       if target.space == group.space then -- (what is in another namespace is something else)
@@ -3334,19 +3342,21 @@ local function documented(file, bufnr, sym)
   return out
 end
 
---- How often the global `name` is reached through the table of all globals (`_G.name` in Lua) where that is not known
---- to be the same, as the file has a local of that name.
----@param idx tsl.Index
----@param name string
+--- How often the global `name` of Lua is reached through the table of all globals (`_G.name`) where that is not known
+--- to be the same, as the file has a local of that name, and in files that set it as well.
+---@param links tsl.Links
 ---@param member boolean the other way round: how often without
 ---@return integer
-local function through_globals(idx, name, member)
-  local count = 0
-  for path, syms in index.each(idx, name) do
+local function through_globals(links, member)
+  local idx, count = links.idx, 0
+  for path, syms in index.each(idx, links.name) do
+    local own = links.groups[path .. '\1']
+    local other = not member and own and not links.targets[root_of(own)]
     for _, s in ipairs(idx.files[path].lang == 'lua' and syms or {}) do
       for _, occ in ipairs((s.vis == 'member') ~= member and vim.list_extend(vim.list_slice(s.defs), s.refs) or {}) do
         count = count + ((member or occ.recv == '_G') and 1 or 0)
       end
+      count = count + (other and s.vis == 'export' and #s.defs + #s.refs or 0)
     end
   end
   return count
@@ -3476,7 +3486,7 @@ function M.rename(bufnr, pos, new_name, cb)
     end
     skipped = skipped + set + left
     if links and analysis.lang == 'lua' and (sym.vis ~= 'member' or occ.recv == '_G') then
-      skipped = skipped + through_globals(idx, sym.name, sym.vis == 'member')
+      skipped = skipped + through_globals(links, sym.vis == 'member')
     end
 
     local owners = {} -- of the members that are renamed
