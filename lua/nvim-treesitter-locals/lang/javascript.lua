@@ -101,6 +101,7 @@ local PATTERN = set(
 )
 local PARAM =
   set('formal_parameters required_parameter optional_parameter arrow_function catch_clause')
+local DECLARATION = set('lexical_declaration variable_declaration')
 local FUNCTION = set(
   'function_declaration function_expression arrow_function method_definition generator_function_declaration'
     .. ' generator_function class_static_block internal_module module'
@@ -382,7 +383,7 @@ local function declared(block, source)
   end
   for stmt in block:iter_children() do
     stmt = stmt:type() == 'export_statement' and stmt:field('declaration')[1] or stmt
-    if stmt:type() == 'lexical_declaration' or stmt:type() == 'variable_declaration' then
+    if DECLARATION[stmt:type()] then
       for decl in stmt:iter_children() do
         declare(decl:field('name')[1], decl:field('value')[1])
       end
@@ -458,7 +459,7 @@ local function offers(node, source)
   info.offers = out
   for stmt in info.root:iter_children() do
     local t = stmt:type()
-    if t == 'lexical_declaration' or t == 'variable_declaration' then
+    if DECLARATION[t] then
       for decl in stmt:iter_children() do
         local name, value = decl:field('name')[1], decl:field('value')[1]
         if name and name:type() == 'object_pattern' then
@@ -531,13 +532,7 @@ local function is_shadowed(node, name, source)
       return true
     end
     for _, stmt in ipairs(node:type() == 'statement_block' and node:named_children() or {}) do
-      local t = stmt:type()
-      for _, decl in
-        ipairs(
-          (t == 'lexical_declaration' or t == 'variable_declaration') and stmt:named_children()
-            or {}
-        )
-      do
+      for _, decl in ipairs(DECLARATION[stmt:type()] and stmt:named_children() or {}) do
         local bound = decl:field('name')[1]
         if bound and text(bound, source):find(word) then
           return true
