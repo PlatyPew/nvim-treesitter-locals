@@ -1280,6 +1280,12 @@ local IMPORTS = {
     "a.h:0:4",
   },
   {
+    "cpp: a pointer or parameter behind a macro for nullability is called what stands last",
+    { ["a.cpp"] = "int f(const char* absl_nullable p, int* _Nonnull q) { return *p + *q; }\n" },
+    "a.cpp", 0, 62, "definition",
+    "a.cpp:0:32",
+  },
+  {
     "c: the body of a function stays, although the file includes a macro of the name next to its prototype",
     {
       ["a.h"] = "#ifdef DEBUG\n#define check(x) report(x)\n#else\nint check(int x);\n#endif\n",

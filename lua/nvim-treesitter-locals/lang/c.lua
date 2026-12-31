@@ -112,20 +112,30 @@ local function names(node)
   return false
 end
 
+--- Whether a word is spelled like a macro: `PACKED`, `__unused`, `_Nonnull`, `absl_nullable`.
+local function is_macro(text)
+  return (text:find('^[%u%d_]+$') or text:find('^_[%u_]') or text:find('_nullab') or text:find('_nonnull$')) ~= nil
+end
+
 --- The name behind the macro `node`: in `struct { ... } PACKED name;` and `int *RESTRICT name` the
---- parser takes the macro for the name, and the name for an error.
+--- parser takes the macro for the name, and the name for an error. So it does with the type in `EXTERN type name;`.
 -- ponytail: a macro is told by its spelling, so in `struct { ... } NAME PACKED;` it is the wrong one.
 local function behind(node, source)
-  local text = vim.treesitter.get_node_text(node, source)
-  if text:find('^[%u%d_]+$') or text:find('^__') then
-    local last = node
-    local err = last:next_sibling()
-    while not err and (last:type():find('_declarator$') or KIND[last:type()]) do
-      last = last:parent() -- (a parameter ends before the error)
-      err = last:next_sibling()
-    end
-    local name = err and err:type() == 'ERROR' and err:named_child_count() == 1 and err:named_child(0)
-    return name and name:type() == 'identifier' and names(node) and name or nil
+  local last = node
+  local err = last:next_sibling()
+  while not err and (last:type():find('_declarator$') or KIND[last:type()]) do
+    last = last:parent() -- (a parameter ends before the error)
+    err = last:next_sibling()
+  end
+  local name = err and err:type() == 'ERROR' and err:named_child_count() == 1 and err:named_child(0)
+  if not name or name:type() ~= 'identifier' or not names(node) then
+    return nil
+  elseif is_macro(vim.treesitter.get_node_text(node, source)) then
+    return name
+  end
+  local ftype = node:parent():type() ~= 'pointer_declarator' and declaration(node):field('type')[1]
+  if ftype and ftype:type() == 'type_identifier' and is_macro(vim.treesitter.get_node_text(ftype, source)) then
+    return not is_macro(vim.treesitter.get_node_text(name, source)) and name or nil
   end
 end
 
