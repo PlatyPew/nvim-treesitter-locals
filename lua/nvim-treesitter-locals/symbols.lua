@@ -346,7 +346,7 @@ end
 --- What `find` finds in C and C++, where headers include each other in circles: one walk through all that
 --- `file` includes, instead of the rounds of `cached`. nil when a file on the way has the name from a
 --- `using`, or only out-of-line members of it: that depends on what others found.
----@param all? boolean go on behind the files that have the name, whatever has members of it
+---@param all? boolean go on behind the files that have the name, whatever has members of it; `static` in a header counts
 ---@return tsl.Place[]?
 local function included(idx, file, name, all)
   idx.links = idx.links or {}
@@ -361,7 +361,9 @@ local function included(idx, file, name, all)
     local at = table.remove(stack)
     if not seen[at] then
       seen[at] = true
-      local has = at ~= file and by_path[at] and defined(idx, at, name)
+      local has = at ~= file and by_path[at] and (defined(idx, at, name) or all and vim.iter(index.at(idx, at, name)):any(function(sym)
+        return sym.vis == 'file'
+      end))
       if has then
         places[#places + 1] = { file = at, name = name }
       end
@@ -710,6 +712,14 @@ function Links.new(idx, name, all, pack)
       end
     end
   end
+  for _, group in pairs(shared and shared.decl and not shared.joined and self.groups or {}) do
+    -- `extern inline int f();` below the include of a header with `static inline int f() {}`
+    if not group.member and group.file and not group.decl and vim.iter(shared.defs):all(function(loc)
+      return self:sees(loc.file)[group.file]
+    end) then
+      shared.joined = group
+    end
+  end
   for _, group in pairs(self.groups) do
     if group.member and group.decl and not group.joined and pack.merge_exports and is_namespace(idx, group.file, group.owner) then
       self:join_forward(group)
@@ -753,19 +763,26 @@ end
 --- (`#ifdef __cplusplus`).
 ---@return table<tsl.Group, true>
 function Links:spaceless(file)
-  local out, seen = {}, nil
+  local out = {}
   for _, group in pairs(self.idx.files[file].lang == 'c' and self.groups or {}) do
-    if group.member and is_namespace(self.idx, group.file, group.owner or '') then
-      if not seen then
-        seen = {}
-        for _, place in ipairs(included(self.idx, file, self.name, true) or {}) do
-          seen[place.file] = true
-        end
-      end
-      out[root_of(group)] = seen[group.file] or nil
+    if group.member and is_namespace(self.idx, group.file, group.owner or '') and self:sees(file)[group.file] then
+      out[root_of(group)] = true
     end
   end
   return out
+end
+
+--- The files with the name that `file` includes (C, C++).
+---@return table<string, true>
+function Links:sees(file)
+  local key = 'sees\0' .. file
+  if not self.memo[key] then
+    self.memo[key] = {}
+    for _, place in ipairs(included(self.idx, file, self.name, true) or {}) do
+      self.memo[key][place.file] = true
+    end
+  end
+  return self.memo[key]
 end
 
 --- Join a declaration in a namespace (`namespace app { class Logger; }`) with the one definition in a

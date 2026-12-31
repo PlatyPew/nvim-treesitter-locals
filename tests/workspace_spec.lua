@@ -266,6 +266,16 @@ local IMPORTS = {
     "g.h:4:18",
   },
   {
+    "c: `extern inline` of a function a header has as `static inline` is that one",
+    {
+      ["g.h"] = "static inline int area(int w) { return w; }\n",
+      ["g.c"] = "#include \"g.h\"\nextern inline int area(int w);\n",
+      ["m.c"] = "#include \"g.h\"\nint side(void) { return area(1); }\n",
+    },
+    "g.c", 1, 18, "references",
+    "g.c:1:18 g.h:0:18 m.c:1:24",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",
