@@ -81,7 +81,7 @@ local modules_of ---@type fun(index: tsl.Index): table
 --- Call `work` until it returns false, in slices that let Neovim do other things in between, then `done`.
 ---@param work fun(): boolean? moves on before it can fail: an error skips what it was at
 ---@param done fun()
-local function sliced(work, done)
+function M.sliced(work, done)
   local started = uv.hrtime()
   repeat
     local ok, more = pcall(work)
@@ -93,7 +93,7 @@ local function sliced(work, done)
   until uv.hrtime() - started >= BUDGET_NS
   vim.defer_fn(
     function() -- not vim.schedule(): vim.wait() would run every slice before it looks at the time
-      sliced(work, done)
+      M.sliced(work, done)
     end,
     0
   )
@@ -707,7 +707,7 @@ local function save(index)
   end
   record:encode({ version = VERSION, root = index.root, cpp = index.cpp })
   put()
-  sliced(function()
+  M.sliced(function()
     i = i + 1
     local entry = index.files[paths[i]] -- as it is now: a record is right on its own
     if entry and entry.sec then
@@ -893,7 +893,7 @@ local function list_files(root, cb)
         return name:sub(1, 1) ~= '.' and name ~= 'node_modules'
       end
       local entries = vim.fs.dir(root, { depth = math.huge, skip = skip })
-      return sliced(function()
+      return M.sliced(function()
         local name, kind = entries()
         if kind == 'file' then
           paths[#paths + 1] = name
@@ -1005,7 +1005,7 @@ function M.release()
     end
     -- Lua may not look for garbage for long when little happens. The first cycle may be past the index.
     local cycles = 0
-    sliced(function()
+    M.sliced(function()
       cycles = cycles + (collectgarbage('step') and 1 or 0)
       return cycles < 2
     end, function() end)
@@ -1422,7 +1422,7 @@ function M.update(root, cb, fresh, typing, unasked)
         return file ~= nil
       end
 
-      sliced(check, function()
+      M.sliced(check, function()
         index.unread = unread
         for path in pairs(index.files) do
           if not seen[path] and not buffers[path] then
@@ -1432,7 +1432,7 @@ function M.update(root, cb, fresh, typing, unasked)
         end
         delegate(queue, function(found)
           outputs = found
-          sliced(analyze, function()
+          M.sliced(analyze, function()
             index.checked = uv.now()
             finish()
           end)
@@ -1445,7 +1445,7 @@ function M.update(root, cb, fresh, typing, unasked)
       return scan()
     end
     local without, i = {}, 0
-    sliced(function()
+    M.sliced(function()
       i = i + 1
       local _, lang = lang_of(paths[i] or '', cpp)
       if lang then
@@ -1473,7 +1473,7 @@ function M.update(root, cb, fresh, typing, unasked)
   -- reading a stored index and starting the scan have turns of their own: with a slice of this they block too long
   local function load()
     vim.defer_fn(function()
-      sliced(function()
+      M.sliced(function()
         return load_next(index)
       end, function()
         loaded = true

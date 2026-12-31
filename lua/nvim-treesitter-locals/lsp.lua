@@ -449,8 +449,6 @@ local function move_file(todo, old, new)
   )
 end
 
-local BUDGET_NS = 10e6 -- time per event-loop turn
-
 --- Load the files that are to be edited, a few per turn of the event loop: filetype plugins take their
 --- time.
 ---@param paths string[]
@@ -464,24 +462,19 @@ local function load_files(paths, cb)
   for _, path in ipairs(paths) do
     was[path] = version(path)
   end
-  local function step()
-    local started = uv.hrtime()
-    while i < #paths and uv.hrtime() - started < BUDGET_NS do
-      i = i + 1
-      local path = paths[i]
-      if vim.fn.bufloaded(path) == 0 and version(path) == was[path] then
-        pcall(editable, path)
-        was[path] = version(path)
-      end
+  index.sliced(function()
+    i = i + 1
+    local path = paths[i]
+    if path and vim.fn.bufloaded(path) == 0 and version(path) == was[path] then
+      pcall(editable, path)
+      was[path] = version(path)
     end
-    if i < #paths then
-      return vim.defer_fn(step, 0)
-    end
+    return i < #paths
+  end, function()
     cb(vim.iter(paths):any(function(path)
       return version(path) ~= was[path]
     end))
-  end
-  step()
+  end)
 end
 
 --- Rename the module under `pos` and its file, when the user agrees.
