@@ -99,6 +99,7 @@
 ---  on something of unknown type is most likely one
 ---@field colon_methods? boolean those are, only behind a `:`
 ---@field empty_bases? table<string, true> base classes outside of the project that define no methods
+---@field known_bases? table<string, table<string, true>> those that define only these
 ---@field object_members? table<string, true> methods every class has from the language itself
 ---@field qualified? boolean top-level symbols are also reached with member syntax (`mod.name`)
 ---@field this? string the expression for the class-like thing around it, or the file (`@This()` in Zig)

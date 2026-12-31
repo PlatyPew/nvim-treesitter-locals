@@ -1066,6 +1066,15 @@ local IMPORTS = {
     "A.java:0:19 A.java:2:30",
   },
   {
+    "java: a method is renamed with its overrides when a base outside of the project is known not to have it",
+    {
+      ["R.java"] = "import java.io.Closeable;\npublic class R implements Closeable {\n  public int peek() { return 1; }\n  public void close() {}\n}\n",
+      ["T.java"] = "class T extends R {\n  public int peek() { return 2; }\n  public void close() {}\n}\nclass U { int f(T t, R r) { return t.peek() + r.peek(); } }\n",
+    },
+    "R.java", 2, 13, "rename",
+    "R.java:2:13 T.java:1:13 T.java:4:37 T.java:4:48",
+  },
+  {
     "java: a private method is not what calls of a library method of its name in other files mean",
     {
       ["Registry.java"] = "import java.util.List;\npublic class Registry {\n  private List<String> names;\n  public void register(String n) { add(n); }\n  private void add(String n) { names().add(n); }\n}\n",

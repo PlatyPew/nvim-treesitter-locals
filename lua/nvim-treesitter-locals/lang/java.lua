@@ -315,6 +315,16 @@ return {
   -- defined), and inherited members used bare (externs) all meet the definition by name
   qualified = true,
   empty_bases = langs.set('Object Serializable Cloneable RandomAccess'),
+  known_bases = {
+    AutoCloseable = langs.set('close'),
+    Callable = langs.set('call'),
+    Closeable = langs.set('close'),
+    Comparable = langs.set('compareTo'),
+    Flushable = langs.set('flush'),
+    Iterable = langs.set('forEach iterator spliterator'),
+    Iterator = langs.set('forEachRemaining hasNext next remove'),
+    Runnable = langs.set('run'),
+  },
   -- of strings, classes, collections, streams and the like
   builtin_methods = langs.set('accept add addAll addFirst addLast allMatch andThen anyMatch append apply applyAsInt ascendingIterator'
     .. ' asList asSubclass call cast ceilingEntry ceilingKey charAt chars clear clone close codePointAt collect compare compareTo'

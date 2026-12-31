@@ -4120,6 +4120,7 @@ end
 ---@field supers table<tsl.Type, true> what it is directly based on
 ---@field subs table<tsl.Type, true>
 ---@field known? true a declaration of it was read
+---@field outer? table<string, true> the methods of what it is based on outside of the project, as far as known
 ---@field open? true it may be based on more than `supers`: something outside of the project, or unclear
 
 --- Where the type that `name` means in `file` is.
@@ -4215,10 +4216,11 @@ local function types_of(idx)
       end
       for _, base in ipairs(names) do
         local supers = resolve(file, base)
-        if #supers ~= 1 and not (#supers == 0 and (pack_of(idx, file).empty_bases or {})[base:match('[^.]*$')]) then
-          for _, sub in ipairs(subs) do
-            sub.open = true
-          end
+        local pack, last = pack_of(idx, file), base:match('[^.]*$')
+        local outer = #supers == 0 and ((pack.empty_bases or {})[last] and {} or (pack.known_bases or {})[last])
+        for _, sub in ipairs(#supers ~= 1 and subs or {}) do
+          sub.open = sub.open or not outer or nil
+          sub.outer = vim.tbl_extend('force', sub.outer or {}, outer or {})
         end
         for _, super in ipairs(supers) do
           for _, sub in ipairs(subs) do
@@ -4409,7 +4411,7 @@ function Links:join_overrides()
       end
     end
     for super in pairs(whole and chain or {}) do
-      whole.unsure = whole.unsure or unclear[super] or at[type] and static[super] or not rust and super.open
+      whole.unsure = whole.unsure or unclear[super] or at[type] and static[super] or not rust and (super.open or (super.outer or {})[self.name])
     end
   end
   for group, whole in pairs(families) do
