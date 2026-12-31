@@ -22,6 +22,9 @@ local PATTERN = set(
   'variable_list assignment_statement expression_list pattern_list tuple_pattern list_pattern variable_declarator object_pattern'
     .. ' array_pattern pair_pattern init_declarator pointer_declarator array_declarator'
 )
+-- Those of them that take apart what is on the right by the place: a name nobody needs has to stand there, too.
+-- (Go wants `_` for it.)
+local PLACES = set('variable_list pattern_list tuple_pattern list_pattern array_pattern')
 local DECLARATION = set(
   'variable_declaration lexical_declaration assignment short_var_declaration var_spec local_variable_declaration'
     .. ' let_declaration declaration'
@@ -65,6 +68,16 @@ local function has_child(node, types)
     end
   end
   return false
+end
+
+--- The outermost pattern like `a, (b, c)` around a name.
+---@return TSNode?
+local function places(node)
+  local out
+  while node and PATTERN[node:type()] do
+    out, node = PLACES[node:type()] and node or out, node:parent()
+  end
+  return out
 end
 
 --- The declaration of a local variable around its name.
@@ -184,14 +197,14 @@ function M.find(analysis, root, lines, path)
   local lang = analysis.lang
   local source = table.concat(lines, '\n') .. '\n'
   local found, words = {}, {}
-  local function add(name, def, stmt, sym, doubt)
+  local function add(name, def, stmt, sym, doubt, pattern)
     if (lines[def.row + 1] .. lines[stmt:end_() + 1]):lower():find('noqa') then
       return
     end
     local import = not sym or sym.kind == 'import' or sym.imports ~= nil -- (`local m = require('m')`)
     found[#found + 1] = {
       row = def.row, col = def.col, end_col = def.end_col, name = name, sym = sym, import = import, doubt = doubt,
-      own = import and { stmt:range() } or nil,
+      own = import and { stmt:range() } or nil, pattern = pattern,
       -- (a macro of Rust may use what is imported where it is called)
       range = sym and not (import and lang == 'rust') and sym.scope or { 0, 0, #lines, 0 },
     }
@@ -221,7 +234,7 @@ function M.find(analysis, root, lines, path)
         up = up:parent()
       end
       if stmt then
-        add(sym.name, def, stmt, sym, doubt)
+        add(sym.name, def, stmt, sym, doubt, places(node:parent()))
       end
     end
   end
@@ -295,14 +308,26 @@ function M.find(analysis, root, lines, path)
     local node = root:descendant_for_range(row, col, row, col + #item.name)
     return not node or not node:type():find('comment')
   end
-  local out = {}
-  for _, item in ipairs(found) do
+  local unused = {} ---@type table<string, table<string, true>> the names, by the pattern they stand in
+  found = vim.tbl_filter(function(item)
     local used = foreign and item.import or vim.iter(dynamic):any(function(at)
       return within(at[1], at[2], item.range)
     end) or vim.iter(words[item.name]):any(function(at)
       return uses(item, at)
     end)
-    if not used then
+    if not used and item.pattern then
+      local id = item.pattern:id()
+      unused[id] = unused[id] or { _ = true }
+      unused[id][item.name] = true
+    end
+    return not used
+  end, found)
+  local out = {}
+  for _, item in ipairs(found) do
+    local names = item.pattern and get_text(item.pattern, source):gmatch('[%a_\128-\255][%w_\128-\255]*')
+    if not names or vim.iter(names):all(function(name)
+      return unused[item.pattern:id()][name]
+    end) then
       out[#out + 1] = { row = item.row, col = item.col, end_col = item.end_col, name = item.name, import = item.import, doubt = item.doubt }
     end
   end

@@ -136,7 +136,8 @@ uses are faded with |TSUnused|. There are no diagnostics, signs or messages.
   parameters, loop variables, functions, classes and fields; names other files
   can see; names that start with `_`; variables that are only assigned again;
   names that also stand in a string of the same scope, or in code the parser
-  cannot read; a file or function that calls `eval`, `locals` and the like.
+  cannot read; `ext` in `name, ext = splitext(x)` while `name` is used, but
+  for Go; a file or function that calls `eval`, `locals` and the like.
 - C and C++: nothing in a function that uses a macro of another file or has an
   `#include` in it, which may use any variable. In C++ only numbers and
   pointers.
