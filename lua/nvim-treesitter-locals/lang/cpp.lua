@@ -78,8 +78,8 @@ local function misparsed(node, source)
   end
   local ftype, head = node:field('type')[1], node:field('declarator')[1]
   local kind = ftype and CLASS[ftype:type()] and #ftype:field('body') == 0 and 'class' or nil
-  if not head or not kind and head:type() ~= 'identifier' then
-    return nil
+  if not head or head:type() == 'function_declarator' or not kind and head:type() ~= 'identifier' then
+    return nil -- (`struct A API f() {}` is one)
   end
   local name -- one of the words behind the macros is the declarator, the others are in an error
   for part in node:iter_children() do
