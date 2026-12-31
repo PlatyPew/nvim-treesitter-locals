@@ -333,7 +333,8 @@ end
 --- What `find` finds in C and C++, where headers include each other in circles: one walk through all that
 --- `file` includes, instead of the rounds of `cached`. nil when a file on the way has the name from a
 --- `using`, or only out-of-line members of it: that depends on what others found.
----@param all? boolean go on behind the files that have the name, whatever has members of it; `static` in a header counts
+---@param all? boolean|'named' go on behind the files that have the name, whatever has members of it; `static` in a header
+---  counts, and with 'named' every use
 ---@return tsl.Place[]?
 local function included(idx, file, name, all)
   idx.links = idx.links or {}
@@ -349,7 +350,7 @@ local function included(idx, file, name, all)
     if not seen[at] then
       seen[at] = true
       local has = at ~= file and by_path[at] and (defined(idx, at, name) or all and vim.iter(index.at(idx, at, name)):any(function(sym)
-        return sym.vis == 'file'
+        return sym.vis == 'file' or all == 'named'
       end))
       if has then
         places[#places + 1] = { file = at, name = name }
@@ -550,6 +551,7 @@ end)
 ---@field private? boolean
 ---@field space? string C++: path of the namespace it is in, see `spaces.around`
 ---@field foreign? boolean set in a module from outside the project: `warnings.showwarning = f`
+---@field apart? boolean see `Links:apart`
 ---@field cpp_only? boolean in a namespace: see `Links:spaceless`
 ---@field split? boolean top-level names: an import that leads elsewhere binds the name too
 ---@field loose? boolean it may well be the same thing as another group: set through a variable of unknown
@@ -580,7 +582,8 @@ end
 ---@param idx tsl.Index
 ---@param loc tsl.Location
 ---@param pack tsl.Pack
-local function group_key(idx, loc, pack)
+---@param apart boolean see `Links:apart`
+local function group_key(idx, loc, pack, apart)
   if loc.vis == 'member' then
     local key = home(idx, loc.file) .. '\0' .. (loc.occ.own or loc.recv or '')
     local path, hidden = nil, nil
@@ -589,7 +592,7 @@ local function group_key(idx, loc, pack)
     end
     return path and key .. '\2' .. path .. ((loc.occ.private or hidden) and '\3' or '') or key
   end
-  return (pack.merge_exports and loc.vis ~= 'file' and '' or home(idx, loc.file)) .. '\1'
+  return (pack.merge_exports and loc.vis ~= 'file' and not apart and '' or home(idx, loc.file)) .. '\1'
 end
 
 --- Whether a definition is more than an import that binds the name.
@@ -601,6 +604,40 @@ local function real_def(loc)
   return loc.def and loc.vis ~= 'extern' and not loc.occ.imp -- an import defines nothing
 end
 
+-- What a source file of C or C++ has for itself: nothing links it to one of the same name in another
+local OWN = { macro = true, type = true, constant = true }
+
+--- Whether the macro, type or enumerator of `loc` is one of its source file alone (C, C++): no other file includes
+--- that one, and it includes none that uses the name.
+---@param loc tsl.Location
+---@return boolean
+function Links:apart(loc)
+  local idx, file = self.idx, loc.file
+  if not self.pack.merge_exports or loc.vis ~= 'export' or not file:find('%.[cC][%w+]*$') then
+    return false
+  end
+  local key = 'apart\0' .. file
+  if self.memo[key] == nil then
+    idx.links = idx.links or {}
+    local sources = idx.links.sources
+    if not sources then
+      sources = {}
+      for _, entry in pairs(idx.files) do
+        for _, import in ipairs(entry.imports) do
+          sources[import.path:match('[^/]*$')] = true
+        end
+      end
+      idx.links.sources = sources
+    end
+    local users = included(idx, file, self.name, 'named')
+    self.memo[key] = not self.forward and not sources[vim.fs.basename(file)] and users ~= nil and #users == 0
+      and vim.iter(loc.sym.defs):all(function(def)
+        return OWN[def.kind or loc.sym.kind]
+      end)
+  end
+  return self.memo[key]
+end
+
 ---@param idx tsl.Index
 ---@param name string
 ---@param all tsl.Location[] every occurrence of the name; definitions get their `group`
@@ -608,12 +645,16 @@ end
 ---@return tsl.Links
 function Links.new(idx, name, all, pack)
   local self = setmetatable({ idx = idx, name = name, pack = pack, groups = {}, by_home = {}, memo = {}, embedded = {} }, Links)
+  self.forward = vim.iter(all):any(function(loc) -- `struct S;`, which any file may define
+    return loc.def and loc.decl and loc.vis == 'export'
+  end)
   local function define(loc, foreign)
-    local key = group_key(idx, loc, pack)
+    local apart = self:apart(loc)
+    local key = group_key(idx, loc, pack, apart)
     local group = self.groups[key]
     if not group then
       local member = loc.vis == 'member'
-      local shared = pack.merge_exports and not member and loc.vis ~= 'file'
+      local shared = pack.merge_exports and not member and loc.vis ~= 'file' and not apart
       group = {
         key = key,
         member = member,
@@ -626,6 +667,7 @@ function Links.new(idx, name, all, pack)
         private = loc.occ.private or key:find('\3', 1, true) ~= nil or nil,
         space = key:match('\2([^\3]*)'),
         foreign = foreign,
+        apart = apart,
       }
       self.spaced = self.spaced or group.space ~= nil
       self.groups[key] = group
@@ -731,7 +773,7 @@ function Links.new(idx, name, all, pack)
     end
   end
   for _, loc in ipairs(all) do
-    local owned = loc.vis == 'member' and loc.occ.lex and self.groups[group_key(idx, loc, pack)]
+    local owned = loc.vis == 'member' and loc.occ.lex and self.groups[group_key(idx, loc, pack, false)]
     for _, def in ipairs(owned and owned.defs or {}) do -- `@name.setter` in front of `def name`
       owned.setter = owned.setter or def.range and def.range[1] <= loc.row and loc.row < def.row
     end
@@ -1219,7 +1261,7 @@ function Links:resolve(loc)
   elseif sym.imports and (loc.vis == 'extern' or not vim.iter(sym.defs):any(real)) then
     vim.iter(sym.imports):each(imported)
   elseif loc.vis == 'export' or loc.vis == 'file' then -- a top-level name used in its own file
-    add(root_of(self.groups[group_key(idx, loc, self.pack)]))
+    add(root_of(self.groups[group_key(idx, loc, self.pack, self:apart(loc))]))
   elseif loc.vis == 'extern' then
     local how, res = self:free(loc)
     if how ~= 'bound' then
@@ -1320,7 +1362,7 @@ function Links:free(loc)
   end
   local count, members = 0, false
   for _, group in pairs(self.groups) do
-    if not group.member and has_globals(pack) and not group.module then
+    if not group.member and has_globals(pack) and not group.module and not group.apart then
       found[root_of(group)], count = true, count + 1
     elseif group.member and occ.self or group.member and pack.merge_exports then
       members = members or occ.self ~= nil or is_namespace(idx, group.file, group.owner or '')

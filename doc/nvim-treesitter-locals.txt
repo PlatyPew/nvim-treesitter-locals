@@ -468,6 +468,10 @@ leaves them alone and tells you how many.
   `d` is a global that only another file sets, or when the object is reached
   through a field (`self.item.name = v`, or `local d = self.item`): plain
   tables are written like that too.
+- In C and C++ a macro, type or enumerator that a source file defines, and that
+  nothing it includes uses, is its own: one of the same name elsewhere is
+  another one. A file that others include, or a name that is declared without
+  a body somewhere, is shared.
 - In Lua, definition leads through a field that is set to a function by its
   name (`return { get = get }`, `M.get = get`); declaration stops at the field.
 - Declaration is a prototype or forward declaration where the language has

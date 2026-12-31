@@ -1280,6 +1280,36 @@ local IMPORTS = {
     "a.h:0:4",
   },
   {
+    "c: a macro or type of a source file is not that of another one, unless it includes that",
+    {
+      ["a.c"] = "#include \"a.h\"\n#define CHECK 1\nint a = CHECK;\n",
+      ["a.h"] = "#ifndef CHECK\n#define CHECK 2\n#endif\n",
+      ["b.c"] = "#define CHECK 3\nint b = CHECK;\n",
+      ["c.c"] = "int c = CHECK;\n",
+    },
+    "b.c", 0, 8, "rename",
+    "b.c:0:8 b.c:1:8",
+  },
+  {
+    "c: a macro of a header is not that of a source file that does not include it",
+    {
+      ["a.c"] = "#include \"a.h\"\n#define CHECK 1\nint a = CHECK;\n",
+      ["a.h"] = "#ifndef CHECK\n#define CHECK 2\n#endif\n",
+      ["b.c"] = "#define CHECK 3\nint b = CHECK;\n",
+    },
+    "a.h", 1, 8, "rename",
+    "a.c:1:8 a.c:2:8 a.h:0:8 a.h:1:8",
+  },
+  {
+    "c: a type of a source file that others include is theirs as well",
+    {
+      ["a.c"] = "#include \"b.c\"\nitem x;\n",
+      ["b.c"] = "typedef int item;\n",
+    },
+    "b.c", 0, 12, "rename",
+    "a.c:1:0 b.c:0:12",
+  },
+  {
     "cpp: the call of a macro in front of a block is no function",
     {
       ["t.hpp"] = "#define TEST(a, b) void a##b()\n",
