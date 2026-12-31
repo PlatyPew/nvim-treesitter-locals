@@ -4328,6 +4328,16 @@ describe('imports', function()
     assert.equals('a.py:4:6', fmt(select(2, await(symbols.rename, buf, { 4, 6 }, 'item'))))
   end)
 
+  it('refuses to rename the function of a type that is only one of that name (Rust)', function()
+    project({
+      ['src/lib.rs'] = 'mod b;\nmod c;\n',
+      ['src/c.rs'] = 'use ext::*;\nfn f() { Bb::make() }\n',
+      ['src/b.rs'] = 'pub struct Bb;\nimpl Bb { pub fn make() {} }\npub struct C;\nimpl C { fn make() {} }\n',
+      ['src/d.rs'] = 'pub struct Bb;\n',
+    })
+    assert.matches('It is not certain', (await(symbols.rename, open('src/c.rs'), { 1, 13 }, 'zz')))
+  end)
+
   it('leaves uses on something of unknown type when it renames a method with its overrides', function()
     local cases = {
       {

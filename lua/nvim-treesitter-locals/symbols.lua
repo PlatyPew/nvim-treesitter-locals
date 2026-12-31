@@ -1335,7 +1335,7 @@ function Links:fitting(loc, how, start)
       if sym and sym.kind == 'type' and not owns(idx, place.file, place.name) then
         return fits, count, unlikely
       end
-      known = known or sym ~= nil
+      known = known or sym ~= nil or start and place.name and owns(idx, place.file, place.name)
     end
     local out, left = {}, 0
     for group in pairs(fits) do
@@ -1349,7 +1349,7 @@ function Links:fitting(loc, how, start)
     if left < count and not known and not start then
       return fits, count, true -- a type that a macro makes: it may have the method from the same macro
     end
-    fits, count = out, left
+    fits, count, unlikely = out, left, unlikely or start and not known -- (or another type of that name)
   elseif how == 'weak' then
     unlikely = unlikely or vim.iter(pairs(fits)):any(function(group)
       return vim.iter(group.defs):any(function(def)
