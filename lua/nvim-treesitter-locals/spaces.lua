@@ -153,7 +153,6 @@ end
 ---@param idx tsl.Index
 ---@return tsl.Spaces
 function M.of(idx)
-  idx.links = idx.links or {}
   if idx.links.spaces then
     return idx.links.spaces
   end

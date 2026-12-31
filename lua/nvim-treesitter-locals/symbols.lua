@@ -291,7 +291,6 @@ end
 ---@return fun(idx: tsl.Index, a: string, b: string|integer): tsl.Place[], boolean? external
 local function cached(kind, fn)
   return function(idx, a, b)
-    idx.links = idx.links or {}
     local links = idx.links
     links.open, links.cycle, links.changes = links.open or {}, links.cycle or {}, links.changes or 0
     local open, cycle = links.open, links.cycle
@@ -365,7 +364,6 @@ end
 ---  counts, and with 'named' every use
 ---@return tsl.Place[]?
 local function included(idx, file, name, all)
-  idx.links = idx.links or {}
   local links = idx.links
   links.special = links.special or {}
   if links.special[name] and not all then
@@ -767,7 +765,6 @@ function Links:apart(loc)
   end
   local key = 'apart\0' .. file
   if self.memo[key] == nil then
-    idx.links = idx.links or {}
     local sources = idx.links.sources
     if not sources then
       sources = {}
@@ -4979,7 +4976,6 @@ end
 ---@return fun(file: string, name: string): tsl.Type? find
 ---@return fun(file: string, name: string): tsl.Type[] resolve what `name` means in `file`
 local function types_of(idx)
-  idx.links = idx.links or {}
   local hit = idx.links.types
   if hit then
     return hit[1], hit[2]
@@ -5438,7 +5434,6 @@ end
 ---@param want { home: string, count?: string }
 ---@return table<string, tsl.Holder>
 local function holders(idx, name, want)
-  idx.links = idx.links or {}
   local links, id =
     idx.links, table.concat({ name, want.count or '', is_exported(name) and '' or want.home }, '\0')
   links.holders = links.holders or {}
@@ -6232,7 +6227,7 @@ function M.type_definition(bufnr, pos, cb, known, all)
     local idx = all and all.files[file] and index.with(all, file, analysis)
       or index.single(analysis, file)
     if all and analysis.part then -- (it defines what the file did before: what was found out about names holds)
-      all.links, all.resolved = all.links or {}, all.resolved or {}
+      all.resolved = all.resolved or {}
       idx.links, idx.resolved = all.links, all.resolved
     end
     return run(idx)

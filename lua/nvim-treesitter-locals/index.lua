@@ -43,6 +43,7 @@ local M = {}
 ---@field freed? boolean its files are to be loaded again (see M.release)
 ---@field under? tsl.Index the one that this one stands in for, see M.with
 ---@field spaces? tsl.Spaces the last one, see spaces.lua
+---@field links table what symbols.lua and spaces.lua found out about names, until a file changes
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 M.STD = langs.set('std core alloc') -- the crates that come with Rust
@@ -357,7 +358,7 @@ function M.single(analysis, path)
   if index and index.files[path] then
     return index
   end
-  index = { root = vim.fs.dirname(path), files = {}, names = {}, owners = {} }
+  index = { root = vim.fs.dirname(path), files = {}, names = {}, owners = {}, links = {} }
   set_file(index, path, M.entry(analysis, path))
   analysis.single = index
   return index
@@ -431,7 +432,7 @@ function set_file(index, path, entry)
   if not (old and entry) then
     index.modules = nil
   end
-  index.resolved, index.links = nil, nil -- what symbols.lua found out about names, see there
+  index.resolved, index.links = nil, {}
   local names = entry and entry.names or {}
   for i = 1, #names, 2 do
     local by_path = index.names[names[i]]
@@ -839,7 +840,8 @@ local function get(root)
     index.used = uv.now()
     return index
   end
-  index = index or { root = root, files = {}, names = {}, owners = {}, unread = {}, waiters = {} }
+  index = index
+    or { root = root, files = {}, names = {}, owners = {}, links = {}, unread = {}, waiters = {} }
   indexes[root], index.used, index.freed = index, uv.now(), nil
   watch()
   local file = cache_file(root)
@@ -988,6 +990,7 @@ function M.release()
         files = files,
         names = {},
         owners = {},
+        links = {},
         unread = {},
         waiters = {},
         cpp = index.cpp,
@@ -1310,7 +1313,7 @@ function M.update(root, cb, fresh, typing, unasked)
 
     for path, seen in pairs(index.modules and index.modules.read or {}) do
       if stamp(path) ~= seen.stamp then
-        index.modules, index.resolved, index.links = nil, nil, nil
+        index.modules, index.resolved, index.links = nil, nil, {}
         break
       end
     end
@@ -1333,7 +1336,7 @@ function M.update(root, cb, fresh, typing, unasked)
       end
     end
     if not vim.deep_equal(manifests, index.manifests) then
-      index.manifests, index.modules, index.resolved, index.links = manifests, nil, nil, nil
+      index.manifests, index.modules, index.resolved, index.links = manifests, nil, nil, {}
     end
     index.dirty = index.dirty or index.cpp ~= cpp
     index.cpp = cpp
