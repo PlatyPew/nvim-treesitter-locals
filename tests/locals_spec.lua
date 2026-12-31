@@ -188,6 +188,7 @@ local BASES = {
   { 'python', 'class A(f().B, g(C).D, h[0].E, m.n.F): pass', 'A@0:6: f .B g C .D h .E m.n.F' }, -- `.B`: of what a call gives
   { 'cpp', 'struct A final : public ns::B<int>, ::a::b::C {};', 'A@0:7: ns.B a.b.C' }, -- not `final`; `ns::B` is one name
   { 'cpp', 'NS_BEGIN\nclass Alphabet : public Base { int x; };\n', 'Alphabet@1:6: Base' },
+  { 'cpp', 'class API Letter : public ns::Base { int x; };\n', 'Letter@0:10: ns.Base' },
   { 'typescript', 'abstract class A extends B { abstract m(): void }', 'A@0:15: B' },
   { 'typescript', 'const K = class extends B {};\nconst L = class M extends B {};', 'K@0:6: B, M@1:16: B' },
   { 'typescript', '@D({ a: b }) class A extends B<{ x: C }> {}', 'A@0:19: B' }, -- an object in the head

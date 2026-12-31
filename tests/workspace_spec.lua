@@ -285,6 +285,15 @@ local IMPORTS = {
     "g.cpp:1:5",
   },
   {
+    "cpp: a class with two macros in front of its name is called what stands last",
+    {
+      ["g.hpp"] = "class API WARN_UNUSED Mutex final {\npublic:\n void lock();\n};\nclass API WARN_UNUSED Mutex2 : public Base {\n void lock();\n};\n",
+      ["g.cpp"] = "#include \"g.hpp\"\nvoid Mutex::lock() {}\nvoid Mutex2::lock() {}\n",
+    },
+    "g.cpp", 1, 12, "references",
+    "g.cpp:1:12 g.hpp:2:6",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",

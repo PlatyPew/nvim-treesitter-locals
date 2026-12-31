@@ -76,35 +76,25 @@ local function misparsed(node, source)
   if node:type() ~= 'function_definition' then
     return nil
   end
-  local head = node:field('type')[1]
-  if head and CLASS[head:type()] and #head:field('body') == 0 then
-    local name = head:next_sibling()
-    if name and name:type() == 'ERROR' then
-      name = name:named_child(0)
-    end
-    if name and name:type() == 'identifier' then
-      return 'class', name
-    end
+  local ftype, head = node:field('type')[1], node:field('declarator')[1]
+  local kind = ftype and CLASS[ftype:type()] and #ftype:field('body') == 0 and 'class' or nil
+  if not head or not kind and head:type() ~= 'identifier' then
     return nil
   end
-  head = node:field('declarator')[1]
-  if not head or head:type() ~= 'identifier' then
-    return nil
-  end
-  local kind, name -- one of the words is the declarator, those before or behind it are in an error
+  local name -- one of the words behind the macros is the declarator, the others are in an error
   for part in node:iter_children() do
     local err = part:type() == 'ERROR'
     for i = 0, (err or part:equal(head)) and math.max(part:child_count(), 1) - 1 or -1 do
-      local word_node = err and part:child(i) or part
-      local begins = word_node:type() == 'identifier' and BEGINS[vim.treesitter.get_node_text(word_node, source)]
-      if word_node:type() == ':' then
+      local at = err and part:child(i) or part
+      local text = at:type() == 'identifier' and vim.treesitter.get_node_text(at, source)
+      if at:type() == ':' then
         return kind, name
-      elseif not kind and not begins then
+      elseif not kind and not BEGINS[text] then
         return nil
-      elseif begins then
-        kind = begins
-      elseif word_node:type() == 'identifier' then
-        name = word_node
+      elseif not kind or BEGINS[text] then
+        kind = BEGINS[text]
+      elseif text and text ~= 'final' then
+        name = at
       end
     end
   end
