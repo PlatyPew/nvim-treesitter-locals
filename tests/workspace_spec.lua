@@ -1921,6 +1921,15 @@ describe('imports', function()
     end)
   end
 
+  it('still finds the function in an object literal with a type for a call of it', function()
+    project({ ['a.ts'] = 'type F = (n: number) => void;\ninterface C { cb: F }\nconst c: C = { cb(size) {} };\nfunction go() { c.cb(1); }\n' })
+    local buf = open('a.ts')
+    assert.same({ 'a.ts:2:15' }, vim.tbl_map(function(call)
+      return fmt({ call.item })
+    end, (await(symbols.outgoing_calls, buf, { 3, 9 }))))
+    assert.equals('cb(size)', await(require('nvim-treesitter-locals.signature').signature, buf, { 3, 21 }).label)
+  end)
+
   it('goes to the body when nothing implements the symbol', function()
     local function implementation(files, file, row, col)
       project(files)

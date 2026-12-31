@@ -3184,7 +3184,7 @@ function M.outgoing_calls(bufnr, pos, cb)
         if pending == 0 then
           cb(calls)
         end
-      end)
+      end, nil, true)
     end
   end)
 end
