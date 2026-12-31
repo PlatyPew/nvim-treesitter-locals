@@ -8,6 +8,7 @@ local partial = require('nvim-treesitter-locals.partial')
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
 local locations = require('nvim-treesitter-locals.locations')
+local places = require('nvim-treesitter-locals.places')
 local symbols = require('nvim-treesitter-locals.symbols')
 local ui = require('nvim-treesitter-locals.ui')
 
@@ -536,10 +537,10 @@ function M.complete(bufnr, pos, cb, dropped)
   end
 
   --- Where a class of this file and all it is based on are; only the class itself without an index.
-  ---@return tsl.Place[], boolean open see symbols.lineage
+  ---@return tsl.Place[], boolean open see places.lineage
   local function places_of(idx, owner)
     if idx and idx.files[file] then
-      return symbols.lineage(idx, file, owner, analysis.bases)
+      return places.lineage(idx, file, owner, analysis.bases)
     end
     return { { file = file, name = owner } }, false
   end

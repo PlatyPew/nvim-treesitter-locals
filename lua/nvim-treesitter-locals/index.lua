@@ -43,7 +43,7 @@ local M = {}
 ---@field freed? boolean its files are to be loaded again (see M.release)
 ---@field under? tsl.Index the one that this one stands in for, see M.with
 ---@field spaces? tsl.Spaces the last one, see spaces.lua
----@field links table what symbols.lua and spaces.lua found out about names, until a file changes
+---@field links table what places.lua, spaces.lua and others found out about names, until a file changes
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
 M.STD = langs.set('std core alloc') -- the crates that come with Rust
