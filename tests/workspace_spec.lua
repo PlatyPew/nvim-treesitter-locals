@@ -1091,6 +1091,19 @@ describe('workspace', function()
     assert.equals('A:5(x:8) B:5(y:8)', outline('d.go'))
   end)
 
+  it('finds what is private to a file among the symbols of the project, but nothing inside of a function', function()
+    project({
+      ['a.c'] = 'static int find_c(int a) { int find_local; return a; }\nstatic int find_var;\n',
+      ['b.lua'] = 'local function find_lua()\n  local function find_inner() end\nend\n',
+      ['c.ts'] = "import './d';\nfunction find_ts() {}\nclass FindClass {}\ninterface FindType { a: number }\nexport class FindOut {}\n",
+    })
+    local names = {}
+    for _, loc in ipairs((await(symbols.workspace, open('b.lua'), 'find'))) do
+      names[#names + 1] = loc.name .. ' ' .. loc.kind
+    end
+    assert.same({ 'find_c function', 'find_lua function', 'find_ts function', 'FindClass class', 'FindType interface', 'FindOut class' }, names)
+  end)
+
   it('credits a call to the function before it when several are on one line', function()
     project({ ['a.js'] = 'function a() {}\nconst h = { open: () => a(), close: () => 1 };\n' })
     local call = await(symbols.incoming_calls, open('a.js'), { 0, 9 })[1]

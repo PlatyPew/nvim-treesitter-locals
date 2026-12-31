@@ -206,8 +206,11 @@ function M.recheck()
   end
 end
 
+local TYPES = langs.set('class type interface enum')
+
 --- Every function definition of an analysis, constructors (see tsl.RefRule.range) and file-private
---- ones included: what encloses a call.
+--- ones included: what encloses a call. Types that are private to the file are there as well, without a
+--- `range`, for a search by name (see M.private).
 ---@param analysis tsl.Analysis
 ---@return tsl.Location[] without `file`
 function M.funcs(analysis)
@@ -215,8 +218,11 @@ function M.funcs(analysis)
   for _, s in ipairs(analysis.symbols) do
     for _, o in ipairs(s.defs) do
       local kind = o.kind or s.kind
-      if kind == 'function' or kind == 'method' then
-        funcs[#funcs + 1] = { name = s.name, kind = kind, row = o.row, col = o.col, end_col = o.end_col, range = o.range }
+      local fn, private = kind == 'function' or kind == 'method', s.vis == 'file' or nil
+      if fn or private and TYPES[kind] then
+        funcs[#funcs + 1] = {
+          name = s.name, kind = kind, row = o.row, col = o.col, end_col = o.end_col, range = fn and o.range or nil, private = private,
+        }
       end
     end
     for _, o in ipairs(s.refs) do
@@ -534,6 +540,19 @@ end
 function M.funcs_of(entry)
   local funcs = entry.funcs
   return type(funcs) == 'number' and unpack_at(entry, funcs) or funcs
+end
+
+--- The functions and types private to a file, when the name of one may contain `query`, which is in lower case.
+---@param entry tsl.FileEntry
+---@param query string
+---@return tsl.Location[]
+function M.private(entry, query)
+  if entry.pack and not entry.pack:sub(entry.funcs):lower():find(query, 1, true) then
+    return {} -- (most files; the names stand in there as they are)
+  end
+  return vim.tbl_filter(function(loc)
+    return loc.private
+  end, M.funcs_of(entry))
 end
 
 --- Store the entries that were read from the disk: a header, then a record of path and entry for each,

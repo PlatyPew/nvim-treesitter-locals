@@ -3394,7 +3394,8 @@ end
 
 local MAX_WORKSPACE_SYMBOLS = 1000
 
---- Exported and member definitions of the workspace whose name contains `query`.
+--- Top-level and member definitions of the workspace whose name contains `query`: of those that are private to
+--- their file the functions and types.
 ---@param bufnr integer buffer that selects the workspace
 ---@param query string
 ---@param cb fun(locs: tsl.Location[])
@@ -3422,7 +3423,13 @@ function M.workspace(bufnr, query, cb, dropped)
           end
         end
       end
-      vim.list_extend(locs, sorted(collect({}, path, nil, syms, is_def), ''))
+      local found = collect({}, path, nil, syms, is_def)
+      for _, loc in ipairs(index.private(entry, query)) do
+        if loc.name:lower():find(query, 1, true) then
+          found[#found + 1] = vim.tbl_extend('force', loc, { file = path, vis = 'file', def = true })
+        end
+      end
+      vim.list_extend(locs, sorted(found, ''))
       if #locs >= MAX_WORKSPACE_SYMBOLS then
         break
       end
