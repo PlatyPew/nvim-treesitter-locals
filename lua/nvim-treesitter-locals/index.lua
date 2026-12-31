@@ -1908,22 +1908,15 @@ local function resolve(index, from, import_path, meant)
     end
     local name = import_path:match('^@[^/]+/[^/]+') or import_path:match('^[^/]+') or ''
     local json, dir = package_of(index, here, name)
-    local part = import_path:sub(#name + 2)
-    local starts = { part, 'src/' .. part }
+    local starts = json and exported(json.exports, '.' .. import_path:sub(#name + 1)) or {}
     if json and name == import_path then
-      starts = {
-        json.source or 0,
-        json.types or 0,
-        json.module or 0,
-        json.main or 0,
-        'index',
-        'src/index',
-      }
+      vim.list_extend(starts, { json.source or 0, json.types or 0 })
+      vim.list_extend(starts, { json.module or 0, json.main or 0, 'index', 'src/index' })
+    elseif json then
+      local part = import_path:sub(#name + 2)
+      vim.list_extend(starts, { part, 'src/' .. part })
     end
-    starts = json
-        and vim.list_extend(exported(json.exports, '.' .. import_path:sub(#name + 1)), starts)
-      or starts
-    for _, start in ipairs(json and starts or {}) do
+    for _, start in ipairs(starts) do
       local files = type(start) == 'string' and script(absolute(dir, './' .. start))
       if files then
         return files
