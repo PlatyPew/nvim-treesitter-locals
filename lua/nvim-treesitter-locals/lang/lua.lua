@@ -112,6 +112,7 @@ local BINDINGS = [[
 ---@field owner? string
 ---@field set? TSNode[] every value it is given
 ---@field unknown? boolean see is_unknown
+---@field path? string|false see global_path
 
 --- What binds the names of a file: every local, parameter and loop variable by name, in source
 --- order, the globals it sets, and the names of its imports. The last file is kept: the hooks run
@@ -176,7 +177,7 @@ local function read_bindings(node, source)
       elseif item:child(0):type() == 'local' then
         file.functions[get_text(item:field('name')[1], source)] = true
       end
-      for param in (params and params:iter_children() or function() end) do
+      for _, param in ipairs(params and params:field('name') or {}) do
         add(get_text(param, source), { s = s, e = e, fn = item })
       end
     elseif cap == 'loop' then
@@ -229,7 +230,7 @@ end
 
 --- Whether `tbl` is the table of all globals and `name` in it one, which nothing local in the file is called like.
 local function is_global(tbl, name, source)
-  if tbl:type() ~= 'identifier' or get_text(tbl, source) ~= '_G' then
+  if tbl:byte_length() ~= 2 or get_text(tbl, source) ~= '_G' then
     return false
   end
   read_bindings(tbl, source)
@@ -240,28 +241,28 @@ end
 --- for `fn` after `local fn = vim.fn`. nil for any other table.
 ---@param own? boolean not for a local with a name of its own
 local function global_path(tbl, source, own)
-  local head = tbl
-  while head:type() == 'dot_index_expression' do
-    head = head:field('table')[1]
+  local ttype = tbl:type()
+  if ttype ~= 'identifier' and ttype ~= 'dot_index_expression' then
+    return nil
   end
-  local path = head:type() == 'identifier' and get_text(tbl, source) or ''
-  local name, rest = path:match('^([%a_][%w_]*)([%w_.]*)$')
+  local name, rest = get_text(tbl, source), ''
+  if ttype ~= 'identifier' then
+    name, rest = name:match('^([%a_][%w_]*)([%w_.]*)$') -- (nil for `f().x`)
+  end
   if not name or name == 'self' or file.functions[name] or file.globals[name] then
     return nil
   end
-  local binding = find(name, start_of(head))
-  if binding then
+  local binding = find(name, start_of(tbl))
+  if not binding then
+    return name == '_G' and rest ~= '' and rest:sub(2) or name .. rest
+  elseif binding.path == nil then
     local value = not binding.import and binding.set and #binding.set == 1 and binding.value
     if value and value:type() == 'function_call' and get_text(value:field('name')[1], source) == 'assert' then
       value = value:field('arguments')[1]:named_child(0) -- `local vim = assert(vim)`
     end
-    local stands_for = value and global_path(value, source)
-    if not stands_for or own and stands_for ~= name then
-      return nil
-    end
-    path = stands_for .. rest
+    binding.path = value and global_path(value, source) or false
   end
-  return (path:gsub('^_G%.', ''))
+  return binding.path and (not own or binding.path == name) and binding.path .. rest or nil
 end
 
 --- Owner of the table a function is stored in: `T` for `function T.f`, `T.f = function` and
