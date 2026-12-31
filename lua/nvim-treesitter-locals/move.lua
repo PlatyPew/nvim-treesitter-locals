@@ -925,19 +925,18 @@ function M.importers(idx, file)
     return (start == root .. '/src' or inside(start, from)) and not packages[start]
   end
 
-  --- Whether `path` certainly leads to `file`, and whether to all of it, not to a name in there.
+  --- Whether `path` certainly leads to `file`; in Rust also whether to all of it, not to a name in there.
   local function leads(from, path)
     local files, rest = index.resolve_path(idx, from, path)
     if not files[file] then
-      return false, false
+      return false
     elseif group == 'go' then
-      return path:find('/') ~= nil or go_mod, true
+      return path:find('/') ~= nil or go_mod
     elseif group == 'java' then -- (the files of a folder that use a name are not the ones that define it)
-      return #rest == 0 or ('.' .. path .. '.'):find('.' .. name .. '.', 1, true) ~= nil, #rest == 0
+      return #rest == 0 or ('.' .. path .. '.'):find('.' .. name .. '.', 1, true) ~= nil
     elseif group == 'ecma' then
       local package = path:match('^@[^/]+/[^/]+') or path:match('^[^/]+')
-      return guess(idx, from, path)[file] or index.package_of(idx, dirname(from), package) ~= nil,
-        true
+      return guess(idx, from, path)[file] or index.package_of(idx, dirname(from), package) ~= nil
     elseif group == 'rust' then
       local first, _, parts = path:match('^[%w_]+'), path:gsub('[%w_]+', '')
       local function below(start) -- (else it is the module `start` that was found)
@@ -948,8 +947,7 @@ function M.importers(idx, file)
       local rooted = first == 'crate' or first == 'self' or first == 'super'
       return rooted or below('self') or not below('super') and not below('crate'), #rest == 0
     end
-    return guess(idx, from, path)[file] and (path:find('^%.') ~= nil or starts_right(from, path)),
-      true
+    return guess(idx, from, path)[file] and (path:find('^%.') ~= nil or starts_right(from, path))
   end
 
   --- `leads`, asked once for all files of a folder.
