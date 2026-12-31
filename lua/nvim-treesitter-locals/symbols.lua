@@ -701,6 +701,15 @@ function Links.new(idx, name, all, pack)
       root_of(group).joined = root_of(group) ~= spaces[path] and spaces[path] or nil
     end
   end
+  local shared = pack.merge_exports and self.groups['\1']
+  for _, loc in ipairs(shared and shared.defs or {}) do
+    for group in pairs(self:spaceless(loc.file)) do
+      if group ~= root_of(shared) then
+        root_of(shared).decl = root_of(shared).decl and group.decl
+        group.joined = root_of(shared)
+      end
+    end
+  end
   for _, group in pairs(self.groups) do
     if group.member and group.decl and not group.joined and pack.merge_exports and is_namespace(idx, group.file, group.owner) then
       self:join_forward(group)
@@ -738,6 +747,25 @@ function Links.new(idx, name, all, pack)
     end
   end
   return self
+end
+
+--- The groups in a namespace that are none to `file`, in C: a header it includes has the namespace for C++ only
+--- (`#ifdef __cplusplus`).
+---@return table<tsl.Group, true>
+function Links:spaceless(file)
+  local out, seen = {}, nil
+  for _, group in pairs(self.idx.files[file].lang == 'c' and self.groups or {}) do
+    if group.member and is_namespace(self.idx, group.file, group.owner or '') then
+      if not seen then
+        seen = {}
+        for _, place in ipairs(included(self.idx, file, self.name, true) or {}) do
+          seen[place.file] = true
+        end
+      end
+      out[root_of(group)] = seen[group.file] or nil
+    end
+  end
+  return out
 end
 
 --- Join a declaration in a namespace (`namespace app { class Logger; }`) with the one definition in a
@@ -1047,6 +1075,10 @@ function Links:free(loc)
   local own = self.groups[home(idx, loc.file) .. '\1']
   if own then
     return 'bound', { [root_of(own)] = true }
+  end
+  local spaceless = self:spaceless(loc.file)
+  if next(spaceless) then
+    return 'bound', spaceless
   end
   for _, import in ipairs(idx.files[loc.file].imports) do
     if not import.name then
@@ -1466,7 +1498,7 @@ local function link(idx, from, from_lang, defs_only, overrides)
     if langs.group(lang) == group then
       -- members and top-level names only mix where `mod.name` reaches a top-level name
       collect(all, path, path == file and from.bufnr or nil, vim.tbl_filter(function(s)
-        return (pack.qualified or (s.vis == 'member') == member)
+        return (pack.qualified or (s.vis == 'member') == member or lang == 'cpp') -- (see `Links:spaceless`)
           and index.shared(s, path, lang)
           -- (in C++ a member may be a value in one owner and a field in another)
           and (not occ.ns or not is_value(s.kind, s.ns) or s.vis == 'extern' or s.vis == 'member' and pack.merge_exports)

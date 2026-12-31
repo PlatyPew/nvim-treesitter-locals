@@ -245,6 +245,27 @@ local IMPORTS = {
     "g.c:12:24 g.c:6:4 g.h:6:4 g.h:7:40",
   },
   {
+    "c: a namespace for C++ only is none for the C files of a project with both",
+    {
+      ["n.cpp"] = "#include \"g.h\"\nint n = geo::impl::area(1);\nnamespace own { int area(); }\n",
+      ["o.c"] = "int area(int w);\n",
+      ["g.h"] = "#include <a.h>\n#ifdef __cplusplus\nextern \"C\" {\nnamespace geo {\nnamespace impl {\n#endif\nint area(int w);\nstatic inline int twice(int w) { return area(w); }\n#ifdef __cplusplus\n}\n}\n}\n#endif\n",
+      ["g.c"] = "#include \"g.h\"\n#ifdef __cplusplus\nextern \"C\" {\nnamespace geo {\nnamespace impl {\n#endif\nint area(int w) { return w; }\n#ifdef __cplusplus\n}\n}\n}\n#endif\nint side(void) { return area(1); }\n",
+    },
+    "g.c", 6, 4, "references",
+    "g.c:12:24 g.c:6:4 g.h:6:4 g.h:7:40 n.cpp:1:19 o.c:0:4",
+  },
+  {
+    "c: a function in the body of a namespace for C++ only is found from C",
+    {
+      ["g.h"] = "#ifdef __cplusplus\nextern \"C\" {\nnamespace geo {\n#endif\nstatic inline int area(int w) { return w; }\n#ifdef __cplusplus\n}\n}\n#endif\n",
+      ["g.c"] = "#include \"g.h\"\nint side(void) { return area(1); }\n",
+      ["n.cpp"] = "namespace own { int area() { return 1; } }\n",
+    },
+    "g.c", 1, 24, "definition",
+    "g.h:4:18",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",
