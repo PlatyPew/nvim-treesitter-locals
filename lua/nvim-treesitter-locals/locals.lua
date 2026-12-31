@@ -138,8 +138,23 @@ local STAYS = { var = true, parameter = true, field = true, import = true }
 local MEMBER_NODES = { field_identifier = true, property_identifier = true }
 -- First word of scope node types that own their members (`struct_specifier`, `class_declaration`).
 local OWNERS = langs.set('class struct union enum interface trait impl')
+--- A function that tells whether a node type fits one of `patterns`; it remembers the answer for each.
+---@param patterns string[]
+---@return fun(node_type: string): boolean
+local function matcher(patterns)
+  local known = {} ---@type table<string, boolean>
+  return function(node_type)
+    if known[node_type] == nil then
+      known[node_type] = vim.iter(patterns):any(function(pat)
+        return node_type:find(pat) ~= nil
+      end)
+    end
+    return known[node_type]
+  end
+end
+
 -- Nodes in the head of a declaration that hold no base class; the bodies are those of class expressions.
-local NO_BASE = {
+local no_base = matcher({
   'comment',
   'annotation',
   'decorator',
@@ -156,22 +171,11 @@ local NO_BASE = {
   '^string',
   '^object$',
   '^where_clause$',
-}
+})
 -- Node types a declaration never grows beyond when looking for its full extent.
 local CONTAINER =
   '^[%a_]*block$|^[%a_]*body$|^[%a_]*_list$|^chunk$|^program$|^module$|^source_file$|^translation_unit$|^compound_statement$|^preproc_if|^preproc_el|^object$|^object_type$|^table_constructor$'
-local containers = vim.split(CONTAINER, '|', { plain = true })
-
-local known = {} ---@type table<string, boolean>
-
-local function is_container(node_type)
-  if known[node_type] == nil then
-    known[node_type] = vim.iter(containers):any(function(pat)
-      return node_type:find(pat) ~= nil
-    end)
-  end
-  return known[node_type]
-end
+local is_container = matcher(vim.split(CONTAINER, '|', { plain = true }))
 
 -- Nodes in front of a declaration that belong to it (Rust; TypeScript has those of a method there).
 local ATTRIBUTES = { attribute_item = true, decorator = true }
@@ -269,23 +273,16 @@ local function is_shorthand(node)
 end
 
 --- Whether a node type is a path of names (`a.b`, `a::b`), told by the usual grammar names.
-local function is_path(ntype)
-  for _, word in ipairs({
-    'dot_index',
-    '^attribute$',
-    'member',
-    '^field_',
-    'selector',
-    'scoped',
-    'qualified',
-    'nested',
-  }) do
-    if ntype:find(word) then
-      return true
-    end
-  end
-  return false
-end
+local is_path = matcher({
+  'dot_index',
+  '^attribute$',
+  'member',
+  '^field_',
+  'selector',
+  'scoped',
+  'qualified',
+  'nested',
+})
 
 --- The node before `node` in the same parent, but for comments: they may stand between the lines of a chain.
 ---@param node TSNode?
@@ -401,10 +398,8 @@ end
 ---@param out string[]
 local function base_names(node, source, out)
   local ntype, count = node:type(), node:named_child_count()
-  for _, pat in ipairs(NO_BASE) do
-    if ntype:find(pat) then
-      return
-    end
+  if no_base(ntype) then
+    return
   end
   local names = count == 0 and { ts.get_node_text(node, source):match(NAME) } or {}
   for i = 0, ntype:find('^subscript') and 0 or count - 1 do -- (`Base[T]`)
