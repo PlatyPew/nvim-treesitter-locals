@@ -457,8 +457,9 @@ leaves them alone and tells you how many.
   `import { notify as say }`), a rename leaves the alias as it is.
 - In JavaScript and TypeScript `exports.f = g` and
   `module.exports = { f: g }` at the top level of a script count like
-  `export { g as f }`, unless `f` gets something else as well. A getter that
-  only returns `require('./x')` leads on to what that module exports.
+  `export { g as f }`, unless `f` gets something else as well or the file
+  exports something else as `g`. A getter that only returns `require('./x')`
+  leads on to what that module exports.
 - JavaScript and TypeScript imports follow `paths` and `baseUrl` of the
   nearest `tsconfig.json` or `jsconfig.json` in the project, with what it
   `extends`. If it has neither, the configs it `references` are asked; when
