@@ -184,6 +184,7 @@ language server:
   Declaration         |vim.lsp.buf.declaration()|
   References          |vim.lsp.buf.references()|, grr
   Implementation      |vim.lsp.buf.implementation()|, gri
+  Type definition     |vim.lsp.buf.type_definition()|, grt
   Type hierarchy      |vim.lsp.buf.typehierarchy()| with "subtypes" or "supertypes"
   Call hierarchy      |vim.lsp.buf.incoming_calls()|, |vim.lsp.buf.outgoing_calls()|
   Rename              |vim.lsp.buf.rename()|, grn (whole project with `cross_file`)
@@ -306,6 +307,10 @@ Keys of the `keymaps` option. Each maps a key of your choice, buffer-locally:
                            override one, else to the body of the symbol (LSP,
                            treesitter fallback)
   `goto_implementation_ts`   Go to implementation (treesitter only)
+  `goto_type_definition`     Go to the type of a variable, field or parameter, or
+                           the one a function returns, where the code names it
+                           (LSP, treesitter fallback)
+  `goto_type_definition_ts`  Go to the type (treesitter only)
   `list_usages`              List all usages, definitions excluded. This is what
                            `goto_implementation` did in earlier versions
   `list_importers`           List the places in the project that import the
@@ -320,9 +325,9 @@ The LSP server still has signature help: with `lsp = true` use CTRL-S in insert
 mode, or |vim.lsp.buf.signature_help()|.
 
 No keys are set by default. With `lsp = true` Neovim's own keys already cover
-rename, references, implementation, hover and signature help, so the four in
-|nvim-treesitter-locals-setup| are enough. Without it, this is a complete set
-on the same keys: >lua
+rename, references, implementation, type definition, hover and signature help,
+so the four in |nvim-treesitter-locals-setup| are enough. Without it, this is a
+complete set on the same keys: >lua
     keymaps = {
       goto_definition = "gd",
       goto_declaration = "gD",
@@ -331,6 +336,7 @@ on the same keys: >lua
       smart_rename = "grn",
       find_references_xref = "grr",
       goto_implementation = "gri",
+      goto_type_definition = "grt",
     }
 <
 ==============================================================================
@@ -460,6 +466,16 @@ leaves them alone and tells you how many.
   embeds something from outside the project (`io.Reader`, `error`). Type
   hierarchy knows nothing of these interfaces, and a rename leaves such
   methods alone and counts them.
+- Type definition goes by what is written: the type declared for a name
+  (through pointers, `Optional[X]`, `X[]`, `Vec<X>` and the like), or an
+  object made right there: `x = User()`, `new User()`, `User{}`, in Rust and
+  Zig `User::new()` and `User.init()` that return `Self` or `User`; in `b = a`
+  what is written for `a`. Several types are listed. Nothing is found for the
+  result of any other call, a loop variable, one of several names set at once,
+  a function type, a type parameter or a type outside the project, nor in Lua,
+  which declares no types. In Python and JavaScript every place that sets the
+  variable has to tell. For `obj.name` the type of `obj` has to be known the
+  same way, and in Rust the method be in the file of the type.
 - Signature help shows the text of the declaration. Among overloads it
   picks the one that takes as many arguments as are written; types are not
   compared. A call that creates an object shows the constructor. Calls through
@@ -516,6 +532,13 @@ navigation.goto_implementation({bufnr})
 
 navigation.goto_implementation_ts({bufnr})
     Go to implementation (treesitter only).
+
+navigation.goto_type_definition({bufnr})
+    Go to the type of a variable, field or parameter, or the one a function
+    returns: a language server when one is attached, treesitter otherwise.
+
+navigation.goto_type_definition_ts({bufnr})
+    Go to the type (treesitter only).
 
 navigation.list_usages({bufnr})
     List all usages, imports included, definitions excluded.

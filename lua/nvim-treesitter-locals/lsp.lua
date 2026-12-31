@@ -164,6 +164,12 @@ for _, kind in ipairs({ 'definition', 'declaration', 'implementation' }) do
   end
 end
 
+handlers['textDocument/typeDefinition'] = function(bufnr, params, reply)
+  symbols.type_definition(bufnr, { params.position.line, params.position.character }, function(locs)
+    reply(vim.tbl_map(M.location, locs))
+  end)
+end
+
 handlers['textDocument/references'] = function(bufnr, params, reply)
   local kind = params.context and params.context.includeDeclaration and 'references' or 'usages'
   symbols[kind](bufnr, { params.position.line, params.position.character }, function(locs)
@@ -686,6 +692,7 @@ local capabilities = {
   definitionProvider = true,
   declarationProvider = true,
   implementationProvider = true,
+  typeDefinitionProvider = true,
   callHierarchyProvider = true,
   typeHierarchyProvider = true,
   referencesProvider = true,

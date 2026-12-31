@@ -26,6 +26,8 @@ local M = {}
 ---@field smart_rename_ts? string|false Rename symbol (treesitter only)
 ---@field goto_implementation? string|false Go to subtypes or overriding methods, else to the body (LSP -> treesitter fallback)
 ---@field goto_implementation_ts? string|false Go to subtypes or overriding methods, else to the body (treesitter only)
+---@field goto_type_definition? string|false Go to the type of a variable, field or function (LSP -> treesitter fallback)
+---@field goto_type_definition_ts? string|false Go to the type of a variable, field or function (treesitter only)
 ---@field list_usages? string|false List all usages, definitions excluded
 ---@field list_importers? string|false List the imports of the current file in the project (needs cross_file)
 ---@field find_references_xref? string|false List all occurrences, definitions included (LSP -> treesitter fallback)
@@ -56,6 +58,8 @@ local keymap_actions = {
   smart_rename_ts = { 'rename', 'smart_rename_ts', 'Smart rename (treesitter)' },
   goto_implementation = { 'navigation', 'goto_implementation', 'Go to implementation' },
   goto_implementation_ts = { 'navigation', 'goto_implementation_ts', 'Go to implementation (treesitter)' },
+  goto_type_definition = { 'navigation', 'goto_type_definition', 'Go to type definition' },
+  goto_type_definition_ts = { 'navigation', 'goto_type_definition_ts', 'Go to type definition (treesitter)' },
   list_usages = { 'navigation', 'list_usages', 'List usages' },
   list_importers = { 'navigation', 'list_importers', 'List importers' },
   find_references_xref = { 'xref', 'find_references', 'Find references (cross-file)' },

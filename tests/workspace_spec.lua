@@ -992,10 +992,11 @@ describe('workspace', function()
     local actions = {
       ['textDocument/declaration'] = { 'navigation', 'goto_declaration' },
       ['textDocument/implementation'] = { 'navigation', 'goto_implementation' },
+      ['textDocument/typeDefinition'] = { 'navigation', 'goto_type_definition' },
       ['textDocument/references'] = { 'xref', 'find_references' },
     }
     local buf, asked, fell_back = open('b.lua'), {}, {}
-    local capabilities = { declarationProvider = true, implementationProvider = true, referencesProvider = true }
+    local capabilities = { declarationProvider = true, implementationProvider = true, typeDefinitionProvider = true, referencesProvider = true }
     local id = fake_server('navigates', capabilities, function(method)
       asked[method] = true
     end)
@@ -2264,6 +2265,71 @@ describe('imports', function()
         return assert.equals(expected, fmt(locs))
       end
       assert.equals(expected, fmt(await(symbols[op], buf, { row, col })))
+    end)
+  end
+
+  -- files, the one the cursor is in, and by the text around the cursor (`|`) where that leads
+  for lang, case in pairs({
+    c = { { ['user.h'] = 'typedef struct user { int id; struct pet *pet; } User;\nstruct pet { int age; };\nUser *load(int id);\n',
+      ['a.c'] = '#include "user.h"\n#include <stdio.h>\nint main(void) {\n  const User *u = load(1); struct pet pets[3]; FILE *f; int n;\n  u->pet; pets; f; n; (void)u;\n  User (*cb)(int);\n}\n' }, 'a.c', {
+      ['(void)|u'] = 'user.h:0:49', ['; |pets;'] = 'user.h:1:7', ['u->|pet'] = 'user.h:1:7', ['= |load'] = 'user.h:0:49', ['const |User'] = 'user.h:0:49',
+      ['; |f;'] = '', ['; |n;'] = '', ['(*|cb'] = '' } },
+    cpp = { { ['user.hpp'] = 'namespace app {\nclass Pet {};\nclass User { public: User(int); Pet *pet; auto best() const -> Pet; };\n}\ntypedef struct Box {\n  int n;\n} Box;\n',
+      ['a.cpp'] = '#include "user.hpp"\n#include <vector>\nUser *make();\nvoid f(const std::vector<app::User> &us, app::User &v) {\n  auto a = app::User(1); auto b = new app::User(1); auto c = make(); auto &d = v;\n'
+        .. '  a; b; c; d; us; v.pet; v.best(); for (auto e : us) e; Box box;\n}\n' }, 'a.cpp', {
+      ['  |a;'] = 'user.hpp:2:6', [' |b;'] = 'user.hpp:2:6', [' |c;'] = '', [' |d;'] = 'user.hpp:2:6', [' |us;'] = 'user.hpp:2:6', ['v.|pet'] = 'user.hpp:1:6',
+      ['v.|best'] = 'user.hpp:1:6', [') |e;'] = '', ['Box |box'] = 'user.hpp:4:15' } },
+    go = { { ['go.mod'] = 'module x\n', ['pets/pets.go'] = 'package pets\ntype Pet struct{ Owner *Person }\ntype Person struct{}\n', ['b.go'] = 'package main\nimport "x/pets"\ntype User struct{ Pet pets.Pet }\n',
+      ['a.go'] = 'package main\nimport "x/pets"\nvar all map[string][]*User\nfunc get() (*User, error) { return nil, nil }\nfunc f(p *pets.Pet, u User) {\n'
+        .. '  a, b := &User{}, pets.Pet{}\n  c, err := get()\n  d := a\n  use(a, b, c, d, err, p, all, u.Pet, u.Pet.Owner)\n}\n' }, 'a.go', {
+      ['use(|a'] = 'b.go:2:5', [', |b,'] = 'pets.go:1:5', [', |c,'] = '', [', |d,'] = 'b.go:2:5', [', |p,'] = 'pets.go:1:5', [', |all,'] = 'b.go:2:5',
+      ['= |get'] = 'b.go:2:5', ['u.|Pet,'] = 'pets.go:1:5', ['Pet.|Owner'] = 'pets.go:2:5', ['&|User'] = 'b.go:2:5' } },
+    java = { { ['m/User.java'] = 'package m;\npublic class User { public Pet pet; }\n', ['m/Pet.java'] = 'package m;\npublic class Pet {}\n',
+      ['A.java'] = 'import m.User;\nimport m.Pet;\nimport java.util.*;\nclass A {\n  private Map<String, List<User>> all; Pet[] pets;\n  Optional<User> find(User u, Pet... rest) {\n'
+        .. '    var a = new User(); var b = find(a); String s;\n    use(all, a, b, s, rest, u.pet, this.pets);\n    return find(a);\n  }\n}\n' }, 'A.java', {
+      ['use(|all'] = 'User.java:1:13', [', |a,'] = 'User.java:1:13', [', |b,'] = '', [', |s,'] = '', [', |rest'] = 'Pet.java:1:13', ['u.|pet'] = 'Pet.java:1:13',
+      ['this.|pets'] = 'Pet.java:1:13', ['return |find'] = 'User.java:1:13' } },
+    javascript = { { ['m.js'] = 'export class User {}\nexport class Pet {}\n',
+      ['a.js'] = "import { User as U, Pet } from './m';\nclass A {\n  constructor() { this.user = new U(); this.any = make(); this.any = new U(); this.late = null; }\n  go() { this.late = new Pet(); return [this.user, this.any, this.late]; }\n}\n"
+        .. 'let x; x = new Pet(); f(x);\nlet y = new Pet(); y = g(); f(y);\n' }, 'a.js', {
+      ['[this.|user'] = 'm.js:0:13', [', this.|any'] = '', [', this.|late'] = 'm.js:1:13', ['f(|x'] = 'm.js:1:13', ['f(|y'] = '' } },
+    python = { { ['m.py'] = 'class User:\n    def __init__(self, pet: "Pet"): self.pet = pet\nclass Pet: pass\ndef make() -> User: pass\nconf = load()\n',
+      ['a.py'] = 'import m\nfrom typing import Optional, Annotated, Literal, Callable, TypeVar\nfrom m import User, Pet, make, conf\nfrom lib import Lib\nT = TypeVar("T")\n'
+        .. 'def f(a: Optional[User], b: "User | None", c: m.Pet | None, d: Annotated[Pet, User], e: Literal["User"], g: Callable[[User], int], h: list["User"], i: Lib, j: dict[Pet, User], k: T):\n'
+        .. '    p = m.User(1); q = make(); r = a; s = User(1); s = Pet(); t = User(1); t = make()\n'
+        .. '    return a, b, c, d, e, g, h, i, j, k, p, q, r, s, t, a.pet, q.pet, conf.pet, make\n\ndef g(u):\n    u = User(1)\n    return u, u.pet\n' }, 'a.py', {
+      ['return |a'] = 'm.py:0:6', [', |c, d'] = 'm.py:2:6', [', |d, e'] = 'm.py:2:6', [', |e, g'] = '', [', |g, h'] = '', [', |h, i'] = 'm.py:0:6', [', |i, j'] = '',
+      [', |j, k'] = 'm.py:0:6 m.py:2:6', [', |k, p'] = '', [', |p, q'] = 'm.py:0:6', [', |q, r'] = '', [', |r, s'] = 'm.py:0:6', [', |s, t'] = 'm.py:0:6 m.py:2:6',
+      [', |t, a'] = '', ['a.|pet'] = 'm.py:2:6', ['q.|pet'] = '', ['conf.|pet'] = '', ['return |u'] = '', ['|def g'] = '', [', |make\n'] = 'm.py:0:6' } },
+    rust = { { ['src/user.rs'] = 'pub struct User { pub pet: Option<Box<Pet>> }\npub struct Pet;\nimpl User {\n  pub fn new() -> Self { User { pet: None } }\n  pub fn load() -> Result<User, String> { todo!() }\n  pub fn me(&self) -> &Self { self }\n}\n',
+      ['src/main.rs'] = 'mod user;\nuse user::{User, Pet};\nfn f<T>(us: &mut Vec<User>, t: T, mut p: Pet) {\n  let a = User::new(); let b = User::load(); let c = &User { pet: None }; let d: &[Pet] = x();\n'
+        .. '  g(us, t, p, a, b, c, d, a.pet);\n}\nimpl User { fn it(&self) -> &Self { self } }\nfn h(u: User) { u.me(); }\n' }, 'src/main.rs', {
+      ['g(|us'] = 'user.rs:0:11', [', |t,'] = '', [', |p,'] = 'user.rs:1:11', [', |a,'] = 'user.rs:0:11', [', |b,'] = '', [', |c,'] = 'user.rs:0:11', [', |d,'] = 'user.rs:1:11',
+      ['a.|pet'] = 'user.rs:1:11', ['u.|me'] = 'user.rs:0:11', ['&|Self'] = 'user.rs:0:11' } },
+    typescript = { { ['m.ts'] = 'export interface Pet { owner: User | null }\nexport class User { pets: Pet[] = []; }\nexport type Id = string;\n',
+      ['a.ts'] = "import { Pet, User } from './m';\nimport * as m from './m';\nclass A<T> {\n  constructor(private user: m.User, private any: T) {}\n  go(p?: Pet, ...ps: Array<Pet>): Promise<User> {\n"
+        .. '    const n = new m.User(); const k: keyof User = 1; const f = (x: Pet): User => x; const { pets }: User = n;\n'
+        .. '    use(p, ps, n, k, pets, this.user, this.any, n.pets, p.owner);\n    f(1); return this.go();\n  }\n}\n' }, 'a.ts', {
+      ['use(|p'] = 'm.ts:0:17', [', |ps'] = 'm.ts:0:17', [', |n,'] = 'm.ts:1:13', [', |k,'] = '', [', |pets'] = '', ['this.|user'] = 'm.ts:1:13', ['this.|any'] = '',
+      ['n.|pets'] = 'm.ts:0:17', ['p.|owner'] = 'm.ts:1:13', [' |f(1'] = 'm.ts:1:13', ['this.|go'] = 'm.ts:1:13' } },
+    zig = { { ['Timer.zig'] = 'const Self = @This();\nat: u64,\npub fn init() Self { return .{ .at = 0 }; }\n',
+      ['m.zig'] = 'pub const User = struct {\n  pet: ?*const Pet,\n  pub fn init() !User { return error.No; }\n};\npub const Pet = struct { a: u8 };\nconst N = 3;\n',
+      ['a.zig'] = 'const m = @import("m.zig");\nconst Timer = @import("Timer.zig");\nconst User = m.User;\nfn f(us: []const User, t: *Timer, p: m.Pet, n: u8) !User {\n'
+        .. '  const a = try User.init();\n  var b = m.Pet{ .a = 1 };\n  const c = make();\n  g(us, t, p, n, a, b, c, a.pet);\n  return f();\n}\n' }, 'a.zig', {
+      ['g(|us'] = 'm.zig:0:10', [', |t,'] = 'Timer.zig:0:0', [', |p,'] = 'm.zig:4:10', [', |n,'] = '', [', |a,'] = 'm.zig:0:10', [', |b,'] = 'm.zig:4:10', [', |c,'] = '',
+      ['a.|pet'] = 'm.zig:4:10', ['return |f'] = 'm.zig:0:10' } },
+  }) do
+    it(lang .. ': goes to the type the code names, and nowhere without one', function()
+      local files, file, expected = unpack(case)
+      project(files)
+      local buf, got = open(file), {}
+      for at in pairs(expected) do
+        local before, after = at:match('^(.-)|(.*)$')
+        local to = files[file]:find(before .. after, 1, true) + #before
+        local _, row = files[file]:sub(1, to - 1):gsub('\n', '')
+        got[at] = fmt(await(symbols.type_definition, buf, { row, #files[file]:sub(1, to - 1):match('[^\n]*$') }))
+      end
+      assert.same(expected, got)
     end)
   end
 

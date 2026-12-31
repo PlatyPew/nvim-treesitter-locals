@@ -43,6 +43,7 @@ No keys are set by default. Give any of these a key in `keymaps`:
 | `goto_previous_usage`    | Previous usage in the buffer                                    |
 | `smart_rename` *         | Rename                                                          |
 | `goto_implementation` *  | Go to subtypes or overriding methods, else to the body          |
+| `goto_type_definition` * | Go to the type of a variable, field or function's result        |
 | `list_usages`            | List all usages, without definitions                            |
 | `list_importers`         | List what imports the current file (needs `cross_file`)         |
 | `find_references_xref` * | List all usages and definitions                                 |
@@ -59,7 +60,7 @@ On a module name in an import (Python, JavaScript/TypeScript, Lua, C, C++, Zig; 
 
 With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answers from Treesitter. Neovim's own LSP keys and functions, LSP pickers and completion plugins then work without a language server:
 
-- `K` hover, `grn` rename, `grr` references, `gri` implementations
+- `K` hover, `grn` rename, `grr` references, `gri` implementations, `grt` type definition
 - Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`). Turn it off with `rename_files = false`; `:help nvim-treesitter-locals-file-rename` lists the known problems
 - `vim.lsp.buf.typehierarchy('subtypes')` or `('supertypes')` lists the subtypes or supertypes of a type
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
@@ -78,7 +79,7 @@ They come without highlight queries. If your config calls `vim.treesitter.start(
 
 - **Scopes**: Treesitter parses the file, and a `locals` query finds its scopes, definitions and references. Names are resolved through those scopes, so shadowed variables stay apart.
 - **Project index**: with `cross_file`, the project's files are scanned in the background for the names they share, and imports link them together (JS/TS aliases through `tsconfig.json` or `jsconfig.json`). The index is cached on disk (compressed when `zstd` or `gzip` is installed) and refreshed when files change.
-- **No types**: Treesitter does not know what type a variable has. `self.member`, `Class.member` and `module.member` find their definition, but `obj.member` matches every definition of `member`. A rename skips the uses it is unsure about and tells you how many.
+- **No types**: Treesitter does not know what type a variable has. `self.member`, `Class.member` and `module.member` find their definition, but `obj.member` matches every definition of `member`. A rename skips the uses it is unsure about and tells you how many. Go to type works where the code names the type (`user: User`, `user = User()`).
 
 There are built-in rules for C, C++, Go, Java, JavaScript, Lua, Python, Rust, TSX, TypeScript and Zig. Other languages need a parser and a `locals` query, and are usually less precise.
 
