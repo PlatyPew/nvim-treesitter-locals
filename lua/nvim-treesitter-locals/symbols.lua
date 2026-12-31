@@ -2973,6 +2973,34 @@ local function keyword_arguments(idx, analysis, sym)
   return count
 end
 
+--- How often the parameter `sym` stands in the other overloads of its function, and in those that the stub of the
+--- module, or the module of the stub, has of it (Python).
+---@param idx tsl.Index
+---@param file string the file `sym` is in
+---@param analysis tsl.Analysis of that file
+---@param sym tsl.Symbol
+---@return integer
+local function overload_parameters(idx, file, analysis, sym)
+  --- The function that has the parameter `param`.
+  local function owner(from, param)
+    local at = param.scope
+    return at and vim.iter(from.occs):find(function(occ)
+      return occ.row == at[1] and occ.col >= at[2]
+    end)
+  end
+  local fn, count = owner(analysis, sym), 0
+  local twin = file:match('^(.*%.py)i$') or file .. 'i'
+  for _, other in ipairs(fn and fn.def and fn.sym.kind ~= 'parameter' and { analysis, idx.files[twin] and analysis_of(idx, twin, sym.name) } or {}) do
+    for _, param in ipairs(other.symbols) do
+      local of = param ~= sym and param.name == sym.name and param.kind == 'parameter' and owner(other, param)
+      if of and of.def and of.sym.name == fn.sym.name and of.recv == fn.recv and of.sym.kind == fn.sym.kind then
+        count = count + #param.defs + #param.refs
+      end
+    end
+  end
+  return count
+end
+
 --- Whether pytest gives what a function returns to every parameter called like it (`@pytest.fixture`).
 ---@param loc tsl.Location its definition
 ---@return boolean
@@ -3216,7 +3244,7 @@ function M.rename(bufnr, pos, new_name, cb)
 
     if analysis.lang == 'python' and sym.vis == 'local' and sym.kind == 'parameter' then
       return with_index(bufnr, analysis, function(all)
-        cb(nil, edits, skipped + keyword_arguments(all, analysis, sym) + fixture_uses(all, file, bufnr, analysis, sym), 0)
+        cb(nil, edits, skipped + keyword_arguments(all, analysis, sym) + overload_parameters(all, file, analysis, sym) + fixture_uses(all, file, bufnr, analysis, sym), 0)
       end, true)
     end
     skipped = skipped + (idx and analysis.lang == 'python' and fixture_uses(idx, file, bufnr, analysis, sym) or 0)

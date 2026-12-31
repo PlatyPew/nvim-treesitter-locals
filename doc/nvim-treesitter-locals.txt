@@ -449,7 +449,8 @@ leaves them alone and tells you how many.
   calls in the same file whose function is known. Other calls of something with
   the name of that function (or, for a constructor, of its class) are left
   alone and counted. Calls under another name (an import alias, a subclass,
-  `functools.partial`) go unnoticed. Renaming an attribute edits the keyword
+  `functools.partial`) go unnoticed. The parameter of the other overloads, and
+  that in the stub (`a.pyi`) of the module, are counted. Renaming an attribute edits the keyword
   arguments of its class only when that has no `__init__` or `__new__` (a
   dataclass); else those in other files are left alone and counted.
 - What pytest links by name alone is left alone and counted when you rename one

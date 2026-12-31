@@ -3846,6 +3846,10 @@ describe('imports', function()
         ['a.py'] = 'class C:\n  def __init__(self, size): self.size = size\n',
         ['b.py'] = 'import a\na.C(size=3)\n',
       } },
+      { 'a.pyi', 6, 'a.pyi:1:6', 3, { -- that of the other overload, and of the module next to the stub
+        ['a.pyi'] = '@overload\ndef f(size: int): ...\n@overload\ndef f(size: str): ...\ndef g(size): ...\n',
+        ['a.py'] = 'def f(size): return size\n',
+      } },
       { 'a.py', 6, 'a.py:1:6 a.py:2:23', 1, { -- `startswith` of something unknown is that of a string
         ['a.py'] = 'class C:\n  def startswith(self, s): pass\n  def f(self, x): self.startswith(x); x.startswith(1)\n',
       } },
