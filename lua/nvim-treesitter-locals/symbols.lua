@@ -230,6 +230,22 @@ local function is_namespace(idx, file, name)
   end)
 end
 
+--- Where the namespace `name` of `file` stands: `a::b` for the `b` in `namespace a { namespace b {} }`. nil when it is
+--- none, or in several others.
+---@return string?
+local function space_path(idx, file, name)
+  local sym = is_namespace(idx, file, name) and defined(idx, file, name)
+  if not sym or sym.vis == 'export' then
+    return sym and name or nil
+  end
+  local around = sym.defs[1].recv
+  local one = around and around ~= name and vim.iter(sym.defs):all(function(def)
+    return def.recv == around
+  end)
+  local path = one and space_path(idx, file, around)
+  return path and path .. '::' .. name or nil
+end
+
 --- Whether members of something called `name` are defined in `file`.
 local function owns(idx, file, name)
   local paths = idx.owners[name] or {}
@@ -663,6 +679,17 @@ function Links.new(idx, name, all, pack)
           end
         end
       end
+    end
+  end
+  local spaces = {} ---@type table<string, tsl.Group> namespaces in a namespace, which every file may open again
+  for _, group in pairs(self.groups) do
+    local inner = pack.merge_exports and group.member and not group.private and vim.iter(group.defs):all(function(loc)
+      return loc.kind == 'namespace'
+    end)
+    local path = inner and space_path(idx, group.file, group.owner)
+    if path then
+      spaces[path] = root_of(spaces[path] or group)
+      root_of(group).joined = root_of(group) ~= spaces[path] and spaces[path] or nil
     end
   end
   for _, group in pairs(self.groups) do

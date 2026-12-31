@@ -193,6 +193,16 @@ local IMPORTS = {
     "g.cpp:1:20 g.hpp:0:20 m.cpp:1:13",
   },
   {
+    "cpp: an inner namespace is one in all files, but for one in another namespace",
+    {
+      ["g.hpp"] = "namespace geo { namespace in { int area(); } }\n",
+      ["g.cpp"] = "namespace geo::in { int area() { return 1; } }\nint z = geo::in::area();\n",
+      ["o.cpp"] = "namespace x { namespace geo { namespace in {} } }\nnamespace y { namespace in {} }\n",
+    },
+    "g.hpp", 0, 26, "rename",
+    "g.cpp:0:15 g.cpp:1:13 g.hpp:0:26",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",
