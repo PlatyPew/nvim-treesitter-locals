@@ -180,7 +180,9 @@ local function embedded(struct, name, source)
   end
 end
 
---- Owner of the struct that embeds the type named by `node`: `T` for the `P` in `type T struct{ P }`.
+--- Owner of the struct or interface that embeds the type named by `node`: `T` for the `P` in
+--- `type T struct{ P }`. `decl`: it is an interface.
+---@return string? owner, boolean? decl
 local function embedder(node, source)
   local field = node:parent()
   while field and (field:type() == 'qualified_type' or field:type() == 'generic_type') do
@@ -188,6 +190,8 @@ local function embedder(node, source)
   end
   if field and field:type() == 'field_declaration' and not field:field('name')[1] then
     return owner(up(field, 2), source)
+  elseif field and field:type() == 'type_elem' and field:named_child_count() == 1 then
+    return owner(field:parent(), source), true
   end
 end
 
@@ -337,9 +341,14 @@ return {
     local parent = node:parent()
     local ptype = parent and parent:type()
     if ptype == 'qualified_type' then
-      return is_field(node, 'name') and { member = true, embed = embedder(node, source) } or nil -- `pkg.Type`
-    elseif ntype == 'type_identifier' and (ptype == 'field_declaration' or ptype == 'generic_type') then
-      return { embed = embedder(node, source) }
+      if is_field(node, 'name') then -- `pkg.Type`
+        local embed, decl = embedder(node, source)
+        return { member = true, embed = embed, decl = decl }
+      end
+      return
+    elseif ntype == 'type_identifier' and (ptype == 'field_declaration' or ptype == 'generic_type' or ptype == 'type_elem') then
+      local embed, decl = embedder(node, source)
+      return { embed = embed, decl = decl }
     elseif ptype == 'literal_element' and is_field(parent, 'key') then
       -- ponytail: `Named{k: v}` with a type from another file is taken as a struct literal; when it is
       -- a map or slice there, the key is bound to nothing instead of to the variable or constant.

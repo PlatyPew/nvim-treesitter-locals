@@ -47,7 +47,8 @@
 ---  declaration of a constructor, which belongs to the symbol of its class
 ---@field kind? 'constructor'|'destructor'|'argument' the first two with range; the last: a keyword argument in the call
 ---  of a class, a parameter if that has a constructor (Python)
----@field decl? boolean with range: a prototype
+---@field decl? boolean with range: a prototype; with embed: the owner is an interface, which has the methods
+---  of the type, but no member of its name
 
 ---@class tsl.Pack
 ---@field query? string extra query using the `@local.*` capture names, run after the stock one;

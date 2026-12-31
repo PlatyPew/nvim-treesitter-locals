@@ -2325,6 +2325,8 @@ describe('imports', function()
         .. 'type Sq struct{ *base }\nfunc (s *Sq) Area(a int, f func(x, y int)) int { return 1 }\n'
         .. 'type Tri struct{ base }\nfunc (t Tri) Area(a int) int { return 1 }\n'
         .. 'type Half struct{}\nfunc (h Half) Area(a, b int) int { return 1 }\ntype Odd struct { *shape /* x */ .Sq }\n',
+      ['conn/conn.go'] = 'package conn\ntype Reader interface { Read(p int) }\ntype Conn interface {\n\tReader\n\tClose()\n}\ntype Wrap struct { Conn }\n'
+        .. 'type Own struct{}\nfunc (Own) Read(p int) {}\nfunc (Own) Close() {}\nfunc f(x any) { _ = x.Reader }\n',
       ['main.go'] = 'package main\nimport (\n\t"ex.com/m/shape"\n\t"ex.com/m/sq"\n)\nvar s shape.Shape\ntype Big struct{ sq.Sq }\n'
         .. 'func f(t sq.Tri) { t.Area(1) }\n',
     })
@@ -2333,6 +2335,9 @@ describe('imports', function()
     end
     assert.equals('main.go:6:5 sq.go:3:5', implementation('shape/shape.go', 1, 32))
     assert.equals('main.go:6:5 sq.go:3:5', implementation('main.go', 5, 12))
+    assert.equals('conn.go:6:5 conn.go:7:5', implementation('conn/conn.go', 2, 5)) -- `Wrap` has what `Conn` embeds
+    assert.equals('conn.go:8:11', implementation('conn/conn.go', 1, 24))
+    assert.equals('conn.go:1:5 conn.go:3:1', fmt(await(symbols.references, open('conn/conn.go'), { 1, 5 })))
     assert.equals('sq.go:4:13', implementation('shape/shape.go', 3, 1))
     assert.equals('main.go:6:5 sq.go:1:5 sq.go:3:5 sq.go:5:5', implementation('named/named.go', 1, 5))
     assert.equals('', implementation('shape/shape.go', 5, 5)) -- `Close` is not all that io.Closer may have

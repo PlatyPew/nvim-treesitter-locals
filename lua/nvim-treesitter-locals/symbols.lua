@@ -723,7 +723,7 @@ function Links.new(idx, name, all, pack)
       owned.setter = owned.setter or def.range and def.range[1] <= loc.row and loc.row < def.row
     end
     local how, res = nil, nil
-    if loc.occ.embed then
+    if loc.occ.embed and not loc.decl then
       how, res = self:resolve(loc)
     end
     local group = how == 'bound' and next(res --[[@as table]])
@@ -3415,6 +3415,7 @@ local function holders(idx, name, want)
           return home(idx, place.file) == home(idx, type.file)
         end) then
           local outer, new = add(path, ref.occ.embed)
+          outer.abstract = outer.abstract or ref.decl
           vim.list_extend(outer, new and type or {})
         end
       end
