@@ -140,6 +140,21 @@ https://github.com/PlatyPew/nvim-treesitter-locals. It needs `curl`, and
 - To remove the files, delete
   `stdpath('data')/nvim-treesitter-locals/parsers/`.
 
+Only the parser is downloaded, not highlight queries. If your config calls
+|vim.treesitter.start()| for every filetype, it now succeeds for these
+languages and turns off the regular syntax highlighting with nothing to
+replace it. Check for a query first: >lua
+    vim.api.nvim_create_autocmd("FileType", {
+      callback = function(args)
+        local lang = vim.treesitter.language.get_lang(args.match)
+        if lang and vim.treesitter.language.add(lang)
+          and vim.treesitter.query.get(lang, "highlights") then
+          vim.treesitter.start(args.buf, lang)
+        end
+      end,
+    })
+<
+
                                      *nvim-treesitter-locals-ensure-installed*
 `parsers = true` waits until you open a file of a language. To have the parsers
 before that, list them: >lua
@@ -158,21 +173,6 @@ listed languages are ever downloaded or loaded.
   prebuilt nor an installed parser are reported in one message.
 - After a failed download the rest of the list waits for the next session, or
   until you open such a file.
-
-Only the parser is downloaded, not highlight queries. If your config calls
-|vim.treesitter.start()| for every filetype, it now succeeds for these
-languages and turns off the regular syntax highlighting with nothing to
-replace it. Check for a query first: >lua
-    vim.api.nvim_create_autocmd("FileType", {
-      callback = function(args)
-        local lang = vim.treesitter.language.get_lang(args.match)
-        if lang and vim.treesitter.language.add(lang)
-          and vim.treesitter.query.get(lang, "highlights") then
-          vim.treesitter.start(args.buf, lang)
-        end
-      end,
-    })
-<
 
 ==============================================================================
 4. In-process LSP server                           *nvim-treesitter-locals-lsp*
