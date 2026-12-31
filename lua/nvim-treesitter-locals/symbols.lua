@@ -1849,7 +1849,11 @@ function Links:reached(loc, add, found, import_id)
       vim.iter(pairs(self:in_module(path))):each(add)
       sure = true
     end
-    if not next(found) and not self.pack.dir_package then
+    -- (Rust: only `use a::*` brings in a module that is not found by now)
+    local none = self.pack.dir_package or idx.files[file].lang == 'rust' and (loc.sym.ns == 'macro' or not vim.iter(idx.files[file].imports):any(function(import)
+      return not import.name
+    end))
+    if not next(found) and not none then
       vim.iter(pairs(self:called(recv, file, path))):each(add)
     end
     if next(found) then

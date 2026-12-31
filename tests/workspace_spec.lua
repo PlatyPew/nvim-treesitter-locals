@@ -859,6 +859,45 @@ local IMPORTS = {
     "lib.rs:0:13 lib.rs:0:34",
   },
   {
+    "rust: another crate is not the file of its name in a package that this one does not see",
+    {
+      ["ut/Cargo.toml"] = '[package]\nname = "ut"\n',
+      ["ut/src/lib.rs"] = "mod tracing;\nfn f() { trace!(); tracing::trace!(); }\n",
+      ["ut/src/tracing.rs"] = "macro_rules! trace { () => {} }\npub fn trace() {}\n",
+      ["tk/Cargo.toml"] = '[package]\nname = "tk"\n',
+      ["tk/src/lib.rs"] = "fn f() { tracing::trace!(); tracing::trace(); }\n",
+      ["tk/src/b.rs"] = "use other::*;\nfn f() { tracing::trace!(); }\n",
+    },
+    "ut/src/tracing.rs", 0, 13, "rename",
+    "lib.rs:1:28 lib.rs:1:9 tracing.rs:0:13",
+  },
+  {
+    "rust: a function of another crate is not that of a file called like the crate",
+    {
+      ["ut/Cargo.toml"] = '[package]\nname = "ut"\n',
+      ["ut/src/lib.rs"] = "mod tracing;\nfn f() { tracing::go(); }\n",
+      ["ut/src/tracing.rs"] = "pub fn go() {}\n",
+      ["tk/Cargo.toml"] = '[package]\nname = "tk"\n',
+      ["tk/src/lib.rs"] = "fn f() { tracing::go(); }\n",
+    },
+    "ut/src/tracing.rs", 0, 7, "rename",
+    "lib.rs:1:18 tracing.rs:0:7",
+  },
+  {
+    "rust: a path starts with what is imported under that name, in another package, too",
+    {
+      ["tok/Cargo.toml"] = '[package]\nname = "tok"\n',
+      ["tok/src/lib.rs"] = "pub mod rt;\n",
+      ["tok/src/rt.rs"] = "cfg_rt! { mod b; pub use self::b::Builder; }\n",
+      ["tok/src/rt/b.rs"] = "pub struct Builder;\nimpl Builder { pub fn go() {} }\n",
+      ["app/Cargo.toml"] = '[package]\nname = "app"\n',
+      ["app/src/lib.rs"] = "use tok::rt::{self};\nfn f() { rt::Builder::go(); }\n",
+      ["app/src/m.rs"] = "use tok::rt as r;\nuse ext::rt;\nfn f() { r::Builder::go(); rt::Builder::go(); }\n",
+    },
+    "tok/src/rt/b.rs", 1, 22, "rename",
+    "b.rs:1:22 lib.rs:1:22 m.rs:2:21",
+  },
+  {
     "rust: a method that `std` has too, or that the one of its name calls on something else, leads nowhere",
     {
       ["a.rs"] = "struct Q;\nimpl Q {\n  fn into_iter(self) {}\n  fn is_unnamed(&self) { self.0.is_unnamed() }\n  fn mine(&self) {}\n}\nfn f(v: V) { v.into_iter(); v.mine(); }\n",

@@ -1686,8 +1686,9 @@ local function shared_dirs(a, b)
   return n
 end
 
+---@param meant? boolean the path stands for another one that `from` imports
 ---@return table<string, true> files, string[]? rest
-local function resolve(index, from, import_path)
+local function resolve(index, from, import_path, meant)
   local m = modules_of(index)
   local lang = index.files[from] and index.files[from].lang or lang_of(from) or ''
   local pack = langs.get(lang)
@@ -1806,6 +1807,13 @@ local function resolve(index, from, import_path)
       end
     end
     local first = import_path:match('^[%w_]+')
+    for _, import in ipairs(not meant and wanted[2] and index.files[from].imports or {}) do
+      local start = import.name == first and import.path:match('^[%w_]+') ~= first and import.path
+      if start then -- `rt::Builder` after `use tokio::runtime as rt`
+        local item = import.item or not (import.tail or import.alias) and import.name
+        return resolve(index, from, start .. (item and '::' .. item or '') .. import_path:match('^[%w_]+(.*)'), true)
+      end
+    end
     local starts = {}
     if first == 'crate' then
       starts[1] = crate_root()
@@ -1914,6 +1922,13 @@ local function resolve(index, from, import_path)
     return {}
   end
 
+  --- Whether the start of the path can lead to `path` in Rust: a file of the same package, or of the one it names.
+  local function in_reach(path)
+    local _, mine = manifest(index, here, 'Cargo.toml', '')
+    local name, dir = manifest(index, path, 'Cargo.toml', '%[package%].-name%s*=%s*"([^"]+)"')
+    return dir == mine or (name or ''):gsub('-', '_') == wanted[1] or vim.fs.basename(dir or ''):gsub('-', '_') == wanted[1]
+  end
+
   --- Files whose module path, or whose directory, ends with the first `n` wanted parts.
   local function matching(n)
     local function ends_with(parts)
@@ -1931,7 +1946,7 @@ local function resolve(index, from, import_path)
         -- Lua looks a name up from `lua/`, whoever asks
         local rooted = group == 'lua' and cand.parts[#cand.parts - n] == 'lua'
         -- (`import json` in json.py means another one)
-        local ok = ends_with(cand.parts) and (cand.path ~= from or #wanted > 1 or rooted) and (cand.dir or same_group(cand.path))
+        local ok = ends_with(cand.parts) and (cand.path ~= from or #wanted > 1 or rooted) and (cand.dir or same_group(cand.path)) and (group ~= 'rust' or in_reach(dir))
         if ok and #cand.parts > n then
           -- a file of a package is not found by its bare name, but for scripts next to it
           local prefix = index.root .. '/' .. table.concat(cand.parts, '/', 1, #cand.parts - n)
