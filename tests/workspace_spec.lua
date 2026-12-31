@@ -448,6 +448,30 @@ local IMPORTS = {
     "a.js:0:16 c.js:0:9 c.js:1:0",
   },
   {
+    "zig: a package is the file that build.zig says, and otherwise nothing of the project",
+    {
+      ["build.zig"] = 'const m = b.addModule("lib", .{\n    .target = t,\n    .root_source_file = b.path("src/root.zig"),\n});\n'
+        .. 'const n = b.addModule("no", .{});\nconst o = b.createModule(.{ .root_source_file = b.path("src/trace.zig") });\n',
+      ["src/root.zig"] = 'pub const Sub = @import("sub.zig");\n',
+      ["src/sub.zig"] = "pub fn run() void {}\n",
+      ["src/trace.zig"] = "pub fn run() void {}\n",
+      ["src/no.zig"] = "pub fn run() void {}\n",
+      ["tests/a.zig"] = 'const lib = @import("lib");\nconst Sub = lib.Sub;\nconst t = @import("trace");\nconst n = @import("no");\ntest {\n    Sub.run();\n    t.run();\n    n.run();\n}\n',
+    },
+    "src/sub.zig", 0, 7, "references",
+    "a.zig:5:8 sub.zig:0:7",
+  },
+  {
+    "zig: `root` is the file a program starts in, not the root.zig of a library",
+    {
+      ["build.zig"] = 'const m = b.createModule(.{ .root_source_file = b.path("src/root.zig") });\n',
+      ["src/root.zig"] = "pub fn run() void {}\n",
+      ["src/main.zig"] = 'const root = @import("root");\ntest {\n    root.run();\n}\n',
+    },
+    "src/root.zig", 0, 7, "rename",
+    "root.zig:0:7",
+  },
+  {
     "python: a stub declares what the module next to it defines, however others reach that",
     {
       ["pkg/__init__.py"] = "from .impl import run, C\n",
@@ -4011,10 +4035,13 @@ describe('imports', function()
           ['src/zig/conf.zon'] = '',
           ['src/dep.zig'] = '',
           ['src/std.zig'] = '',
+          ['src/pkg.zig'] = '',
+          ['build.zig'] = 'const m = b.addModule("pkg", .{ .root_source_file = b.path("src/pkg.zig") });\n',
+          ['src/c.zig'] = 'const p = @import("pkg");\n',
           ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("util.zig").f;\nconst g = @import("./util.zig");\nconst h = g.h;\n',
           ['src/b.zig'] = 'const T = if (x) @import("zig/util.zig") else @import("std");\ntest {\n    _ = @import("zig/util.zig");\n}\n',
         },
-        { ['src/zig/util.zig'] = 'src/tool.zig', ['src/std.zig'] = 'src/my.zig' },
+        { ['src/zig/util.zig'] = 'src/tool.zig', ['src/std.zig'] = 'src/my.zig', ['src/pkg.zig'] = 'src/zig/pkg.zig' },
         {
           ['src/zig/util.zig'] = 'const d = @import("dep.zig");\nconst c = @import("zig/conf.zon");\n',
           ['src/zig/a.zig'] = 'const std = @import("std");\nconst f = @import("../tool.zig").f;\nconst g = @import("../tool.zig");\nconst h = g.h;\n',

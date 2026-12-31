@@ -1841,6 +1841,13 @@ local function resolve(index, from, import_path)
       end
     end
     return found
+  elseif group == 'zig' and not import_path:find('/') and not vim.list_contains({ 'root', 'std', 'builtin' }, import_path) then
+    -- (`createModule` gives no name: the file is called like it)
+    local name, root = vim.pesc(import_path), '%f[%w_]root_source_file%s*=%s*[%w_.]+%.path%(%s*"([^"]*'
+    local file, dir = manifest(index, here, 'build.zig', 'addModule%(%s*"' .. name .. '"[^;]-' .. root .. ')"')
+    file = file or manifest(index, here, 'build.zig', root .. '%f[^"/]' .. name .. '%.zig)"')
+    local path = file and absolute(dir, file)
+    return path and index.files[path] and { [path] = true } or {}
   elseif pack.packages and not import_path:find('/') then
     return {}
   end

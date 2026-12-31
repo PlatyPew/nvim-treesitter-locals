@@ -477,6 +477,8 @@ leaves them alone and tells you how many.
   The name of a package of the project leads to the `source`, `types`,
   `module` or `main` of its package.json that is there, else to `index` or
   `src/index`; when a file moves, imports by such a name are left alone.
+- In Zig, `@import("name")` leads to the file that `build.zig` gives as the
+  `root_source_file` in `addModule("name", ...)`, or as one called `name.zig`.
 - The importers of a file are the imports that certainly lead to it. Left out
   are those that may mean a library or another file as well: `import json`
   where Python would not look in the folder of your json.py, `use log::info`

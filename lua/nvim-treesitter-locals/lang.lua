@@ -85,7 +85,7 @@
 ---@field interface? fun(root: TSNode, name: string, source: string): table<string, string>?, string[]? the methods the
 ---  interface `name` lists, with their parameters and results as written, and what it embeds, '' for what is no name. For a
 ---  language whose types do not say what they implement (Go)
----@field packages? boolean an import path without a `/` names an external package, never a file
+---@field packages? boolean an import path without a `/` names a package, never a file by its name
 ---@field globals? boolean false: a top-level name reaches other files through imports only, so a name
 ---  nothing in a file binds is a builtin and never the one another file defines
 ---@field merge_exports? boolean same-named top-level symbols in different files are one symbol (C)
