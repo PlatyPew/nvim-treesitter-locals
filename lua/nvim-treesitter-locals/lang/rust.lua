@@ -248,7 +248,7 @@ end, { force = true })
 -- What may stand in a macro call for its content to be read as items, and those with a body of items.
 local ITEMS = langs.set(
   'associated_type attribute_item block_comment const_item empty_statement enum_item extern_crate_declaration foreign_mod_item function_item'
-    .. ' function_signature_item impl_item line_comment macro_definition macro_invocation mod_item static_item struct_item trait_item'
+    .. ' function_signature_item impl_item inner_attribute_item line_comment macro_definition macro_invocation mod_item static_item struct_item trait_item'
     .. ' type_item union_item use_declaration'
 )
 local BODIES = langs.set('foreign_mod_item impl_item mod_item trait_item')
@@ -286,7 +286,8 @@ end
 
 local function only_items(code)
   return vim.iter(vim.treesitter.get_string_parser(code, 'rust'):parse()[1]:root():iter_children()):all(function(node)
-    return ITEMS[node:type()] ~= nil and readable(node)
+    local call = node:type() == 'expression_statement' and node:child(0):type() == 'macro_invocation' -- `m!(x);`
+    return (call or ITEMS[node:type()] ~= nil) and readable(node)
   end)
 end
 
