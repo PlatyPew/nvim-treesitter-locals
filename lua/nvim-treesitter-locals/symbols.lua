@@ -3315,6 +3315,25 @@ local function fixture_uses(idx, file, bufnr, analysis, sym)
   return count
 end
 
+--- Where the comment right above the function has a parameter of Lua: `---@param name string`.
+---@param file string
+---@param bufnr integer
+---@param sym tsl.Symbol
+---@return tsl.Location[]
+local function documented(file, bufnr, sym)
+  local out, row = {}, sym.scope[1] - 1
+  local line = row >= 0 and M.read_lines(file, bufnr, row, row)[1] or ''
+  while line:find('^%s*%-%-') do
+    local col, stop = line:match('^%s*%-%-%-%s?@param%s+()' .. sym.name .. '()%f[^%w_]')
+    if col then
+      out[#out + 1] = { file = file, bufnr = bufnr, row = row, col = col - 1, end_col = stop - 1, name = sym.name, kind = sym.kind, vis = sym.vis, sym = sym }
+    end
+    row = row - 1
+    line = row >= 0 and M.read_lines(file, bufnr, row, row)[1] or ''
+  end
+  return out
+end
+
 --- How often the global `name` is reached through the table of all globals (`_G.name` in Lua) where that is not known
 --- to be the same, as the file has a local of that name.
 ---@param idx tsl.Index
@@ -3525,6 +3544,9 @@ function M.rename(bufnr, pos, new_name, cb)
       end, true)
     end
     skipped = skipped + (idx and analysis.lang == 'python' and fixture_uses(idx, file, bufnr, analysis, sym) or 0)
+    if analysis.lang == 'lua' and sym.vis == 'local' and sym.kind == 'parameter' then
+      vim.list_extend(edits, documented(file, bufnr, sym))
+    end
     local named = analysis.lang == 'java' and vim.iter(edits):find(function(loc)
       local public = loc.def and loc.vis == 'export' and vim.fs.basename(loc.file) == loc.name .. '.java'
       local name = public and name_node(loc, 'java')

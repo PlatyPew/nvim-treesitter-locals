@@ -282,6 +282,12 @@ local IMPORTS = {
     "util.lua:1:11",
   },
   {
+    "lua: a parameter has its name in the comment above the function as well",
+    { ["m.lua"] = "---@param on? string\n\n--- About on.\n---@param on? string on or off\n---@param only string\nlocal function f(on, only) return on, only end\n" },
+    "m.lua", 5, 34, "rename",
+    "m.lua:3:10 m.lua:5:17 m.lua:5:34",
+  },
+  {
     "lua: a member of the tables that a global of the host or the language has is no function of the project",
     {
       ["util/diagnostic.lua"] = "local M = {}\nfunction M.disable() end\nfunction M.concat() M.disable() end\nreturn M\n",
