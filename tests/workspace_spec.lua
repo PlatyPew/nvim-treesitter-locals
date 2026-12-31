@@ -1975,6 +1975,14 @@ describe('workspace', function()
     -- more than the project shows: a base from outside of it, and one exported by another name
     assert.equals('save', offered('sup.py', 'from ext import db\nclass Mid(db.Model):\n    def own(self): pass\nclass Low(Mid):\n    def save(self):\n        super().sa|\n'))
     assert.matches('own', offered('sup_as.ts', 'class Mid { own() {} }\nexport { Mid as Z };\n', 'sup.ts', "import { Z } from './sup_as';\nclass Low extends Z {\n  low() {\n    super.ow|\n  }\n}\n"))
+    -- of a base that is not known at all, the names in this file: one of them is what is being overridden
+    for _, cross_file in ipairs({ true, false }) do
+      require('nvim-treesitter-locals').setup({ cross_file = cross_file })
+      assert.equals('render', offered('sup.js', "import { Top } from 'ext';\nclass Low extends Top { render() {} go() { super.re| } }\n"))
+      assert.equals('params', offered('sup.js', "const Top = require('ext');\nclass Low extends Top { static params = 1; render() { super.pa| } }\n"))
+      assert.equals('run', offered('SupLow.java', 'import ext.Top;\nclass SupLow extends Top { void run() {} void go() { super.r| } }\n'))
+      assert.equals('save', offered('sup.py', 'from ext import Top\nclass Low(Top):\n    def save(self): pass\n    def go(self):\n        super().sa|\n'))
+    end
   end)
 
   it('completes the fields of a struct in a literal of it', function()

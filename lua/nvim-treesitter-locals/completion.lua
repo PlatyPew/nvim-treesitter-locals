@@ -598,17 +598,20 @@ function M.complete(bufnr, pos, cb, dropped)
       if (own or base) and lineage(idx, own or base, 1, own and 'own' or 'base') then
         return
       end
+      local unknown = false
       for _, name in ipairs(recv and { recv, seen_as } or { seen_as }) do
         for _, import in ipairs(analysis.imports) do
           if import.name == name then
             local known = not idx or imported(idx, import)
             members_of(nil, name)
-            if known then
+            -- what `super` reaches there is not known: it may be what a method of this file overrides
+            unknown = (own or base) and (not idx or not next((index.resolve_path(idx, file, import.path))))
+            if known and not unknown then
               return
             end
           end
         end
-        if members_of(idx, name) then
+        if not unknown and members_of(idx, name) then
           return
         end
       end
