@@ -999,6 +999,29 @@ function M.analyze_text(text, lang)
   return locals.analyze(parser:parse()[1]:root(), text, lang)
 end
 
+--- Start a process that does a `job` of worker.lua.
+---@param job table
+---@param cb fun(output: string)
+---@return vim.SystemObj? nil when that is not possible: `cb` is not called
+function M.work(job, cb)
+  if not has_buffer then
+    return nil
+  end
+  local config = require('nvim-treesitter-locals').get_config()
+  job = vim.tbl_extend('error', job, {
+    parent = uv.os_getpid(),
+    runtimepath = vim.o.runtimepath,
+    packpath = vim.o.packpath, -- queries are looked for there, too
+    fileencodings = vim.o.fileencodings,
+    parsers = config.parsers and true or #config.ensure_installed > 0,
+  })
+  local script = api.nvim_get_runtime_file('lua/nvim-treesitter-locals/worker.lua', false)[1]
+  local ok, process = pcall(vim.system, { vim.v.progpath, '-l', script }, { stdin = strbuf.encode(job), timeout = WORKER_MS }, vim.schedule_wrap(function(res)
+    cb(res.stdout or '')
+  end))
+  return ok and process or nil
+end
+
 --- Have other processes analyze files, when there is enough to do. What they leave out, or all of it when
 --- they fail, is up to the caller.
 -- ponytail: they know the queries in files, not one given to `vim.treesitter.query.set()`.
@@ -1016,11 +1039,9 @@ local function delegate(queue, cb)
   table.sort(queue, function(a, b) -- dealt out like this, everybody gets about as much
     return a[3].size > b[3].size
   end)
-  local script = api.nvim_get_runtime_file('lua/nvim-treesitter-locals/worker.lua', false)[1]
-  local config = require('nvim-treesitter-locals').get_config()
   local outputs, pending = {}, count
-  local function done(res)
-    outputs[#outputs + 1] = strbuf.new(CODEC):set(res.stdout or '')
+  local function done(output)
+    outputs[#outputs + 1] = strbuf.new(CODEC):set(output)
     pending = pending - 1
     if pending == 0 then
       cb(outputs)
@@ -1031,16 +1052,8 @@ local function delegate(queue, cb)
     for n = worker, #queue, count do
       files[n] = { queue[n][1], queue[n][2] }
     end
-    local job = {
-      files = files,
-      parent = uv.os_getpid(),
-      runtimepath = vim.o.runtimepath,
-      packpath = vim.o.packpath, -- queries are looked for there, too
-      fileencodings = vim.o.fileencodings,
-      parsers = config.parsers and true or #config.ensure_installed > 0,
-    }
-    if not pcall(vim.system, { vim.v.progpath, '-l', script }, { stdin = strbuf.encode(job), timeout = WORKER_MS }, vim.schedule_wrap(done)) then
-      done({})
+    if not M.work({ files = files }, done) then
+      done('')
     end
   end
 end

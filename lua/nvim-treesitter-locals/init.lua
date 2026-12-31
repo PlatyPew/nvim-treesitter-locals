@@ -13,6 +13,7 @@ local M = {}
 ---@field lsp? boolean Attach an in-process LSP server answering from treesitter (default: false)
 ---@field rename_files? boolean Update imports when a file explorer renames a file, with `lsp` and `cross_file` (default: true)
 ---@field parsers? boolean Download a prebuilt parser when a language has none installed (default: false)
+---@field unused? boolean Fade unused local variables and imports (default: false)
 ---@field ensure_installed? string[] Languages to download a prebuilt parser for after startup when none is installed (default: {})
 
 ---@class NvimTreesitterLocalsKeymaps
@@ -41,6 +42,7 @@ local defaults = {
   lsp = false,
   rename_files = true,
   parsers = false,
+  unused = false,
   ensure_installed = {},
 }
 
@@ -91,6 +93,9 @@ end
 ---@param buf integer
 local function detach(buf)
   require('nvim-treesitter-locals.highlight').disable(buf)
+  if config.unused then
+    require('nvim-treesitter-locals.unused').disable(buf)
+  end
   local ours = vim.lsp.get_clients({ bufnr = buf, name = require('nvim-treesitter-locals.lsp').name })[1]
   if ours then
     vim.lsp.buf_detach_client(buf, ours.id)
@@ -138,6 +143,11 @@ local function attach(buf, now)
   end
   if config.highlight_definitions then
     require('nvim-treesitter-locals.highlight').enable(buf)
+  end
+  if config.unused then
+    require('nvim-treesitter-locals.unused').enable(buf)
+  elseif package.loaded['nvim-treesitter-locals.unused'] then -- set up again without it
+    require('nvim-treesitter-locals.unused').disable(buf)
   end
   if config.lsp then
     require('nvim-treesitter-locals.lsp').start(buf)

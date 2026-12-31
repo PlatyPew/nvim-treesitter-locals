@@ -17,6 +17,7 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
     lsp = true,                   -- make Neovim's LSP keys work (see below)
     cross_file = true,            -- work across the project, not just the buffer
     highlight_definitions = true, -- highlight the symbol under the cursor
+    unused = false,               -- true: fade unused local variables and imports
     parsers = false,              -- true: download a missing parser when a file needs it (see below)
     ensure_installed = {},        -- parsers to download after startup, e.g. { "cpp", "go" }
     keymaps = {
@@ -66,6 +67,10 @@ With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answe
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
 
 When a real language server supports a request, `ts-locals` leaves that request to it, so there are no duplicate results.
+
+## Unused names
+
+With `unused = true`, local variables and imports that nothing uses are shown faded, and nothing else happens: no diagnostics, signs or messages. It looks once you pause after a change, never in insert mode, and leaves buffers with a language server alone. Only names that are certainly unused are faded, so it misses many: `:help nvim-treesitter-locals-unused`.
 
 ## Prebuilt parsers
 

@@ -88,6 +88,10 @@ Options:
     Update imports when a file explorer renames a file. Needs `lsp` and
     `cross_file`. See |nvim-treesitter-locals-file-rename|.
 
+`unused`                 boolean, default false
+    Fade unused local variables and imports.
+    See |nvim-treesitter-locals-unused|.
+
 `parsers`                boolean, default false
     Download a prebuilt parser when you open a file whose language has none
     installed. See |nvim-treesitter-locals-parsers|.
@@ -109,6 +113,29 @@ Its text is not read for the project index either until you ask for something, s
 completion in other files may lack its latest names. What you ask for with a key
 works as in any other buffer, except completion, which looks the same as one
 that comes up by itself.
+
+Unused names                                   *nvim-treesitter-locals-unused*
+
+With `unused = true`, the names of local variables and imports that nothing
+uses are faded with |TSUnused|. There are no diagnostics, signs or messages.
+
+- It looks half a second after you open a file, change it in normal mode or
+  leave insert mode, once no key is pressed. The name under the cursor waits
+  until the cursor leaves it.
+- A buffer whose language server has diagnostics or go to definition is left
+  alone, and one of more than 512 KB, too.
+- A name is faded only when that is certain. Not faded, among others:
+  parameters, loop variables, functions, classes and fields; names other files
+  can see; names that start with `_`; variables that are only assigned again;
+  names that also stand in a string of the same scope, or in code the parser
+  cannot read; a file or function that calls `eval`, `locals` and the like.
+- C and C++: nothing in a function that uses a macro of another file, which
+  may use any variable. In C++ only numbers and pointers.
+- Go: imports of the standard library and those with a name of their own.
+- Python: `from a import b` at the top of a file is faded with `cross_file`
+  only, when no other file of the project takes `b` from this one.
+- Rust: not a variable that holds what a call returns, which may be a guard,
+  nor an import that may be a trait.
 
 With |vim.pack| and no other plugin, parsers included: >lua
     vim.pack.add({ "https://github.com/PlatyPew/nvim-treesitter-locals" })
@@ -566,6 +593,10 @@ highlight.disable({bufnr})
 highlight.toggle({bufnr})
     Automatic highlighting of the symbol under the cursor for a buffer.
 
+unused.enable({bufnr})
+unused.disable({bufnr})
+    Fading of unused names for a buffer.
+
 highlight.highlight_definitions({bufnr})
 highlight.clear_highlights({bufnr})
     Highlight once / clear.
@@ -609,6 +640,9 @@ TSDefinition                                                     *TSDefinition*
 
 TSDefinitionUsage                                           *TSDefinitionUsage*
     Usages. Links to |hl-CurSearch| by default.
+
+TSUnused                                                         *TSUnused*
+    Unused names. Links to |hl-DiagnosticUnnecessary| by default.
 
 ==============================================================================
 11. Adding a language                        *nvim-treesitter-locals-languages*

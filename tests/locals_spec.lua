@@ -241,6 +241,86 @@ it('names the base classes of a declaration', function()
   end
 end)
 
+describe('unused names', function()
+  local unused = require('nvim-treesitter-locals.unused')
+
+  -- language, code: the names in it that are to be faded are those that start with `no`
+  for _, case in ipairs({
+    { 'lua', "local no1 = require('no1')\nlocal used = 1\nlocal function f(arg)\n  local no2, b = g() -- no2\n  for i, v in h() do end\n  local x\n  x = b.no2 .. used\n  local lock <close> = b\n  local fn = function() end\n  local _z = 1\nend\n" },
+    { 'python', "import no1, os.path\nimport json as no2, sys as sys\nfrom __future__ import annotations\nimport List, Foo\ntry:\n  import fast\nexcept ImportError: pass\nimport lint  # noqa\nglob = 1\ndef f(arg, sleep=1):\n  no3, b = g()\n  c = 1\n  for i in b.no3: pass\n  x: 'List[int]' = f'{c}'\n  # type: Foo\n  return x\nclass A:\n  def __init__(self, b: int = b): field = 1; self.field = field\n" },
+    { 'python', "import os\ndef f():\n  a = 1\n  return eval('a')\n" },
+    { 'javascript', "import React, { no1, a as no2, b, run } from './m';\nimport './side';\nimport * as ns from './ns';\nexport { b };\nconst no3 = require('no3');\nconst top = 1;\nexport const api = { run() { return run(); } };\nfunction f(o) {\n  const { gone, ...rest } = o;\n  let no4 = 1;\n  /** @type {ns.T} */\n  let s = sql`select ${rest}`, hidden = 1;\n  return `hidden` + s;\n}\n" },
+    { 'go', 'package p\nimport (\n\t"no/no"\n\t"fmt"\n\tno1 "x.org/a"\n\t"x.org/b"\n\t_ "embed"\n)\nvar pkg = 1\nfunc f() {\n\tno2, err := g()\n\tif y := 1; err != nil { }\n\tfor i := range 3 { }\n}\n', { 'fmt' } },
+    { 'rust', "use std::fs as no1;\nuse std::io::Write;\nuse std::collections::{HashMap};\nuse a::b;\npub use a::c;\nmacro_rules! m { () => { b::f() } }\nfn f() {\n    let no2 = 1;\n    let guard = lock();\n    let n = 1;\n    println!(\"{n}\");\n    #[allow(unused)]\n    let k = 1;\n}\n", { 'HashMap' } },
+    { 'c', "#define USE(x) (x + macro)\nstatic int file;\nint f(int arg) {\n  int no1 = 1, *no2, macro = 1;\n  __attribute__((unused)) int gone;\n  for (int i = 0;;) { }\n  return USE(1);\n}\nint g(void) {\n  int ret = 1;\n  CHECK(1);\n}\nstruct { int a; } PACKED;\n" },
+    { 'cpp', "namespace n {\nvoid f() {\n  int no1 = 1;\n  std::lock_guard<std::mutex> lock(m);\n  [[maybe_unused]] int a = 1;\n}\n}\n" },
+    { 'java', "import a.b.no1;\nimport a.Doc;\nimport a.*;\n/** {@link Doc} */\nclass A {\n  int field;\n  void f(int arg) {\n    int no2 = 1;\n    @Cleanup T t = g();\n    this.no2();\n  }\n}\n" },
+    { 'zig', "const no1 = @import(\"no1\");\npub const out = @import(\"out\");\nconst top = 1;\nfn f() void {\n    const no2 = 1;\n}\n" },
+    { 'lua', 'local function f()\n  local broken = 1\n  g(\nend\n' },
+  }) do
+    it('are told from all others in ' .. case[1], function()
+      local expected = vim.iter(case[2]:gmatch('%f[%w]no%d%f[%W]')):totable()
+      expected = vim.list.unique(vim.list_extend(expected, case[3] or {}))
+      local found = vim.iter(unused.scan(case[2], case[1], '/p/file.' .. case[1])):map(function(item)
+        return item.name
+      end):totable()
+      table.sort(expected)
+      table.sort(found)
+      assert.same(expected, found)
+    end)
+  end
+
+  it('are faded after a change in normal mode, but for the one under the cursor', function()
+    local buf, ns = vim.api.nvim_create_buf(true, false), vim.api.nvim_create_namespace('nvim-treesitter-locals-unused')
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'local one = 1', 'local two = 2', '' })
+    vim.bo[buf].filetype = 'lua'
+    vim.api.nvim_win_set_cursor(0, { 3, 0 })
+    --- The faded names, once there are `count`.
+    local function faded(count)
+      local out
+      vim.wait(3000, function()
+        out = {}
+        for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+          assert.equals('TSUnused', mark[4].hl_group)
+          out[#out + 1] = vim.api.nvim_buf_get_text(buf, mark[2], mark[3], mark[4].end_row, mark[4].end_col, {})[1]
+        end
+        return #out == count
+      end, 20)
+      return table.concat(out, ' ')
+    end
+    local function fire(event)
+      vim.api.nvim_exec_autocmds(event, { buffer = buf })
+    end
+    unused.enable(buf)
+    assert.equals('one two', faded(2))
+
+    vim.api.nvim_win_set_cursor(0, { 2, 6 })
+    vim.cmd('normal! iX') -- the name is another one: at once
+    fire('TextChangedI')
+    assert.equals('one', faded(1))
+    fire('TextChanged')
+    vim.wait(700)
+    assert.equals('one', faded(1)) -- just written
+    vim.api.nvim_win_set_cursor(0, { 3, 0 })
+    fire('CursorMoved')
+    assert.equals('one Xtwo', faded(2))
+
+    local text = {}
+    for i = 1, 3000 do
+      text[i] = '-- a long file, which another process looks at'
+    end
+    vim.api.nvim_buf_set_lines(buf, 2, -1, false, vim.list_extend(text, { 'print(one)' }))
+    fire('TextChanged')
+    vim.wait(510)
+    fire('BufEnter') -- stops that process, too
+    assert.equals('Xtwo', faded(1))
+    unused.disable(buf)
+    assert.equals('', faded(0))
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+end)
+
 it('highlights on CursorHold in the buffers it is enabled for', function()
   local highlight = require('nvim-treesitter-locals.highlight')
   local ns = vim.api.nvim_create_namespace('nvim-treesitter-locals-highlight')

@@ -1,5 +1,6 @@
 -- Run with `nvim -l` by index.lua, as a process of its own: reads and analyzes files for the index.
--- Takes a table on stdin and writes `{ number of the file, its entry }` for each file it could read.
+-- Takes a table on stdin and writes `{ number of the file, its entry }` for each file it could read, or what is
+-- unused in one text.
 
 local uv = vim.uv
 uv.os_setpriority(0, 10) -- what the user does goes first; where that is not allowed, nothing happens
@@ -11,10 +12,14 @@ local index = require('nvim-treesitter-locals.index')
 
 if job.parsers then
   local langs = {}
-  for _, file in pairs(job.files) do
+  for _, file in pairs(job.files or { job.unused }) do
     langs[file[2]] = true
   end
   require('nvim-treesitter-locals.parsers').load_stored(langs)
+end
+
+if job.unused then
+  return io.write(vim.mpack.encode(require('nvim-treesitter-locals.unused').scan(unpack(job.unused))))
 end
 
 for n, file in pairs(job.files) do
