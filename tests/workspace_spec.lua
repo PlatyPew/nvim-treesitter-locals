@@ -2320,13 +2320,14 @@ describe('imports', function()
       ['top.go'] = 'package top\n',
       ['geo/a.go'] = 'package geo\n',
       ['geo/a_test.go'] = 'package geo_test\nimport "example.com/top/geo"\n',
-      ['cmd/main.go'] = 'package main\nimport (\n\t"fmt"\n\tg "example.com/top/geo"\n\t"example.com/top"\n\t"other.com/geo"\n)\n',
+      ['cmd/main.go'] = 'package main\nimport (\n\t"fmt"\n\tg "example.com/top/geo"\n\t"example.com/top"\n\t"other.com/geo"\n\t_ "example.com/top/geo"\n)\n',
     }
     local rust = {
       ['Cargo.toml'] = '[package]\nname = "my-app"\n',
       ['src/lib.rs'] = 'pub mod geo;\nmod log;\nuse geo::Shape;\n',
       ['src/geo.rs'] = 'pub struct Shape;\nmod tests { use super::*; }\n',
       ['src/log.rs'] = 'use crate::geo::{self, Shape};\nuse crate::Top;\nmod tests { use super::*; }\n',
+      ['src/index.rs'] = '',
       ['src/x.rs'] = 'use log::info;\nuse crate::{geo, log};\nuse super::Top;\n',
       ['tests/t.rs'] = 'use my_app::geo::Shape;\nuse my_app::Top;\n',
     }
@@ -2357,7 +2358,7 @@ describe('imports', function()
       { py, 'pkg/json.py', '' },
       { py, 'pkg/__init__.py', 'a.py:1:5 b.py:1:5 main.py:0:17 main.py:1:5' },
       { java, 'src/p/B.java', 'C.java:1:7 C.java:2:7 C.java:3:14 D.java:2:7' },
-      { go, 'geo/a.go', 'a_test.go:1:8 main.go:3:4' },
+      { go, 'geo/a.go', 'a_test.go:1:8 main.go:3:4 main.go:6:4' },
       { go, 'top.go', 'main.go:4:2' },
       { rust, 'src/geo.rs', 'lib.rs:0:8 lib.rs:2:4 log.rs:0:4 t.rs:0:4 x.rs:1:12' },
       { rust, 'src/log.rs', 'lib.rs:1:4 x.rs:1:17' },
@@ -2375,7 +2376,7 @@ describe('imports', function()
       assert.equals(case[2] .. ': ' .. case[3], case[2] .. ': ' .. importers(case[1], case[2]))
     end
     project(go)
-    assert.equals('a_test.go:1:8 main.go:3:4', fmt(await(symbols.references, open('cmd/main.go'), { 3, 12 })))
+    assert.equals('a_test.go:1:8 main.go:3:4 main.go:6:4', fmt(await(symbols.references, open('cmd/main.go'), { 3, 12 })))
   end)
 
   it('lists importers with a key and at the path of an import, and says why there are none', function()

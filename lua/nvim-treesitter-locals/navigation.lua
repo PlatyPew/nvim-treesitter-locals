@@ -56,11 +56,12 @@ end
 ---@param bufnr? integer
 function M.list_importers(bufnr)
   bufnr = resolve(bufnr)
+  local name = ui.short(api.nvim_buf_get_name(bufnr)) -- (the buffer may be gone when the answer is there)
   symbols.importers(bufnr, function(locs, err)
     if err then
       return ui.warn(err)
     end
-    ui.show(locs, 'Importers', 'nothing imports ' .. ui.short(api.nvim_buf_get_name(bufnr)))
+    ui.show(locs, 'Importers', 'nothing imports ' .. name)
   end)
 end
 

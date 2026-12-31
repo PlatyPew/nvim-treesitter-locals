@@ -42,7 +42,7 @@ local M = {}
 ---@field freed? boolean its files are to be loaded again (see M.release)
 ---@field at? fun(path: string): string where a path of the project is on disk, when files are thought moved
 
-local VERSION = 28 -- bump when the stored shape or the analysis changes
+local VERSION = 29 -- bump when the stored shape or the analysis changes
 local MAX_SIZE = 1024 * 1024 -- larger files are skipped (minified bundles, generated tables)
 -- What runs unasked leaves larger buffers alone: to analyze this much takes 0.3 to 1.4 s, after every change.
 local MAX_UNASKED = 512 * 1024
@@ -1763,7 +1763,7 @@ local function resolve(index, from, import_path)
     for _, start in ipairs(starts) do
       for n = #wanted, rooted and 0 or 1, -1 do
         local path = table.concat(vim.list_extend({ start }, wanted, 1, n), '/')
-        local found = exact(path) or n == 0 and crate_file(path)
+        local found = n == 0 and crate_file(path) or exact(path) -- (`index.rs` is a module like others)
         if found and (rooted or not found[from]) then
           return found, vim.list_slice(wanted, n + 1)
         end

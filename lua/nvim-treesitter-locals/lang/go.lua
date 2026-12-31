@@ -219,9 +219,9 @@ return {
   ]],
   -- A package is a directory. An unaliased import is bound to the last part of its path
   -- that is not a major version (`lib/v2`, `gopkg.in/yaml.v3`).
-  -- Blank imports bind nothing; a dot import has no name: the whole package is imported.
+  -- Blank imports bind nothing (`_` is no name); a dot import has no name: the whole package is imported.
   imports = [[
-    (import_spec name: (package_identifier) @import.alias
+    (import_spec name: [(package_identifier) (blank_identifier)] @import.alias
       path: (interpreted_string_literal (interpreted_string_literal_content) @import.path))
     (import_spec name: (dot) path: (interpreted_string_literal (interpreted_string_literal_content) @import.path))
     ((import_spec !name path: (interpreted_string_literal (interpreted_string_literal_content) @import.path @import.name))
