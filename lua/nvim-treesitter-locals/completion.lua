@@ -148,7 +148,6 @@ end
 ---@field after string the text behind the cursor
 
 local last ---@type tsl.Typing? of the last word that stands nowhere else in its file
-local behind = false -- all of a buffer was analyzed since its entry in the index was last looked at
 
 --- Whether `word` stands in `text` anywhere but at byte `at`.
 local function repeated(text, word, at)
@@ -160,18 +159,6 @@ local function repeated(text, word, at)
     from, to = text:find(word, from + 1, true)
   end
   return false
-end
-
---- `text` with an `x` at byte `at`, and its tree.
----@param tree TSTree of `text`
-local function with_name(tree, text, at, row, col, lang)
-  text = text:sub(1, at) .. 'x' .. text:sub(at + 1)
-  -- Neovim parses only what changed in a buffer, but has no public function to do so in a string
-  local ok, new = pcall(function()
-    tree = tree:edit(at, at, at + 1, row, col, row, col, row, col + 1) or tree
-    return (vim._create_ts_parser(lang):parse(tree, text, true))
-  end)
-  return text, (ok and new or vim.treesitter.get_string_parser(text, lang):parse()[1]):root()
 end
 
 --- Syntax tree and symbol table for completing at `pos`. With no name typed yet (`a.`) the parser
@@ -202,11 +189,11 @@ local function analyze(bufnr, pos, parser, prefix, sep)
   end
   local nameless = sep and prefix == ''
   if nameless then
-    typing.text, typing.root = with_name(tree, text, at, pos[1], pos[2], typing.lang)
+    local here = { pos[1], pos[2], at }
+    typing.text, typing.root = partial.replace(tree, text, here, here, 'x', typing.lang)
   end
   typing.analysis = partial.analyze(bufnr, typing.root, typing.text, typing.lang, pos[1], pos[2] - #prefix)
   if not typing.analysis then
-    behind = true
     typing.analysis = nameless and locals.analyze(typing.root, typing.text, typing.lang) or not nameless and locals.get(bufnr) or nil
     partial.keep(bufnr, typing.root, typing.text, typing.analysis)
   end
@@ -763,8 +750,8 @@ function M.complete(bufnr, pos, cb, dropped)
   local root = (sep or module or pkg or struct or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
   if root then
     -- (a partial analysis defines the same for others as the full one before it)
-    local typed = not behind and bufnr or nil
-    behind = false
+    local typed = not partial.behind and bufnr or nil
+    partial.behind = false
     index.update(root, run, nil, typed, true)
   else
     run(nil)

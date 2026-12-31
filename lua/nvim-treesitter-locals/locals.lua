@@ -86,6 +86,7 @@ local M = {}
 ---@field owned? table<string, tsl.Occ> members of the file itself that are seen by their bare name
 ---@field recv? string owner of those
 ---@field facts? table what the language pack found out about the whole file
+---@field by_name? table<string, integer[]> the imports of names no occurrence stands for
 
 ---@class tsl.Analysis
 ---@field lang string
@@ -96,6 +97,7 @@ local M = {}
 ---@field occs tsl.Occ[] sorted by position
 ---@field single? tsl.Index see index.single
 ---@field top? tsl.Top nil for a part of a file
+---@field typed? true not quite that of the buffer, see partial.lua: the index does not have it
 local Analysis = {}
 Analysis.__index = Analysis
 
@@ -1183,7 +1185,22 @@ function M.analyze(root, source, lang, part)
   analysis.exports = exports
 
   local by_name = {} -- names no occurrence stands for: `a.b.C`, the package of an unaliased Go import
-  for i, import in ipairs(imports) do
+  local own = imports -- those in these rows, by number
+  if part then
+    imports, own = part.imports(imports)
+    if not imports then
+      return nil
+    end
+    analysis.imports = imports
+    by_name = setmetatable({}, { __index = part.top.by_name })
+  else
+    analysis.top.by_name = by_name
+  end
+  --- `list` with import `i`, in a new table: that of the whole file stays as it is.
+  local function with(list, i)
+    return vim.list_contains(list or {}, i) and list or vim.list_extend(vim.list_slice(list or {}), { i })
+  end
+  for i, import in vim.spairs(own) do
     local occ, sym
     for _, node in pairs({ { import.item, import.item_pos }, { import.name, import.pos } }) do
       local text, pos = node[1], node[2]
@@ -1195,11 +1212,9 @@ function M.analyze(root, source, lang, part)
     end
     sym = occ and occ.sym or import.name and externs[import.name]
     if sym then
-      sym.imports = sym.imports or {}
-      table.insert(sym.imports, i)
+      sym.imports = with(sym.imports, i)
     elseif import.name then
-      by_name[import.name] = by_name[import.name] or {}
-      table.insert(by_name[import.name], i)
+      by_name[import.name] = with(by_name[import.name], i)
     end
   end
 
@@ -1208,9 +1223,9 @@ function M.analyze(root, source, lang, part)
   ---@return integer? i, integer? rest bytes of `left` after the path
   local function in_place(left)
     local found, last
-    for i, import in ipairs(imports) do
+    for i, import in pairs(own) do
       local pos = import.path_pos
-      if pos and left[1] <= pos.s and pos.e <= left[2] and (not last or pos.s > last.s) then
+      if pos and left[1] <= pos.s and pos.e <= left[2] and (not last or pos.s > last.s or pos.s == last.s and i < found) then
         found, last = i, pos
       end
     end

@@ -125,9 +125,10 @@ end
 --- The occurrence under a position. A position just past a name counts as on it.
 ---@param bufnr integer
 ---@param pos integer[] {row, col}, 0-based
+---@param analysis? tsl.Analysis that of the buffer, when it is known
 ---@return tsl.Occ?, tsl.Analysis?
-local function origin(bufnr, pos)
-  local analysis = locals.get(bufnr, pos)
+local function origin(bufnr, pos, analysis)
+  analysis = analysis or locals.get(bufnr, pos)
   if not analysis then
     return nil
   end
@@ -1320,6 +1321,11 @@ end
 ---@param fresh? boolean see index.update
 local function with_index(bufnr, analysis, cb, fresh)
   local file, root = index.path(bufnr), index.root(bufnr)
+  if root and analysis.typed then
+    return index.update(root, function(idx)
+      cb(idx.files[file] and index.with(idx, file, analysis) or index.single(analysis, file))
+    end, fresh, bufnr)
+  end
   -- an injected tree (script block, fenced code) is not part of the index
   if not root or analysis ~= locals.get(bufnr) then
     return cb(index.single(analysis, file))
@@ -1383,17 +1389,18 @@ end
 ---@param cb fun(occ?: tsl.Occ, analysis?: tsl.Analysis, locs?: tsl.Location[], idx?: tsl.Index, links?: tsl.Links)
 ---@param defs_only? boolean leave out the references in other files, and take `Self` for the type it is (Rust)
 ---@param rename? boolean with a fresh index (see index.update), and methods that override each other as one
-local function linked(bufnr, pos, cb, defs_only, rename)
+---@param known? tsl.Analysis that of the buffer, when it is known
+local function linked(bufnr, pos, cb, defs_only, rename, known)
   if index.undecided(bufnr) then
     return index.update(index.root(bufnr) --[[@as string]], function()
       linked(bufnr, pos, cb, defs_only, rename)
     end)
   end
-  local occ, analysis = origin(bufnr, pos)
+  local occ, analysis = origin(bufnr, pos, known)
   local stands_for = not occ and defs_only and analysis and langs.get(analysis.lang).stands_for
   local at = stands_for and stands_for(vim.treesitter.get_node({ bufnr = bufnr, pos = pos }), bufnr)
   if at then
-    occ, analysis = origin(bufnr, at)
+    occ, analysis = origin(bufnr, at, known)
   end
   if not occ or not analysis then
     return cb(nil, analysis)
@@ -1778,9 +1785,10 @@ end
 --- and the number of arguments.
 ---@param bufnr integer
 ---@param pos integer[]
+---@param analysis? tsl.Analysis that of the buffer, when it is known
 ---@return integer[]? at, integer? count
-local function construction(bufnr, pos)
-  local analysis = not index.undecided(bufnr) and locals.get(bufnr, pos)
+local function construction(bufnr, pos, analysis)
+  analysis = analysis or not index.undecided(bufnr) and locals.get(bufnr, pos) or nil
   local construct = analysis and langs.get(analysis.lang).construct
   if not construct then
     return nil
@@ -1851,8 +1859,9 @@ end
 ---@param cb fun(locs: tsl.Location[], decls?: tsl.Location[], idx?: tsl.Index) `decls`: the declarations, next to definitions
 ---@param class? boolean for a constructor, or a call of one, its class
 ---@param all? boolean with the keys of literals that have a type, which may hold a function
-function M.definition(bufnr, pos, cb, class, all)
-  local at, count = construction(bufnr, pos)
+---@param known? tsl.Analysis that of the buffer, when it is known
+function M.definition(bufnr, pos, cb, class, all, known)
+  local at, count = construction(bufnr, pos, known)
   linked(bufnr, at or pos, function(occ, analysis, locs, idx)
     locs = fitting(idx, bufnr, occ, locs)
     local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
@@ -1919,7 +1928,7 @@ function M.definition(bufnr, pos, cb, class, all)
       return loc.file == file
     end, imports)
     cb(#defs > 0 and defs or #decls > 0 and decls or #own > 0 and own or imports, #defs > 0 and decls or nil, idx)
-  end, true)
+  end, true, nil, known)
 end
 
 --- Where the symbol under `pos` is declared: its prototype or forward declaration, else the
@@ -3426,8 +3435,9 @@ end
 ---@param bufnr integer buffer that selects the workspace
 ---@param loc tsl.Location
 ---@param cb fun(locs: tsl.Location[])
-function M.bases(bufnr, loc, cb)
-  local analysis = locals.get(bufnr)
+---@param analysis? tsl.Analysis that of the buffer, when it is known
+function M.bases(bufnr, loc, cb, analysis)
+  analysis = analysis or locals.get(bufnr)
   if not analysis then
     return cb({})
   end

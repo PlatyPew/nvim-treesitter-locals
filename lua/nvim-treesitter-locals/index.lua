@@ -71,6 +71,7 @@ end
 local DAMAGED = 'the stored index was damaged, try again'
 local indexes = {} ---@type table<string, tsl.Index>
 local set_file ---@type fun(index: tsl.Index, path: string, entry: tsl.FileEntry?)
+local modules_of ---@type fun(index: tsl.Index): table
 
 --- Call `work` until it returns false, in slices that let Neovim do other things in between, then `done`.
 ---@param work fun(): boolean? moves on before it can fail: an error skips what it was at
@@ -252,10 +253,14 @@ local KEPT = {
 --- The index entry for an analysis: its workspace-relevant part, detached from it.
 ---@param analysis tsl.Analysis
 ---@param path string
+---@param attached? boolean for one request only: nothing is copied
 ---@return tsl.FileEntry
-function M.entry(analysis, path)
+function M.entry(analysis, path, attached)
   local function strip(list)
     local out = {}
+    if attached then
+      return list
+    end
     for i, o in ipairs(list) do
       local occ = {}
       for _, field in ipairs(KEPT) do
@@ -298,7 +303,7 @@ function M.entry(analysis, path)
     lang = analysis.lang,
     names = names,
     owners = owners,
-    funcs = M.funcs(analysis),
+    funcs = attached and {} or M.funcs(analysis),
     imports = analysis.imports,
     exports = analysis.exports,
     bases = analysis.bases,
@@ -318,6 +323,56 @@ function M.single(analysis, path)
   set_file(index, path, M.entry(analysis, path))
   analysis.single = index
   return index
+end
+
+--- `index` with `analysis` in place of what it says about `path`, for one request; `index` stays as it is.
+---@param index tsl.Index
+---@param path string
+---@param analysis tsl.Analysis
+---@return tsl.Index
+function M.with(index, path, analysis)
+  modules_of(index) -- (they depend on nothing but the paths)
+  local entry = M.entry(analysis, path, true)
+  local syms, owns = {}, {}
+  for i = 1, #entry.names, 2 do
+    syms[entry.names[i]] = entry.names[i + 1]
+  end
+  for _, owner in ipairs(entry.owners) do
+    owns[owner] = true
+  end
+  local files = {}
+  for other, old in pairs(index.files) do
+    files[other] = old
+  end
+  files[path] = entry
+  local function by_path(all, own, get)
+    return setmetatable({}, {
+      __index = function(names, name)
+        local old, new = all[name], own[name]
+        if not new and not (old and old[path]) then
+          return old
+        end
+        local out = {}
+        for other in pairs(old or {}) do
+          out[other] = other ~= path and get(other, name) or nil
+        end
+        out[path] = new
+        names[name] = out
+        return out
+      end,
+    })
+  end
+  return setmetatable({
+    files = files,
+    names = by_path(index.names, syms, function(other, name)
+      return M.at(index, other, name)
+    end),
+    owners = by_path(index.owners, owns, function()
+      return true
+    end),
+    resolved = {},
+    links = {},
+  }, { __index = index })
 end
 
 ---@param index tsl.Index
@@ -1262,7 +1317,7 @@ end
 
 --- Paths of the project by the ways imports write them.
 ---@param index tsl.Index
-local function modules_of(index)
+function modules_of(index)
   if index.modules then
     return index.modules
   end

@@ -1631,6 +1631,40 @@ describe('workspace', function()
     assert.same({ 1, 22, 1, 23 }, hl) -- `y` is highlighted
   end)
 
+  it('analyzes only the function a call is typed in for its signature', function()
+    local locals = require('nvim-treesitter-locals.locals')
+    local signature, analyze = require('nvim-treesitter-locals.signature').signature, locals.analyze
+    local buf = open('typed.py')
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(
+      'from k import K\nfrom p import greet as hello\nfrom refactor import f\n\ndef first(a, b): pass\n\ndef typed(x):\n    pass\n\n'
+        .. 'class Late:\n    def __init__(self, size): pass\n    def m(self, p, q): pass\n    def go(self):\n        pass\n\n'
+        .. 'def last(c, d): pass\n\ndef more():\n    return last(1, 2)\n', '\n'))
+    local full = 0
+    locals.analyze = function(root, source, lang, part)
+      full = full + (not part and source:find('class Late') and 1 or 0)
+      return analyze(root, source, lang, part)
+    end
+    local got = {}
+    for _, case in ipairs({ -- row, text, what the editor has put behind the cursor
+      { 7, 'last(1, ', ')' }, { 7, 'first(1, ', '' }, { 7, 'print(last(', '' }, { 7, 'f(', ')' }, { 7, 'hello(', ')' },
+      { 7, 'K().scale(1, ', ')' }, { 7, 'Late(', '' }, { 13, '    self.m(1, ', ')' }, { 13, '    self.m(', '' },
+    }) do
+      local row, text, after = unpack(case)
+      vim.api.nvim_buf_set_lines(buf, row, row + 1, false, { '    ' .. text .. after, '' }) -- (a line more each time)
+      local sig = await(signature, buf, { row, 4 + #text })
+      got[#got + 1] = sig and ('%s %d %s'):format(sig.label, sig.active, fmt({ sig.loc }))
+      vim.api.nvim_buf_set_lines(buf, row, row + 2, false, { '    pass' })
+    end
+    locals.analyze = analyze
+    vim.api.nvim_buf_delete(buf, { force = true })
+    assert.same({
+      'def last(c, d) 1 typed.py:16:4', 'def first(a, b) 1 typed.py:4:4', 'def last(c, d) 0 typed.py:16:4',
+      'def f(a) 0 refactor.py:0:4', 'def greet() 0 p.py:0:4', "def scale(self, factor, unit='m') -> int 1 k.py:1:8",
+      'def __init__(self, size) 0 typed.py:11:8', 'def m(self, p, q) 1 typed.py:11:8', 'def m(self, p, q) 0 typed.py:11:8',
+    }, got)
+    assert.equals(2, full) -- one for each of the functions that were typed in
+  end)
+
   it('completes visible names, members and workspace exports', function()
     local completion = require('nvim-treesitter-locals.completion')
     -- put `text` on a new line `row`, complete at its end: 'label/kind/rank ...'

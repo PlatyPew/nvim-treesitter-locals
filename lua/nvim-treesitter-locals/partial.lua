@@ -1,6 +1,6 @@
 -- The symbol table of a buffer while somebody types in one function or class of it: only that one is
--- analyzed again, what the rest of the file says stays as it was in the last full analysis. For completion
--- only: it does not hold the uses in the rest of the file, only whether there are any, nor which import binds a name.
+-- analyzed again, what the rest of the file says stays as it was in the last full analysis. For completion and
+-- signature help only: it does not hold the uses in the rest of the file, only whether there are any.
 --
 -- The rest can stay as it is when its text and its nodes are the same as then, and when what is typed in
 -- still defines the same for others: top-level names, members, imports, types. All of that is compared.
@@ -17,6 +17,8 @@ local M = {}
 ---  rows; those that are asked for are added to `into`
 ---@field members fun(into: tsl.Symbol[]): table<string, tsl.Symbol>
 ---@field externs fun(into: tsl.Symbol[]): table<string, tsl.Symbol>
+---@field imports fun(own: tsl.Import[]): tsl.Import[]?, table<integer, tsl.Import>? those of the whole file, and those of these
+---  rows by their number there; nil when these are not the same as before
 
 ---@class tsl.Whole the last full analysis
 ---@field bufnr integer
@@ -34,7 +36,9 @@ local M = {}
 ---@field symbols tsl.Symbol[]
 ---@field from table<tsl.Symbol, tsl.Symbol> by that of the full analysis
 ---@field names table<string, true> all names in these rows
+---@field exports? table<string, true>
 
+M.behind = false -- all of a buffer was analyzed since completion last looked at its entry in the index
 local whole ---@type tsl.Whole?
 local params ---@type vim.treesitter.Query?
 
@@ -143,11 +147,6 @@ local function defines(analysis, first, last)
       end
     end
   end
-  for _, import in ipairs(analysis.imports) do
-    if import.path_pos and first <= import.path_pos[1] and import.path_pos[1] <= last then
-      out[#out + 1] = table.concat({ import.path, import.name or '', import.item or '' }, ' ')
-    end
-  end
   for owner, bases in pairs(analysis.lang == 'python' and analysis.bases or {}) do -- (that pack looks members up in them)
     if bases.at and first <= bases.at[1] and bases.at[1] <= last then
       out[#out + 1] = owner .. ' < ' .. table.concat(bases, ' ')
@@ -176,30 +175,43 @@ local function rest_of(first, last, was, start)
   local function outside(occ)
     return occ.row < first or occ.row > was
   end
+  -- an owner told by a position (`t@120`, `@7:4`) below is not the one that has this position now
+  local function owner(name)
+    local at = tonumber(name and name:match('[@:](%d+)'))
+    return at and at >= (name:find('^@') and first or start) and name .. '?' or name -- (a row there, else a byte)
+  end
   local function moved(def)
     if def.row < first then
       return def
     end
-    -- an owner told by a position (`t@120`, `@7:4`) below is not the one that has this position now
-    local at = tonumber(def.recv and def.recv:match('[@:](%d+)'))
-    local below = at and at >= (def.recv:find('^@') and first or start) -- (a row there, else a byte)
     local range = def.range
     return setmetatable({
       row = def.row + move,
       range = range and { range[1] + move, range[2] + move },
-      recv = below and def.recv .. '?' or nil,
+      recv = owner(def.recv),
+      own = owner(def.own),
     }, { __index = def })
+  end
+  for name in pairs(whole.analysis.exports or {}) do
+    rest.exports = rest.exports or {}
+    rest.exports[owner(name)] = true
   end
 
   local hidden = {} -- names of locals: not seen from the part, but they tell that `x.` is not the module x
   for _, sym in ipairs(whole.analysis.symbols) do
-    local defs, ref = {}, vim.iter(sym.refs):find(outside)
+    local defs, refs = {}, {}
     for _, def in ipairs(sym.defs) do
       if outside(def) then
         defs[#defs + 1] = moved(def)
       end
     end
-    if ref or defs[1] then
+    for _, ref in ipairs(sym.refs) do
+      -- the first one, and those that say something about the definitions (a constructor, `@name.setter`)
+      if (not refs[1] or ref.range or ref.embed or ref.lex) and outside(ref) then
+        refs[#refs + 1] = moved(ref)
+      end
+    end
+    if refs[1] or defs[1] then
       rest.names[sym.name] = true
       local shown = sym.vis ~= 'local' or sym.kind == 'field' or sym.kind == 'method'
       if shown or defs[1] and not hidden[sym.name] then
@@ -214,7 +226,8 @@ local function rest_of(first, last, was, start)
           from = sym.from,
           s0 = sym.s0,
           defs = defs,
-          refs = { ref and moved(ref) },
+          refs = refs,
+          imports = sym.imports,
         }
         copy.later = defs[1] and defs[1].row > last or nil
         -- whether a definition of the part comes first
@@ -274,6 +287,7 @@ end
 ---@param text string
 ---@param analysis tsl.Analysis?
 function M.keep(bufnr, root, text, analysis)
+  M.behind = true
   whole = analysis and { bufnr = bufnr, root = root, text = text, analysis = analysis }
 end
 
@@ -360,6 +374,24 @@ function M.analyze(bufnr, root, text, lang, row, col)
         return sym and copy(sym)
       end)
     end,
+    imports = function(own)
+      local all, by_number, n = {}, {}, 0
+      for i, import in ipairs(whole.analysis.imports) do
+        local at = import.path_pos and import.path_pos[1]
+        if at and first <= at and at <= was then
+          n = n + 1
+          local new = own[n]
+          if not new or new.path ~= import.path or new.name ~= import.name or new.item ~= import.item then
+            return nil
+          end
+          import, by_number[i] = new, new
+        end
+        all[i] = import
+      end
+      if n == #own then
+        return all, by_number
+      end
+    end,
   })
   if not analysis or defines(analysis, first, last) ~= rest.defines then
     return nil
@@ -377,20 +409,157 @@ function M.analyze(bufnr, root, text, lang, row, col)
     return nil -- `f(name=1)` elsewhere is a use of the parameter
   end
 
-  local imports = {}
-  for _, import in ipairs(whole.analysis.imports) do
-    if import.path_pos and import.path_pos[1] < first then
-      imports[#imports + 1] = import
+  for name in pairs(analysis.exports or {}) do
+    if not (rest.exports or {})[name] then
+      return nil
     end
   end
-  vim.list_extend(imports, analysis.imports)
-  for _, import in ipairs(whole.analysis.imports) do
-    if not import.path_pos or import.path_pos[1] > was then
-      imports[#imports + 1] = import
-    end
-  end
-  analysis.imports, analysis.symbols = imports, merge(rest, analysis.symbols, copies)
+  analysis.exports, analysis.symbols = rest.exports, merge(rest, analysis.symbols, copies)
   analysis.bases = vim.tbl_extend('keep', analysis.bases, whole.analysis.bases)
+  return analysis
+end
+
+--- `text` with `new` in place of what is between two positions, and its tree.
+---@param tree TSTree of `text`, gets edited
+---@param text string
+---@param from integer[] row, column and byte
+---@param to integer[]
+---@param new string
+---@param lang string
+---@return string, TSNode
+function M.replace(tree, text, from, to, new, lang)
+  text = text:sub(1, from[3]) .. new .. text:sub(to[3] + 1)
+  local _, lines = new:gsub('\n', '')
+  local col = #new:match('[^\n]*$') + (lines == 0 and from[2] or 0)
+  -- Neovim parses only what changed in a buffer, but has no public function to do so in a string
+  local ok, root = pcall(function()
+    tree = tree:edit(from[3], to[3], from[3] + #new, from[1], from[2], to[1], to[2], from[1] + lines, col) or tree
+    return (vim._create_ts_parser(lang):parse(tree, text, true))
+  end)
+  return text, (ok and root or vim.treesitter.get_string_parser(text, lang):parse()[1]):root()
+end
+
+local CLOSE = { ['('] = ')', ['['] = ']' }
+
+--- The brackets that nothing closes up to the end of row `last`, in what stands at the left edge around `row`.
+---@param root TSNode
+---@param row integer
+---@param last integer
+---@return { at: integer, close: string }[]? `at`: byte behind it; nil when there is no error
+local function unclosed(root, row, last)
+  local function around(node)
+    local out = {}
+    for child in node:iter_children() do
+      local at, col = child:start()
+      if at > last then
+        break
+      elseif col == 0 and at <= row then
+        out = {}
+      end
+      out[#out + 1] = child
+    end
+    -- (an error can start far above)
+    return out[1] and out[1]:type() == 'ERROR' and vim.list_extend(around(out[1]), out, 2) or out
+  end
+  local nodes, open = around(root), {}
+  if root:type() ~= 'ERROR' and not vim.iter(nodes):any(function(node)
+    return node:has_error() or node:parent():type() == 'ERROR'
+  end) then
+    return nil
+  end
+  local function visit(node)
+    local ntype = node:type()
+    if CLOSE[ntype] then
+      open[#open + 1] = { at = select(3, node:end_()), close = CLOSE[ntype] }
+    elseif open[1] and ntype == open[#open].close and not node:missing() then
+      open[#open] = nil
+    end
+    for child in node:iter_children() do
+      if child:start() > last then
+        break -- the rest of the file may be in there
+      end
+      visit(child)
+    end
+  end
+  vim.iter(nodes):each(visit)
+  return open
+end
+
+--- The text of a buffer and its tree while the arguments of a call are typed. As long as the call is not
+--- closed, the parser takes what follows for arguments: then as if it ended at the cursor and had none.
+---@param bufnr integer
+---@param tree TSTree
+---@param lang string
+---@param from integer[] row, column and byte behind the `(` of the call
+---@param pos integer[] of the cursor
+---@return string text, TSNode root, boolean closed whether something was put in
+local function closed(bufnr, tree, lang, from, pos)
+  local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
+  local root = tree:copy():root()
+  local open = unclosed(root, from[1], pos[1])
+  if not open then
+    return text, root, false
+  end
+  local line, start = vim.api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1], vim.api.nvim_buf_get_offset(bufnr, pos[1])
+  local cursor, stop = { pos[1], pos[2], start + pos[2] }, { pos[1], #line, start + #line }
+  local own = #open
+  while own > 0 and open[own].at ~= from[3] do
+    own = own - 1
+  end
+  from = own > 0 and from or open[1] and cursor or stop
+  local lines = ('\n'):rep(pos[1] - from[1])
+  local typed, done, last = text, false, own > 0 and own or #open
+  -- what is around the call may be closed further down, and what is behind the cursor belong to its arguments
+  for _, to in ipairs(from == stop and { stop } or own > 0 and pos[2] < #line and { cursor, stop } or { cursor }) do
+    for _, first in ipairs(last > 1 and { last, 1 } or { last }) do
+      local new = lines
+      for i = last, math.max(first, 1), -1 do
+        new = new .. open[i].close
+      end
+      -- without the `;` that is yet to come, `f()` and a `for (...) {` below it are a function called `for`
+      if (lang == 'c' or lang == 'cpp') and to[2] == #line and (new ~= '' or line:find('%)$')) then
+        new = new .. ';'
+      end
+      if new ~= '' then
+        text, root = M.replace(tree:copy(), typed, from, to, new, lang)
+        done = true
+        if not unclosed(root, from[1], pos[1]) then
+          return text, root, true
+        end
+      end
+    end
+  end
+  return text, root, done
+end
+
+--- The analysis of a buffer that tells what is called at `name`, while the arguments are typed.
+---@param bufnr integer
+---@param name integer[] {row, col}, 0-based
+---@param from integer[] row, column and byte behind the `(`
+---@param pos integer[] of the cursor
+---@return tsl.Analysis?
+function M.get(bufnr, name, from, pos)
+  local parser = locals.parser(bufnr)
+  if not parser or parser:language_for_range({ name[1], name[2], name[1], name[2] + 1 }):lang() ~= parser:lang() then
+    return locals.get(bufnr, name)
+  end
+  local lang = parser:lang()
+  local text, root, changed = closed(bufnr, parser:trees()[1], lang, from, pos)
+  local analysis = M.analyze(bufnr, root, text, lang, name[1], name[2])
+  if not analysis then
+    if changed then
+      analysis = locals.analyze(root, text, lang)
+    else
+      analysis = locals.get(bufnr)
+    end
+    M.keep(bufnr, root, text, analysis)
+    if not changed then
+      return analysis
+    end
+  end
+  if analysis then
+    analysis.typed = true
+  end
   return analysis
 end
 

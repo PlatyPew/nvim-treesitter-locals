@@ -5,6 +5,7 @@
 local api = vim.api
 local ts = vim.treesitter
 local locals = require('nvim-treesitter-locals.locals')
+local partial = require('nvim-treesitter-locals.partial')
 local symbols = require('nvim-treesitter-locals.symbols')
 local langs = require('nvim-treesitter-locals.lang')
 
@@ -128,8 +129,8 @@ end
 --- The innermost call whose argument list is open at `pos`.
 ---@param bufnr integer
 ---@param pos integer[]
----@return { name: integer[], active: integer, count: integer, recv?: string, keyword: string? }?
----  `count`: arguments written so far; `recv`: last name of the object a method is called on, or its text
+---@return { name: integer[], active: integer, count: integer, recv?: string, keyword: string?, from: integer[] }?
+---  `from`: row, column and byte behind the `(`; `count`: arguments written so far; `recv`: last name of the object a method is called on, or its text
 local function find_call(bufnr, pos)
   local parser = locals.parser(bufnr)
   if not parser then
@@ -195,6 +196,7 @@ local function find_call(bufnr, pos)
       end
       return {
         name = { name:start() },
+        from = { sib:end_() },
         active = commas,
         count = count,
         recv = recv and (recv:match('^[%w_.]*%.([%w_]+)$') or recv),
@@ -351,6 +353,11 @@ local function constructors(loc, lang)
     return found
   end
   local lines = symbols.read_lines(loc.file, loc.bufnr, 0, loc.range[2])
+  if (lines[loc.range[1] + 1] or ''):find('^%S') then -- it stands for itself: leave out what is above it
+    for i = 1, loc.range[1] do
+      lines[i] = ''
+    end
+  end
   local text = table.concat(lines, '\n') .. '\n'
   local names = { constructor = true, __init__ = true, [loc.name] = true }
   local root = ts.get_string_parser(text, lang):parse()[1]:root()
@@ -379,7 +386,7 @@ end
 ---@param cb fun(sig: tsl.Signature?)
 function M.signature(bufnr, pos, cb)
   local call = find_call(bufnr, pos)
-  local analysis = call and locals.get(bufnr, call.name)
+  local analysis = call and partial.get(bufnr, call.name, call.from, pos)
   if not call or not analysis then
     return cb(nil)
   end
@@ -422,12 +429,12 @@ function M.signature(bufnr, pos, cb)
       end
       symbols.bases(bufnr, class, function(bases)
         construct(vim.list_extend(bases, classes), done)
-      end)
+      end, analysis)
     end
     construct(best and {} or locs, function()
       cb(best)
     end)
-  end, true, true)
+  end, true, true, analysis)
 end
 
 ---@param sig tsl.Signature
