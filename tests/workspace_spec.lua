@@ -306,6 +306,18 @@ local IMPORTS = {
     "diagnostic.lua:1:11 diagnostic.lua:2:22",
   },
   {
+    "lua: the comment above a function does not tell of the parameters of another one that starts in its line",
+    { ["m.lua"] = "---@param on string\nlocal function f(on) return function(on) end end\n" },
+    "m.lua", 1, 37, "rename",
+    "m.lua:1:37",
+  },
+  {
+    "lua: a table of the host is not the one of the same name in a table of the file",
+    { ["m.lua"] = "local M = { fn = {} }\nfunction M.fn.line() end\nvim.fn.line(M.fn.line())\nreturn M\n" },
+    "m.lua", 1, 14, "rename",
+    "m.lua:1:14 m.lua:2:17",
+  },
+  {
     "lua: nor is one of a table that comes with the language",
     {
       ["m.lua"] = "local M = {}\nfunction M.concat() end\nreturn M\n",

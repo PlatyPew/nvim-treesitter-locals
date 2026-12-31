@@ -3330,6 +3330,9 @@ end
 ---@return tsl.Location[]
 local function documented(file, bufnr, sym)
   local out, row = {}, sym.scope[1] - 1
+  if M.read_lines(file, bufnr, row + 1, row + 1)[1]:sub(1, sym.scope[2]):find('%f[%w_]function%f[^%w_]') then
+    return out -- the comment is about the function around this one
+  end
   local line = row >= 0 and M.read_lines(file, bufnr, row, row)[1] or ''
   while line:find('^%s*%-%-') do
     local col, stop = line:match('^%s*%-%-%-%s?@param%s+()' .. sym.name .. '()%f[^%w_]')
