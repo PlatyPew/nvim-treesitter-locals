@@ -832,6 +832,7 @@ function M.target(idx, from, path)
   local file = only(lookup(idx, from, group, path))
   local certain = idx.files[file or ''] and vim.iter(ways({ before = idx, after = idx, moves = {} }, from, from, group, path)):any(function(way)
     return restyle(group, way.at, file, file) ~= nil
+      and not (file == way.at .. '.d.ts' and vim.fn.filereadable(way.at) == 1) -- a.css.d.ts goes with a.css
   end)
   return certain and file or nil
 end

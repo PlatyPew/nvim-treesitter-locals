@@ -2666,7 +2666,7 @@ local function module_of(idx, bufnr, pos)
   elseif not file then
     return nil, ('It is not certain which file of the project "%s" is; not renaming'):format(path)
   end
-  local name = vim.fs.basename(file):gsub('%.[^.]*$', '')
+  local name = vim.fs.basename(file):gsub('%.d(%.[cm]?ts)$', '%1'):gsub('%.[^.]*$', '')
   if name == move.DIR_FILE[group] or not vim.startswith(written, name) then
     return nil, ('"%s" stands for a folder; not renaming'):format(path)
   end

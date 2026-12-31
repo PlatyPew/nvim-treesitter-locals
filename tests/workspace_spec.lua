@@ -3769,6 +3769,11 @@ describe('imports', function()
         { ['a.ts'] = "import { u } from './src/my-tool.js';", ['src/b.ts'] = "export * from './my-tool';" },
       },
       {
+        { ['types.d.ts'] = 'export interface A {}', ['a.ts'] = "import { A } from './types';", ['b.ts'] = "import { A } from './types.d';" },
+        { 'a.ts', 0, 22 }, 'foo', { 'types.d.ts', 'foo.d.ts' },
+        { ['a.ts'] = "import { A } from './foo';", ['b.ts'] = "import { A } from './foo.d';" },
+      },
+      {
         { ['lua/a/b.lua'] = 'return {}', ['m.lua'] = "local b = require('a.b')" },
         { 'm.lua', 0, 21 }, 'c', { 'lua/a/b.lua', 'lua/a/c.lua' },
         { ['m.lua'] = "local b = require('a.c')" },
@@ -3878,6 +3883,7 @@ describe('imports', function()
       { { ['p/__init__.py'] = '', ['p/m.py'] = '', ['a.py'] = 'import p.m' }, { 'a.py', 0, 7 }, 'q', 'last part' },
       { { ['p/__init__.py'] = '', ['a.py'] = 'import p' }, { 'a.py', 0, 7 }, 'q', 'folder' },
       { { ['ui/index.ts'] = '', ['a.ts'] = "import './ui';" }, { 'a.ts', 0, 10 }, 'view', 'folder' },
+      { { ['a.css'] = '', ['a.css.d.ts'] = '', ['a.ts'] = "import './a.css';" }, { 'a.ts', 0, 10 }, 'b', 'not certain' }, -- of the stylesheet
       { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, '../v', 'not a valid' },
       { { ['u.ts'] = '', ['a.ts'] = "import './u';" }, { 'a.ts', 0, 10 }, 'v.ts', 'not a valid' },
       { { ['src/string.h'] = '', ['src/a.c'] = '#include <string.h>' }, { 'src/a.c', 0, 12 }, 'text', 'not certain' },
