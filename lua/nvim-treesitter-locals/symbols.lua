@@ -4200,31 +4200,15 @@ end
 ---@param bufnr integer
 ---@param sym tsl.Symbol
 ---@param lang string
----@return tsl.Location[]
+---@return integer[][] row and column of each
 local function documented(file, bufnr, sym, lang)
   local out, row = {}, sym.scope[1] - 1
-  local function add(at, col)
-    out[#out + 1] = {
-      file = file,
-      bufnr = bufnr,
-      row = at,
-      col = col,
-      end_col = col + #sym.name,
-      name = sym.name,
-      kind = sym.kind,
-      vis = sym.vis,
-      sym = sym,
-    }
-  end
   local pack, def = langs.get(lang), sym.defs[1]
   if pack.documented and def then
     local range = { def.row, def.col, def.row, def.end_col }
     local tree = locals.parser(bufnr):language_for_range(range):tree_for_range(range)
     local node = tree and tree:root():named_descendant_for_range(unpack(range))
-    for _, at in ipairs(node and pack.documented(node, bufnr) or {}) do
-      add(at[1], at[2])
-    end
-    return out
+    return node and pack.documented(node, bufnr) or {}
   end
   if
     M.read_lines(file, bufnr, row + 1, row + 1)[1]
@@ -4237,7 +4221,7 @@ local function documented(file, bufnr, sym, lang)
   while line:find('^%s*%-%-') do
     local col = line:match('^%s*%-%-%-%s?@param%s+()' .. sym.name .. '%f[^%w_]')
     if col then
-      add(row, col - 1)
+      out[#out + 1] = { row, col - 1 }
     end
     row = row - 1
     line = row >= 0 and M.read_lines(file, bufnr, row, row)[1] or ''
@@ -4563,12 +4547,27 @@ function M.rename(bufnr, pos, new_name, cb)
     end
     skipped = skipped
       + (idx and analysis.lang == 'python' and fixture_uses(idx, file, bufnr, analysis, sym) or 0)
+    local function mentioned(path, buf, places) -- in a comment
+      for _, at in ipairs(places) do
+        edits[#edits + 1] = {
+          file = path,
+          bufnr = buf,
+          row = at[1],
+          col = at[2],
+          end_col = at[2] + #sym.name,
+          name = sym.name,
+          kind = sym.kind,
+          vis = sym.vis,
+          sym = sym,
+        }
+      end
+    end
     if
       (analysis.lang == 'lua' or pack.documented)
       and sym.vis == 'local'
       and sym.kind == 'parameter'
     then
-      vim.list_extend(edits, documented(file, bufnr, sym, analysis.lang))
+      mentioned(file, bufnr, documented(file, bufnr, sym, analysis.lang))
     end
     local member = sym.vis == 'member'
       and not vim.iter(links and links.targets or {}):any(function(group)
@@ -4590,19 +4589,7 @@ function M.rename(bufnr, pos, new_name, cb)
         loc.vis == 'member'
       )
       skipped = skipped + more
-      for _, at in ipairs(places) do
-        edits[#edits + 1] = {
-          file = path,
-          bufnr = loc.bufnr,
-          row = at[1],
-          col = at[2],
-          end_col = at[2] + #sym.name,
-          name = sym.name,
-          kind = sym.kind,
-          vis = sym.vis,
-          sym = sym,
-        }
-      end
+      mentioned(path, loc.bufnr, places)
     end
     local named = analysis.lang == 'java'
       and vim.iter(edits):find(function(loc)
