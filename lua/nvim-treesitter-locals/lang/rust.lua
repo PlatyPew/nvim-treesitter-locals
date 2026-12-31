@@ -368,6 +368,16 @@ return {
     return rule
   end,
 
+  literal = function(body, source)
+    local name = body:type() == 'field_initializer_list' and body:parent():field('name')[1]
+    local path = name and text(name, source):gsub('%s*:*<.*', '') or ''
+    if path == 'Self' then
+      return self_type(body, source)
+    end
+    -- ponytail: not `E::A { }`: the fields of all variants belong to the enum
+    return path ~= '' and not path:find('%u[%w_]*::[%w_]+$') and path:gsub('%s*::%s*', '.') or nil
+  end,
+
   ref = function(node, name, source)
     if langs.is_keyword({ keywords = KEYWORDS }, name) or name == '_' then
       return false -- `Self`, `'static`, keywords inside macro arguments

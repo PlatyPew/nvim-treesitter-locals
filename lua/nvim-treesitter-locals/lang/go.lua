@@ -75,15 +75,36 @@ local function declared(node, name, source)
   end
 end
 
+local BLOCKS = langs.set('block statement_list')
+
+--- The type_spec or type_alias that `name` means at `node` when it is declared in the function around it. Looks at
+--- little of the tree, unlike declared().
+-- ponytail: `type List []Conf` at the top of the file stays a name, and `List{{` is not known to hold a Conf
+local function declared_here(node, name, source)
+  local pos, block = select(3, node:start()), node:parent()
+  while block do
+    for _, decl in ipairs(BLOCKS[block:type()] and block:named_children() or {}) do
+      for _, spec in ipairs(decl:type() == 'type_declaration' and decl:named_children() or {}) do
+        local named = spec:field('name')[1]
+        if named and select(3, spec:start()) < pos and vim.treesitter.get_node_text(named, source) == name then
+          return spec
+        end
+      end
+    end
+    block = block:parent()
+  end
+end
+
 --- The type a type node stands for, without pointer and type arguments and through the names
 --- declared in this file. A name from another file stays a type_identifier.
-local function resolve(node, source)
+---@param find? function in place of declared()
+local function resolve(node, source, find)
   for _ = 1, 10 do -- `type A B; type B A` never ends
     local ntype = node and node:type()
     if WRAPPERS[ntype] then
       node = node:named_child(0)
     elseif ntype == 'type_identifier' then
-      local decl = declared(node, vim.treesitter.get_node_text(node, source), source)
+      local decl = (find or declared)(node, vim.treesitter.get_node_text(node, source), source)
       if not decl then
         return node
       end
@@ -96,22 +117,22 @@ end
 
 --- Type node of a `{...}` literal; for an elided one (`[]T{{...}}`) the element type of the outer
 --- literal. nil when unknown.
-local function literal_type(value, source)
+local function literal_type(value, source, find)
   local parent = up(value, 1)
   local ptype = parent and parent:type()
   if ptype == 'composite_literal' then
-    return resolve(parent:field('type')[1], source)
+    return resolve(parent:field('type')[1], source, find)
   elseif ptype ~= 'literal_element' then
     return
   end
   local holder = up(parent, 1) -- a keyed_element or literal_value
   local keyed = holder and holder:type() == 'keyed_element'
-  local outer = literal_type(keyed and up(holder, 1) or holder, source)
+  local outer = literal_type(keyed and up(holder, 1) or holder, source, find)
   if not outer then
     return
   end
   local field = outer:type() ~= 'map_type' and 'element' or keyed and is_field(parent, 'key') and 'key' or 'value'
-  return resolve(outer:field(field)[1], source)
+  return resolve(outer:field(field)[1], source, find)
 end
 
 --- Owner of the members of a struct or interface type: its name, or something unique when it has
@@ -265,6 +286,15 @@ return {
         return false -- `for k = range xs`, `case k = <-ch`: assignment
       end
     end
+  end,
+
+  literal = function(body, source)
+    local t = body:type() == 'literal_value' and literal_type(body, source, declared_here)
+    local ttype = t and t:type()
+    if ttype == 'type_identifier' or ttype == 'qualified_type' then
+      return vim.treesitter.get_node_text(t, source)
+    end
+    return ttype == 'struct_type' and owner(t, source) or nil
   end,
 
   ref = function(node, name, source)

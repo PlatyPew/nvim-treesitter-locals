@@ -1758,6 +1758,24 @@ describe('workspace', function()
     assert.matches('own', offered('sup_as.ts', 'class Mid { own() {} }\nexport { Mid as Z };\n', 'sup.ts', "import { Z } from './sup_as';\nclass Low extends Z {\n  low() {\n    super.ow|\n  }\n}\n"))
   end)
 
+  it('completes the fields of a struct in a literal of it', function()
+    local go = 'package %s\ntype Conf struct {\n\tHost string\n\tPort int\n\tBase\n\tport int\n}\ntype Base struct{ Deep int }\nfunc (c Conf) Post() {}\n'
+    local use = 'package main\nimport "ex.org/m/lit"\nfunc main() {\n\tPole := 1\n\tc := %s\n}\n'
+    vim.fn.mkdir(root .. '/gl/lit', 'p')
+    vim.fn.writefile({ 'module ex.org/m' }, root .. '/gl/go.mod')
+    assert.equals('Port Pole', offered('gl/conf.go', go:format('main'), 'gl/lit/conf.go', go:format('lit'), 'gl/main.go', use:format('Conf{Po|}')))
+    assert.equals('Base Port port', offered('gl/main.go', use:format('Conf{Host: "a", |}')))
+    assert.equals('Port', offered('gl/main.go', use:format('[]lit.Conf{{\n\t\tHost: "a", // no\n\t\t|\n\t\tBase: b,\n\t}}')))
+    assert.equals('Pole', offered('gl/main.go', use:format('Conf{Host: Po|}')))
+    assert.equals('Pole', offered('gl/main.go', use:format('Conf{"a", Po|}')))
+
+    local rust = 'struct P { width: i32, height: i32 }\nstruct Q { wit: i32 }\nimpl P {\n  fn new(wide: i32) -> Self { %s }\n}\n'
+    assert.equals('width', offered('lit.rs', rust:format('P { wi| }')))
+    assert.equals('height', offered('lit.rs', rust:format('Self { width: 1, | }')))
+    assert.equals('wide', offered('lit.rs', rust:format('P { width: wi| }')))
+    assert.equals('wide', offered('lit.rs', rust:format('if wide == 1 { wi| }')))
+  end)
+
   it('offers what the module exports, and nothing else, inside of an import', function()
     local base = 'import os\nclass Base:\n    def load(self): pass\ndef first(): pass\ndef second(): pass\n'
     assert.equals('Base first second', offered('pk/base.py', base, 'pk/child.py', 'from pk.base import |\nfake = 1\n'))

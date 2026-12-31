@@ -183,6 +183,24 @@ local function in_text(bufnr, pos)
   return t:find('comment') ~= nil or t:find('string') ~= nil or t:find('char') ~= nil
 end
 
+--- The braces of the struct literal in which a field can be named at `row`, `col`: right behind its `{` or a `,`.
+---@param root TSNode
+---@return TSNode?
+local function literal_at(bufnr, root, row, col)
+  while row >= 0 do
+    local line = (api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''):sub(1, col)
+    local at = line:find('%S%s*$')
+    local node = at and root:descendant_for_range(row, at - 1, row, at)
+    if node and node:type():find('comment') then
+      row, col = node:start()
+    elseif at then
+      return line:find('^[{,]', at) and node:parent() or nil
+    else
+      row, col = row - 1, -1
+    end
+  end
+end
+
 --- Names that can be typed at a position, best first.
 ---@param bufnr integer
 ---@param pos integer[] {row, col}, 0-based byte column
@@ -214,6 +232,8 @@ function M.complete(bufnr, pos, cb, dropped)
   local file = index.path(bufnr)
   local row, col, start = pos[1], typing.col, pos[2] - #prefix
   local items, seen, incomplete = {}, {}, false
+  local body = pack.literal and not sep and literal_at(bufnr, tree, row, start)
+  local struct = body and pack.literal(body, source)
 
   local function add(label, kind, sort, detail)
     if not seen[label] and vim.startswith(label, prefix) and not langs.is_operator(label) then
@@ -356,7 +376,45 @@ function M.complete(bufnr, pos, cb, dropped)
     return known
   end
 
+  --- Offer the fields of `struct` that are not written yet. Returns whether nothing else can stand here.
+  local function fields(idx)
+    local written, keyed = {}, group == 'rust'
+    for child in body:iter_children() do
+      local r, c = child:start()
+      local key = child:field('key')[1] or child:field('field')[1]
+      if child:named() and not child:extra() and not (r == row and c == start) then
+        if not key and group == 'go' and child:type() == 'literal_element' then
+          return false -- `Conf{a, |}`: by position
+        end
+        written[vim.treesitter.get_node_text(key or child, source)] = true
+        keyed = keyed or key ~= nil
+      end
+    end
+    local places = idx and idx.files[file] and symbols.lineage(idx, file, struct, analysis.bases) or { { file = file, name = struct } }
+    for _, place in ipairs(places) do
+      local here = place.file == file
+      local hidden = group == 'go' and vim.fs.dirname(place.file) ~= vim.fs.dirname(file)
+      -- (an embedded type is a field too: only the index holds all uses of a name)
+      for _, syms in ipairs({ here and analysis.symbols or {}, idx and idx.files[place.file] and starting(idx, place.file) or {} }) do
+        for _, sym in ipairs(syms) do
+          local open = vim.startswith(sym.name, prefix) and not written[sym.name] and not (hidden and not sym.name:find('^%u'))
+          if open and (sym.vis == 'member' and vim.iter(sym.defs):any(function(def)
+            return def.recv == place.name and (def.kind or sym.kind) == 'field'
+          end) or vim.iter(sym.refs):any(function(ref)
+            return ref.embed == place.name
+          end)) then
+            add(sym.name, 'field', 0, not here and place.file:sub(#idx.root + 2) or nil)
+          end
+        end
+      end
+    end
+    return keyed and #items > 0
+  end
+
   local function names(idx)
+    if struct and fields(idx) then
+      return
+    end
     local ordered = pack.ordered ~= nil
     local visible = {}
     for _, sym in ipairs(vim.tbl_filter(function(sym)
@@ -634,7 +692,7 @@ function M.complete(bufnr, pos, cb, dropped)
     cb(items, incomplete)
   end
 
-  local root = (sep or module or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
+  local root = (sep or module or struct or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
   if root then
     -- (a partial analysis defines the same for others as the full one before it)
     local typed = not behind and bufnr or nil
