@@ -177,6 +177,16 @@ return {
       local rule = { member = true } -- `a.b`, `.b`
       local object = parent:field('object')[1]
       local otype = object and object:type()
+      local whole = not object and parent
+      while whole do -- `const a: T = try .init(x);`
+        local around = whole:parent()
+        local wtype = around:type()
+        if wtype == 'variable_declaration' then
+          local type_node = around:field('type')[1]
+          rule.recv = type_node and type_node:type() == 'identifier' and text(type_node, source) or nil
+        end
+        whole = (wtype == 'try_expression' or wtype == 'call_expression' and is_field(whole, 'function')) and around
+      end
       if otype == 'call_expression' then
         -- `List(u8).init`: a type function (capitalised by convention) names its container
         local callee = object:field('function')[1]

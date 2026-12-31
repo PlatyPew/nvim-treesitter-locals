@@ -448,6 +448,16 @@ local IMPORTS = {
     "a.js:0:16 c.js:0:9 c.js:1:0",
   },
   {
+    "zig: `.name` in a declaration with a type is a member of that",
+    {
+      ["Uri.zig"] = "const Uri = @This();\nraw: u8,\npub fn from(a: u8) !Uri {}\ntest {\n    var b: Uri = try .from(1);\n    var c: Url = .from(2);\n    var d: Uri = f(.from(2));\n}\n",
+      ["Url.zig"] = "pub fn from(a: u8) void {}\n",
+      ["m.zig"] = 'const Uri = @import("Uri.zig");\nconst Url = @import("Url.zig");\nconst a: Uri = .from(1);\nconst b: Url = .from(1);\nconst c = .from(1);\n',
+    },
+    "Uri.zig", 2, 7, "rename",
+    "Uri.zig:2:7 Uri.zig:4:22 m.zig:2:16",
+  },
+  {
     "zig: a package is the file that build.zig says, and otherwise nothing of the project",
     {
       ["build.zig"] = 'const m = b.addModule("lib", .{\n    .target = t,\n    .root_source_file = b.path("src/root.zig"),\n});\n'
