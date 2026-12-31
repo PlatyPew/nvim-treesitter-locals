@@ -550,20 +550,21 @@ end
 ---@param mv tsl.Mover
 ---@param at string path without extension
 ---@param init? string the file to look in, when it is another one
+---@param leads? fun(from: string, path: string): boolean? whether an import leads to that module
 ---@return 'module'|'own'|'star'|nil
-local function binding(mv, at, init)
+local function binding(mv, at, init, leads)
   local name = basename(at)
   init = init or dirname(at) .. '/__init__.py'
+  leads = leads or function(from, path)
+    return find(mv.before, from, path).at == at
+  end
   local entry, bound = mv.before.files[init], nil
-  for _, sym in ipairs((mv.before.names[name] or {})[init] or {}) do
+  for _, sym in ipairs(index.at(mv.before, init, name) or {}) do
     -- (an import inside of a function binds nothing in the package)
     for _, def in ipairs(sym.vis ~= 'member' and not sym.scope and sym.defs or {}) do
       local import = def.imp and entry.imports[def.imp]
       local item = import and item_of(import)
-      if
-        not import
-        or find(mv.before, init, item and join(import.path, item) or import.path).at ~= at
-      then
+      if not import or not leads(init, item and join(import.path, item) or import.path) then
         return 'own'
       end
       bound = 'module'
@@ -951,19 +952,6 @@ function M.importers(idx, file)
       true
   end
 
-  --- Whether the package `init` has a `name` of its own, that is not the module `file`.
-  local function hidden(init, name_)
-    return vim.iter(index.at(idx, init, name_) or {}):any(function(sym)
-      return sym.vis ~= 'member'
-        and not sym.scope
-        and vim.iter(sym.defs):any(function(def)
-          local import = idx.files[init].imports[def.imp]
-          local item = import and item_of(import)
-          return not import or not (leads(init, item and join(import.path, item) or import.path))
-        end)
-    end)
-  end
-
   --- `leads`, asked once for all files of a folder.
   local function leads_from_dir(from, path)
     local key = dirname(from) .. '\0' .. path
@@ -1013,7 +1001,7 @@ function M.importers(idx, file)
         if not found and group == 'python' and item == name and leads(from, join(path, item)) then
           found, at =
             not vim.iter(pairs(index.resolve(idx, from, path))):any(function(init)
-              return hidden(init, item)
+              return binding({ before = idx }, item, init, leads) == 'own'
             end), import.pos
         end
       end
