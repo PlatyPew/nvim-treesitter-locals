@@ -844,6 +844,21 @@ local IMPORTS = {
     "b.rs:1:12 b.rs:2:9 macros.rs:1:13 main.rs:2:17 main.rs:2:36 use_it.rs:1:9",
   },
   {
+    "rust: `$crate` in a macro is the crate of that",
+    {
+      ["src/lib.rs"] = "mod mac;\npub fn go() {}\npub mod m { pub fn go() {} }\n",
+      ["src/mac.rs"] = "#[macro_export]\nmacro_rules! go { () => { $crate::go!(1); $crate::go(); $crate::m::go() } }\n",
+    },
+    "src/lib.rs", 1, 7, "rename",
+    "lib.rs:1:7 mac.rs:1:50",
+  },
+  {
+    "rust: a macro that calls itself with `$crate` is renamed there, too",
+    { ["src/lib.rs"] = "macro_rules! go { () => { $crate::go!(1); $crate::go() } }\n" },
+    "src/lib.rs", 0, 13, "rename",
+    "lib.rs:0:13 lib.rs:0:34",
+  },
+  {
     "rust: a method that `std` has too, or that the one of its name calls on something else, leads nowhere",
     {
       ["a.rs"] = "struct Q;\nimpl Q {\n  fn into_iter(self) {}\n  fn is_unnamed(&self) { self.0.is_unnamed() }\n  fn mine(&self) {}\n}\nfn f(v: V) { v.into_iter(); v.mine(); }\n",

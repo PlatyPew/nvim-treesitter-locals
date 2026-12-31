@@ -91,7 +91,7 @@ end
 
 --- Whether `path` names no item, only modules relative to this one: `crate`, `self`, `super::super`.
 local function only_keywords(path)
-  return path:find('%w') ~= nil and not path:gsub('%w+', { crate = '', self = '', super = '' }):find('[^:%s]')
+  return path:find('%w') ~= nil and not path:gsub('^%$crate', 'crate'):gsub('%w+', { crate = '', self = '', super = '' }):find('[^:%s]')
 end
 
 --- Modules have their own namespace: the start of a path is a module before anything else of that

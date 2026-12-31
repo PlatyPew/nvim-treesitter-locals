@@ -291,7 +291,7 @@ local function receiver(node, source)
     left = inner
   end
   local function name(n)
-    local text = n:named() and ts.get_node_text(n, source)
+    local text = n:named() and ts.get_node_text(n, source):gsub('^%$crate$', 'crate') -- (in a macro of Rust)
     return text and text:find(NAME) and text or nil
   end
   if left:child_count() == 0 then -- by far the most common
@@ -344,7 +344,7 @@ local function written_path(left, source)
     path = (name and ts.get_node_text(name, source) or '') .. '::' .. path
     at = name and name:prev_sibling()
   end
-  path = path:gsub('%s', '')
+  path = path:gsub('%s', ''):gsub('^%$crate%f[^%w_]', 'crate')
   return path:find('^[%l_][%w_]*::[%w_:]+$') and path or nil
 end
 
@@ -820,7 +820,7 @@ function M.analyze(root, source, lang, part)
     if given == '' or lang == 'lua' and given and given:find('^@') then
       r.at = 'val' -- the pack knows it to be a value
     elseif left and sep == '::' and MODULE[first] and (not given or given == last) then
-      r.at, r.path = 'imp', whole_path or ts.get_node_text(left, source) -- `super::name`
+      r.at, r.path = 'imp', whole_path or ts.get_node_text(left, source):gsub('^%$', '') -- `super::name`, `$crate::name`
     elseif first == 'literal' then
       r.at = 'lit'
     elseif not left and not given then
