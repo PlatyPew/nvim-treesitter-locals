@@ -1773,11 +1773,13 @@ local function fitting(idx, bufnr, occ, locs)
     seen[place.file] = true
   end
   local misfit, sees, fits = {}, false, {}
+  local body = occ.kind == 'constructor' and not occ.decl -- `occ` is the definition, no other is
   for _, loc in ipairs(all) do
     local n, here = takes[loc], seen[loc.file] or false
     sees = sees or here
     if n and (own.call and (own.total < required[key(n)] and not own.variadic or own.total > n.total and not n.variadic)
-      or not own.call and key(n) ~= key(own)) then
+      or not own.call and key(n) ~= key(own)
+      or body and not loc.decl and not (loc.file == file and loc.row == occ.row and loc.col == occ.col)) then
       misfit[loc] = true
     elseif n then
       fits[here] = true

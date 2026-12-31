@@ -2454,6 +2454,8 @@ describe('imports', function()
       ['a.cpp'] = '#include "a.hpp"\nA::A(int n) {}\nA::~A() {}\nA a(1);\n',
       ['d.hpp'] = '#include "a.hpp"\nclass D : A { int v; D(int v); D(); };\nnamespace n { int v; }\n',
       ['d.cpp'] = '#include "d.hpp"\nD::D(int v) : A(4), v(v) {}\nD::D() : D(1) {}\n',
+      ['c.hpp'] = 'struct C { C(int n); C(const C&) = default; C(C&&) = default; };\n',
+      ['c.cpp'] = '#include "c.hpp"\nC::C(int n) {}\n',
       ['e.hpp'] = 'struct E { struct In { int n; In(int); In(); }; };\n',
       ['e.cpp'] = '#include "e.hpp"\nnamespace n {}\nE::In::In(int i) : n(i) {}\nE::In::In() : In(1) {}\n',
     })
@@ -2475,6 +2477,9 @@ describe('imports', function()
       { 'd.cpp', 1, 20, 'definition', 'd.hpp:1:18' },
       { 'd.cpp', 2, 9, 'definition', 'd.hpp:1:6' },
       { 'e.cpp', 2, 19, 'definition', 'e.hpp:0:27' },
+      { 'c.cpp', 1, 3, 'definition', 'c.cpp:1:3' }, -- not the others with as many parameters
+      { 'c.hpp', 0, 21, 'definition', 'c.hpp:0:21' },
+      { 'c.cpp', 1, 3, 'declaration', 'c.hpp:0:11' },
     }) do
       local file, row, col, op, expected = unpack(case)
       assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
