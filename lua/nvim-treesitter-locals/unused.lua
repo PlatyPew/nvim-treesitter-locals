@@ -276,6 +276,9 @@ function M.find(analysis, root, lines, path)
     if other == 'local' and item.import and lang == 'python' then
       return true -- a parameter of a test may ask pytest for what is imported
     end
+    if other == 'member' and item.import and lang == 'java' and not lines[row + 1]:sub(1, col):find('%.%s*$') then
+      return true -- `make()` with `import static a.B.make;`
+    end
     if other == 'member' or other == 'local' or other == 'file' and lang == 'lua' then
       local node = (lang == 'rust' or item.import) and root:named_descendant_for_range(row, col, row, col + #item.name) or nil
       while node do

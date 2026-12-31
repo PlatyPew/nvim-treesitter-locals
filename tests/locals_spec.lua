@@ -256,6 +256,7 @@ describe('unused names', function()
     { 'rust', "use a::each_byte;\nfn f() {\n    let no1 = 1;\n    a::each!(g);\n}\n" },
     { 'c', "#define USE(x) (x + macro)\nstatic int file;\nint f(int arg) {\n  int no1 = 1, *no2, macro = 1;\n  __attribute__((unused)) int gone;\n  for (int i = 0;;) { }\n  return USE(1);\n}\nint g(void) {\n  int ret = 1;\n  CHECK(1);\n}\nint h(void) {\n  int len = 1;\n#include \"body.inc\"\n}\nstruct { int a; } PACKED;\n" },
     { 'cpp', "namespace n {\nvoid f() {\n  int no1 = 1;\n  std::lock_guard<std::mutex> lock(m);\n  [[maybe_unused]] int a = 1;\n}\n}\n" },
+    { 'java', "import static a.B.make;\nimport static a.B.no1;\nclass A {\n  void f() {\n    make(1);\n    this.no1();\n  }\n}\n" },
     { 'java', "import a.b.no1;\nimport a.Doc;\nimport a.*;\n/** {@link Doc} */\nclass A {\n  int field;\n  void f(int arg) {\n    int no2 = 1;\n    @Cleanup T t = g();\n    this.no2();\n  }\n}\n" },
     { 'zig', "const no1 = @import(\"no1\");\npub const out = @import(\"out\");\nconst top = 1;\nfn f() void {\n    const no2 = 1;\n}\n" },
     { 'lua', 'local function f()\n  local broken = 1\n  g(\nend\n' },
