@@ -1287,6 +1287,15 @@ local IMPORTS = {
     "",
   },
   {
+    "typescript: a method that arrays and strings have, on something of unknown type, is not that of the project",
+    {
+      ["a.ts"] = "export class Queue { length = 0; pop() { return this.pop(); } take() {} }\nexport class K extends Queue { m() { super.pop(); } }\n",
+      ["b.ts"] = "function f(xs) { xs.pop(); xs.length; }\n",
+    },
+    "a.ts", 0, 33, "rename",
+    "a.ts:0:33 a.ts:0:53 a.ts:1:43",
+  },
+  {
     "javascript: a parameter has its name in the comment above the function as well",
     {
       ["a.js"] = "/**\n * @param {string} on on or off\n */\nfunction f(on) {}\nclass A {\n\t/** @param {{ on: string }} [on=1] on\n\t * @param {number} on.on\n\t */\n\tstatic async run(on, { a, on: b }) { return on; }\n}\n",

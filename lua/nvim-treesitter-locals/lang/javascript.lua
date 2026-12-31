@@ -658,12 +658,26 @@ local function in_docs(source, lang, name, member)
   return out, count
 end
 
+-- What strings, arrays, maps, promises, functions, dates and the elements of a page have.
+local METHODS = set(
+  'add addEventListener append appendChild apply at bind blur call catch charAt charCodeAt clear click cloneNode close closest'
+    .. ' codePointAt concat contains delete disconnect dispatchEvent endsWith entries every exec fill filter finally find findIndex'
+    .. ' findLast findLastIndex flat flatMap focus forEach get getAttribute getBoundingClientRect getTime has hasAttribute includes'
+    .. ' indexOf insertBefore join keys lastIndexOf localeCompare map match matchAll matches next normalize observe padEnd padStart'
+    .. ' pop postMessage prepend preventDefault push querySelector querySelectorAll reduce reduceRight remove removeAttribute'
+    .. ' removeChild removeEventListener repeat replace replaceAll replaceChildren replaceWith reverse search set setAttribute shift'
+    .. ' slice some sort splice split startsWith stopPropagation subarray substr substring test then toFixed toISOString toJSON'
+    .. ' toLocaleString toLowerCase toReversed toSorted toString toUpperCase toggle trim trimEnd trimStart unobserve unshift valueOf values'
+)
+METHODS.length, METHODS.size = 'field', 'field'
+
 ---@type tsl.Pack
 return {
   ecma = ecma,
   jsx = jsx,
   query = ecma .. jsx,
   imports = imports,
+  builtin_methods = METHODS,
   documented = documented,
   in_docs = in_docs,
   packages = true, -- './m' is a file, 'react' is not
