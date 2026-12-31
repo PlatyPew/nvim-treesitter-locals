@@ -496,40 +496,36 @@ end
 local function closed(bufnr, tree, lang, from, pos)
   local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n') .. '\n'
   local root = tree:copy():root()
-  local open = unclosed(root, from[1], pos[1])
-  if not open then
-    return text, root, false
-  end
-  local line, start = vim.api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1], vim.api.nvim_buf_get_offset(bufnr, pos[1])
-  local cursor, stop = { pos[1], pos[2], start + pos[2] }, { pos[1], #line, start + #line }
+  local open = unclosed(root, from[1], pos[1]) or {}
   local own = #open
   while own > 0 and open[own].at ~= from[3] do
     own = own - 1
   end
-  from = own > 0 and from or open[1] and cursor or stop
-  local lines = ('\n'):rep(pos[1] - from[1])
-  local typed, done, last = text, false, own > 0 and own or #open
+  local c = lang == 'c' or lang == 'cpp'
+  -- (in C, what starts at the left edge is no call but a function that is being defined, or a macro)
+  if own == 0 or c and vim.api.nvim_buf_get_lines(bufnr, from[1], from[1] + 1, false)[1]:find('^%S') then
+    return text, root, false
+  end
+  local line, start = vim.api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1], vim.api.nvim_buf_get_offset(bufnr, pos[1])
+  local cursor, stop = { pos[1], pos[2], start + pos[2] }, { pos[1], #line, start + #line }
   -- what is around the call may be closed further down, and what is behind the cursor belong to its arguments
-  for _, to in ipairs(from == stop and { stop } or own > 0 and pos[2] < #line and { cursor, stop } or { cursor }) do
-    for _, first in ipairs(last > 1 and { last, 1 } or { last }) do
-      local new = lines
-      for i = last, math.max(first, 1), -1 do
+  for _, to in ipairs(pos[2] < #line and { cursor, stop } or { cursor }) do
+    for _, first in ipairs(own > 1 and { own, 1 } or { own }) do
+      local new = ('\n'):rep(pos[1] - from[1])
+      for i = own, first, -1 do
         new = new .. open[i].close
       end
       -- without the `;` that is yet to come, `f()` and a `for (...) {` below it are a function called `for`
-      if (lang == 'c' or lang == 'cpp') and to[2] == #line and (new ~= '' or line:find('%)$')) then
+      if c and to[2] == #line then
         new = new .. ';'
       end
-      if new ~= '' then
-        text, root = M.replace(tree:copy(), typed, from, to, new, lang)
-        done = true
-        if not unclosed(root, from[1], pos[1]) then
-          return text, root, true
-        end
+      local done, tidy = M.replace(tree:copy(), text, from, to, new, lang)
+      if not unclosed(tidy, from[1], pos[1]) then
+        return done, tidy, true
       end
     end
   end
-  return text, root, done
+  return text, root, false
 end
 
 --- The analysis of a buffer that tells what is called at `name`, while the arguments are typed.

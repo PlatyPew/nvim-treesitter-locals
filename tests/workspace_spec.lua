@@ -1665,6 +1665,17 @@ describe('workspace', function()
     assert.equals(2, full) -- one for each of the functions that were typed in
   end)
 
+  it('shows the signature of a closed call in a list without the comma behind it', function()
+    local buf = open('open.ts')
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+      'function line(a, b) { return a }', '', 'test("x", function () {', '  var html = go("s", [', '    spawn("s", 1),',
+      '    line()', '    spawn("s", { a: 1 }),', '    line("a", "b"),', '  ]);', '});',
+    })
+    local sig = await(require('nvim-treesitter-locals.signature').signature, buf, { 5, 9 })
+    vim.api.nvim_buf_delete(buf, { force = true })
+    assert.equals('function line(a, b)', sig and sig.label)
+  end)
+
   it('completes visible names, members and workspace exports', function()
     local completion = require('nvim-treesitter-locals.completion')
     -- put `text` on a new line `row`, complete at its end: 'label/kind/rank ...'
