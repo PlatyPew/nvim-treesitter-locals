@@ -442,7 +442,8 @@ leaves them alone and tells you how many.
   that several such classes in a file have is refused.
 - In Python, `x.strip()` on something of unknown type is most likely a string:
   a use of a method called like one of strings, bytes, lists, dicts, sets or
-  files is left alone and counted, however few classes define one.
+  files is left alone and counted, however few classes define one. Of an
+  attribute (`title`), only the calls (`x.title()`) are.
 - In Go, an exported name that another package uses is not renamed to an
   unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
@@ -450,9 +451,9 @@ leaves them alone and tells you how many.
   the name of that function (or, for a constructor, of its class) are left
   alone and counted. Calls under another name (an import alias, a subclass,
   `functools.partial`) go unnoticed. The parameter of the other overloads, and
-  that in the stub (`a.pyi`) of the module, are counted. Renaming an attribute edits the keyword
-  arguments of its class only when that has no `__init__` or `__new__` (a
-  dataclass); else those in other files are left alone and counted.
+  that in the stub (`a.pyi`) of the module, are counted. Renaming an attribute
+  edits the keyword arguments of its class only when that has no `__init__` or
+  `__new__` (a dataclass); else those in other files are left alone and counted.
 - What pytest links by name alone is left alone and counted when you rename one
   end of it: a fixture, and the parameters called like it in the same file or,
   for a fixture of `conftest.py`, in that folder.

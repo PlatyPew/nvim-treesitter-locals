@@ -564,6 +564,9 @@ end)
 ---@field by_home table<string, tsl.Group[]> groups of members by the file or directory they are in
 ---@field spaced? boolean some of them are in a namespace (C++)
 ---@field embedded table<tsl.Group, true> types that are also members (see tsl.RefRule.embed)
+---@field methods? boolean whether one of them is a method (see `Links:builtin`)
+---@field read? string the file that `lines` are of
+---@field lines? string[]
 local Links = {}
 Links.__index = Links
 
@@ -1137,7 +1140,20 @@ end
 ---@param loc tsl.Location
 ---@return boolean
 function Links:builtin(loc)
-  return loc.vis == 'member' and (self.pack.builtin_methods or {})[self.name] == true
+  if loc.vis ~= 'member' or loc.sym.ns or not (self.pack.builtin_methods or {})[self.name] then
+    return false
+  elseif self.methods == nil then
+    self.methods = vim.iter(pairs(self.groups)):any(function(_, group)
+      return group.member and vim.iter(group.defs):any(function(def)
+        return is_function(def.kind)
+      end)
+    end)
+  end
+  -- when the project has it as a field only, like `title`, `x.title` is that field and `x.title()` is not
+  if not self.methods and self.read ~= loc.file then
+    self.read, self.lines = loc.file, M.read_lines(loc.file, loc.bufnr, 0, 1e7)
+  end
+  return self.methods or (self.lines[loc.row + 1] or ''):find('^%s*%(', loc.end_col + 1) ~= nil
 end
 
 --- What a reference is bound to: 'bound' and the groups, 'weak', 'doubt', or 'none' and an id that

@@ -3946,6 +3946,9 @@ describe('imports', function()
       { 'a.py', 6, 'a.py:1:6 a.py:2:23', 1, { -- `startswith` of something unknown is that of a string
         ['a.py'] = 'class C:\n  def startswith(self, s): pass\n  def f(self, x): self.startswith(x); x.startswith(1)\n',
       } },
+      { 'a.py', 2, 'a.py:1:2 a.py:2:19', 1, { -- while `title` is a method of strings only where it is called
+        ['a.py'] = 'class C:\n  title = 1\ndef f(x): return x.title + x.title()\n',
+      } },
       { 'Lazy.java', 23, 'Lazy.java:1:23 Lazy.java:2:27', 3, { -- `Number` of Java declares it, too
         ['Lazy.java'] = 'class Lazy extends Number {\n  @Override public int intValue() { return 1; }\n  public long l() { return intValue(); }\n}\n',
         ['Use.java'] = 'class Use {\n  int f(Number n) { return n.intValue() + n.intValue(); }\n}\n',
