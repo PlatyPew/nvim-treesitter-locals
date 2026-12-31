@@ -413,10 +413,10 @@ comes from a library.
 Treesitter has no type information, so members (`obj.name`) are matched by
 name and then narrowed by how they are reached: `self.name`, `Class.name` and
 `module.name` find their definition; `some_variable.name` matches every
-definition of `name`. Only in Java does the class written with a variable, a
-field, a cast or `new` tell whose member is meant. When a rename meets occurrences that could belong to
-another definition, or other definitions that may have to change with it, it
-leaves them alone and tells you how many.
+definition of `name`. In Java the class written with a variable, a field, a
+cast or `new` tells whose member is meant. When a rename meets occurrences
+that could belong to another definition, or other definitions that may have to
+change with it, it leaves them alone and tells you how many.
 
 - Renaming a method renames what it overrides or implements, and what does that
   to it, where the code names the base class, interface or trait (C++, Java,
@@ -435,8 +435,9 @@ leaves them alone and tells you how many.
   class or interface (Java) from outside the project declares is renamed and
   counted, as are its uses on something of unknown type, which are left alone.
   A name that a derived or base class has already is refused.
-- A rename takes all overloads of a method together, and it neither edits nor
-  counts what comments mention, such as `{@link A#name}` in Java.
+- A rename takes all overloads of a method together. But for what is said below
+  of Lua, JavaScript and TypeScript, it neither edits nor counts what comments
+  mention, such as `{@link A#name}` in Java.
 - What is in a namespace of C++ is told by the whole path: `a::d::f` is not
   `b::d::f`. A use is left alone and counted when it is unclear which one it
   means: after two `using namespace`, behind a macro that stands for a
@@ -446,7 +447,8 @@ leaves them alone and tells you how many.
 - In Python, `x.strip()` on something of unknown type is most likely a string:
   a use of a method called like one of strings, bytes, lists, dicts, sets or
   files is left alone and counted, however few classes define one. Of an
-  attribute (`title`), only the calls (`x.title()`) are.
+  attribute (`title`), only the calls (`x.title()`) are. In Java the same goes
+  for a method called like one of strings, classes, collections or streams.
 - In Go, an exported name that another package uses is not renamed to an
   unexported one.
 - Renaming a Python parameter edits the keyword arguments (`f(size=1)`) of
