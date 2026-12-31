@@ -185,18 +185,12 @@ end
 --- `dropped()` tells whether the request was cancelled.
 local handlers = {}
 
-for _, kind in ipairs({ 'definition', 'declaration', 'implementation' }) do
-  handlers['textDocument/' .. kind] = function(bufnr, params, reply)
+for _, kind in ipairs({ 'definition', 'declaration', 'implementation', 'type_definition' }) do
+  handlers['textDocument/' .. kind:gsub('_d', 'D')] = function(bufnr, params, reply)
     symbols[kind](bufnr, { params.position.line, params.position.character }, function(locs)
       reply(vim.tbl_map(M.location, locs))
     end)
   end
-end
-
-handlers['textDocument/typeDefinition'] = function(bufnr, params, reply)
-  symbols.type_definition(bufnr, { params.position.line, params.position.character }, function(locs)
-    reply(vim.tbl_map(M.location, locs))
-  end)
 end
 
 handlers['textDocument/references'] = function(bufnr, params, reply)
