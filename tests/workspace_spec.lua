@@ -1979,6 +1979,31 @@ describe('imports', function()
     assert.equals('cb(size)', await(require('nvim-treesitter-locals.signature').signature, buf, { 3, 21 }).label)
   end)
 
+  it('highlights in the buffer what references lists there', function()
+    --- Highlights at a position of `file`, before there is an index and with one.
+    local function highlights(files, file, row, col)
+      project(files)
+      local buf = open(file)
+      local before = fmt(symbols.highlights(buf, { row, col }))
+      await(symbols.references, buf, { row, col })
+      return { before, fmt(symbols.highlights(buf, { row, col })) }
+    end
+    -- the class is in another file: before the index is there, the uses that are certain
+    assert.same({ 'f.cpp:1:24', 'f.cpp:1:24 f.cpp:2:29' }, highlights({
+      ['f.h'] = 'struct Foo { int x_; int get(); void set(int); };\n',
+      ['f.cpp'] = '#include "f.h"\nint Foo::get() { return x_; }\nvoid Foo::set(int v) { this->x_ = v; }\n',
+    }, 'f.cpp', 1, 24))
+    assert.same({ 'main.rs:2:18 main.rs:4:2 main.rs:5:8', 'main.rs:2:18 main.rs:4:2 main.rs:5:8' }, highlights({
+      ['src/util.rs'] = 'pub fn helper(n: i32) {}\n',
+      ['src/main.rs'] = 'mod util;\nuse crate::util;\nuse crate::util::{helper};\nfn main() {\n  helper(2);\n  util::helper(3);\n}\n',
+    }, 'src/main.rs', 4, 2))
+    -- another class is left out, a value of unknown type is not
+    local own = 'a.py:1:23 a.py:1:8 a.py:5:12 a.py:6:6'
+    assert.same({ own, own }, highlights({
+      ['a.py'] = 'class A:\n    def go(self): self.go()\nclass B:\n    def go(self): self.go()\ndef f(x):\n    x and x.go()\n    x.go()\n',
+    }, 'a.py', 1, 8))
+  end)
+
   it('goes to the body when nothing implements the symbol', function()
     local function implementation(files, file, row, col)
       project(files)

@@ -9,6 +9,8 @@ local langs = require('nvim-treesitter-locals.lang')
 
 local M = {}
 
+local MAX_FAST = 20 -- `highlights` looks at other files when no more than these define the name
+
 ---@class tsl.Location
 ---@field file string absolute path ('' for an unnamed buffer)
 ---@field bufnr? integer set when the location is known to be in this buffer
@@ -1309,7 +1311,8 @@ end
 ---@param idx tsl.Index
 ---@param from { file: string, bufnr?: integer, row: integer, col: integer, sym: tsl.Symbol, occ: tsl.Occ }
 ---@param from_lang string
----@param defs_only? boolean leave out the references in other files
+---@param defs_only? boolean|'fast' leave out the references in other files; `fast`: without a look at files that
+---  define no such name, so constructors there may be missing
 ---@param overrides? boolean see `narrow`
 ---@return tsl.Location[]?, tsl.Links?
 local function link(idx, from, from_lang, defs_only, overrides)
@@ -1317,7 +1320,7 @@ local function link(idx, from, from_lang, defs_only, overrides)
   local pack, group = langs.get(from_lang), langs.group(from_lang)
   local member = sym.vis == 'member'
   local all = {}
-  for path, syms in index.each(idx, sym.name) do
+  for path, syms in index.each(idx, sym.name, defs_only == 'fast' and file) do
     local lang = idx.files[path].lang
     if langs.group(lang) == group then
       -- members and top-level names only mix where `mod.name` reaches a top-level name
@@ -1948,13 +1951,40 @@ function M.usages(bufnr, pos, cb)
   end)
 end
 
---- Occurrences of the symbol under `pos` in its own buffer.
+--- Occurrences of the symbol under `pos` in its own buffer: those `references` has, as far as an index
+--- that is there tells. This runs when the cursor rests, and waits for nothing.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@return tsl.Location[]
 function M.highlights(bufnr, pos)
-  local occ = origin(bufnr, pos)
-  return occ and sorted(collect({}, index.path(bufnr), bufnr, { occ.sym }), '') or {}
+  local occ, analysis = origin(bufnr, pos)
+  if not occ or not analysis then
+    return {}
+  end
+  local file, sym = index.path(bufnr), occ.sym
+  local named = collect({}, file, bufnr, { sym }) -- uses of the name that may all be the same
+  if not index.shared(sym, file, analysis.lang) then
+    return sorted(named, file)
+  end
+  local main = analysis == locals.get(bufnr)
+  local idx = main and index.loaded(bufnr, file)
+  if idx and index.common(idx, sym.name, MAX_FAST) then
+    idx = nil -- ponytail: `__init__`, `name`: to tell all of them apart takes too long here
+  end
+  local from = { file = file, bufnr = bufnr, row = occ.row, col = occ.col, sym = sym, occ = occ }
+  local ok, locs, links = pcall(link, idx or index.single(analysis, file), from, analysis.lang, 'fast') -- (a damaged index raises an error)
+  if not ok or not locs or not links then
+    return sorted(named, file)
+  end
+  locs = vim.tbl_filter(function(loc)
+    return loc.file == file
+  end, locs)
+  if main and not idx and index.root(bufnr) then -- other files may tell more: leave out only what is something else in this one
+    vim.list_extend(locs, vim.tbl_filter(function(loc)
+      return next(links.targets) == nil or not real_def(loc) and links:bind(loc) ~= 'bound'
+    end, named))
+  end
+  return sorted(locs, file)
 end
 
 --- The name under `pos`, if it is something rename can handle.

@@ -304,8 +304,13 @@ end
 ---@param path string
 ---@return tsl.Index
 function M.single(analysis, path)
-  local index = { root = vim.fs.dirname(path), files = {}, names = {}, owners = {} }
+  local index = analysis.single
+  if index and index.files[path] then
+    return index
+  end
+  index = { root = vim.fs.dirname(path), files = {}, names = {}, owners = {} }
   set_file(index, path, M.entry(analysis, path))
+  analysis.single = index
   return index
 end
 
@@ -409,8 +414,28 @@ end
 
 local coder = has_buffer and strbuf.new(CODEC)
 
+--- Whether a file defines an export or member with these symbols of one name, or embeds a type (see
+--- tsl.RefRule.embed).
+---@param syms tsl.Symbol[]|integer where they are in `pack`: negative when not
+local function defines(syms)
+  if type(syms) == 'number' then
+    return syms > 0
+  end
+  for _, s in ipairs(syms) do
+    if #s.defs > 0 and (s.vis == 'export' or s.vis == 'member') then
+      return true
+    end
+    for _, occ in ipairs(s.refs) do
+      if occ.embed then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 --- Turn the symbols and functions of an entry into a string. They take ten times the memory as tables, and
---- most are never looked at. The place of a name is negative when no export or member is defined there.
+--- most are never looked at. The place of a name is negative when `defines` is false for it.
 ---@param entry tsl.FileEntry
 ---@return tsl.FileEntry entry
 function M.pack(entry)
@@ -419,13 +444,13 @@ function M.pack(entry)
   end
   coder:reset()
   for i = 1, #entry.names, 2 do
-    local syms, at, defines = entry.names[i + 1], #coder + 1, false
+    local syms, at = entry.names[i + 1], #coder + 1
+    local sign = defines(syms) and 1 or -1
     for _, s in ipairs(syms) do
       s.name = nil
-      defines = defines or #s.defs > 0 and (s.vis == 'export' or s.vis == 'member')
     end
     coder:encode(syms)
-    entry.names[i + 1] = defines and at or -at
+    entry.names[i + 1] = sign * at
   end
   local at = #coder + 1
   coder:encode(entry.funcs)
@@ -465,16 +490,32 @@ function M.at(index, path, name)
 end
 
 --- The symbols called `name` by path, for a loop.
----@param defined? boolean leave out files that define no such export or member; some of them may be among the rest
+---@param defined? true|string leave out files that define no such export or member, but for this one
 ---@return fun(): string?, tsl.Symbol[]?
 function M.each(index, name, defined)
   local by_path, path, at = index.names[name] or {}, nil, nil
   return function()
     repeat
       path, at = next(by_path, path)
-    until not (defined and type(at) == 'number' and at < 0)
+    until not path or not defined or path == defined or defines(at)
     return path, path and M.at(index, path, name)
   end
+end
+
+--- Whether more than `max` files define an export or member called `name`.
+---@param index tsl.Index
+---@param name string
+---@param max integer
+function M.common(index, name, max)
+  for _, at in pairs(index.names[name] or {}) do
+    if defines(at) then
+      max = max - 1
+    end
+    if max < 0 then
+      return true
+    end
+  end
+  return false
 end
 
 --- All symbols of a file.
@@ -775,6 +816,37 @@ function M.release()
   return left
 end
 
+--- Give a file the entry of its buffer.
+---@return boolean done false for a buffer that cannot be analyzed
+local function overlay(index, path, buf)
+  local ok, analysis = pcall(locals.get, buf)
+  if ok and analysis then
+    local entry = M.entry(analysis, path)
+    entry.buf, entry.tick = buf, api.nvim_buf_get_changedtick(buf)
+    set_file(index, path, entry)
+  end
+  return ok and analysis ~= nil
+end
+
+--- The index a buffer is in when that was up to date once, with this buffer as it is now but the rest as it
+--- was then. nil when there is none: nothing is read or started.
+---@param buf integer
+---@param path string file of the buffer
+---@return tsl.Index?
+function M.loaded(buf, path)
+  local index
+  for _, other in pairs(indexes) do
+    if other.checked and other.files[path] and not (index and #index.root > #other.root) then
+      index = other
+    end
+  end
+  local entry = index and index.files[path]
+  if entry and (entry.buf ~= buf or entry.tick ~= api.nvim_buf_get_changedtick(buf)) then
+    overlay(index, path, buf)
+  end
+  return index
+end
+
 --- Loaded buffers win over the disk: they may hold unsaved changes. Their entries get no mtime, even
 --- when unmodified: the file may be newer than the buffer. So they are not stored, and the file is
 --- read once the buffer is gone.
@@ -793,11 +865,7 @@ local function overlay_buffers(index, buffers, typing, asked)
         if some and uv.hrtime() - started >= BUDGET_NS then
           return true
         end
-        local ok, analysis = pcall(locals.get, buf) -- a buffer that cannot be analyzed is left out
-        if ok and analysis then
-          entry = M.entry(analysis, path)
-          entry.buf, entry.tick = buf, tick
-          set_file(index, path, entry)
+        if overlay(index, path, buf) then -- else it is left out
           buffers[path], some = buf, true
         end
       end

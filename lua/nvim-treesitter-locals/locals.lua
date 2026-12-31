@@ -93,6 +93,7 @@ local M = {}
 ---@field bases table<string, tsl.Bases> owner -> the base classes its declaration names
 ---@field symbols tsl.Symbol[]
 ---@field occs tsl.Occ[] sorted by position
+---@field single? tsl.Index see index.single
 ---@field top? tsl.Top nil for a part of a file
 local Analysis = {}
 Analysis.__index = Analysis
