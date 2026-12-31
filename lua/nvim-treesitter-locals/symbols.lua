@@ -3831,6 +3831,25 @@ function M.type_definition(bufnr, pos, cb)
         return {}
       end
       local sym, object = at.sym, at.sym.vis == 'member' and not at.def and typed.object(node)
+
+      --- In Rust `x.pet` is the field and `x.pet()` the method, where a type has both.
+      local function fitting(defs)
+        local around = lang == 'rust' and sym.vis == 'member' and node:parent()
+        if not around then
+          return defs
+        end
+        local call = around:parent()
+        local method = around:type() == 'scoped_identifier'
+          or around:type() == 'field_expression' and call:type() == 'call_expression' and call:field('function')[1]:equal(around)
+        if at.def then
+          method = is_function(at.kind)
+        end
+        local fit = vim.tbl_filter(function(def)
+          return is_function(def.kind) == method
+        end, defs)
+        return #fit > 0 and fit or defs
+      end
+
       local members = {}
       for _, type in ipairs(object and of(src, object) or {}) do
         local found = {}
@@ -3840,12 +3859,13 @@ function M.type_definition(bufnr, pos, cb)
         found = #found > 0 and found or vim.tbl_filter(function(def) -- `typedef struct { int size; } Box;`, whatever the tag
           return type.range and def.file == type.file and type.range[1] <= def.row and def.row <= type.range[2]
         end, defs_at(idx, { { file = type.file, name = sym.name } }))
-        vim.list_extend(members, found)
+        vim.list_extend(members, fitting(found))
       end
       if #members > 0 then
         return members
       end
-      if object and at.at ~= 'own' and at.at ~= 'name' and at.at ~= 'imp' then
+      local unknown = sym.vis == 'member' and not at.def and at.at == 'val' and not at.self -- `a[1].name`, `.name`
+      if (object or unknown) and at.at ~= 'own' and at.at ~= 'name' and at.at ~= 'imp' then
         return {}
       end
       local value = object and at.at ~= 'own' and vim.iter(meant(src, object)):any(function(def) -- of unknown type
@@ -3857,7 +3877,7 @@ function M.type_definition(bufnr, pos, cb)
         return not loc.weak and (not value or loc.recv == at.recv)
       end, locs)
       local defs, decls = split_defs(locs)
-      defs = #defs > 0 and defs or decls
+      defs = fitting(#defs > 0 and defs or decls)
       local out = {}
       if #defs == 0 then
         for _, i in ipairs(at.imp and { at.imp } or sym.imports or {}) do

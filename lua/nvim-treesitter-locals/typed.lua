@@ -200,7 +200,14 @@ function M.made(node, source)
   return {}
 end
 
---- The name of the object in front of the member name `node`: `a` or `b` for the `c` of `a.c` or `a.b.c`.
+-- What stands around the object, or makes it, by the field of what is inside ('': the first child).
+local AROUND = {
+  call_expression = 'function', call = 'function', method_invocation = 'name', object_creation_expression = 'type',
+  new_expression = 'constructor', try_expression = '', await_expression = '', non_null_expression = '',
+}
+
+--- The name of the object in front of the member name `node`: `a` or `b` for the `c` of `a.c` or `a.b.c`, or
+--- of the function that gives it: `f` for the `c` of `f().c`.
 ---@param node TSNode
 ---@return TSNode?
 function M.object(node)
@@ -212,7 +219,8 @@ function M.object(node)
         return object
       end
       local otype = object:type()
-      object = QUALIFIED[otype] and object:field(QUALIFIED[otype])[1] or object:field('field')[1]
+      local inside = QUALIFIED[otype] or AROUND[otype]
+      object = inside == '' and object:named_child(0) or inside and object:field(inside)[1] or object:field('field')[1]
     end
   end
 end

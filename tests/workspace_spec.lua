@@ -2512,11 +2512,11 @@ describe('imports', function()
       ['return |a'] = 'm.py:0:6', [', |b, c, d, e, g'] = 'm.py:0:6 m.py:2:6', [', |c, d'] = 'm.py:2:6', [', |d, e'] = 'm.py:2:6', [', |e, g'] = '', [', |g, h'] = '', [', |h, i'] = 'm.py:0:6', [', |i, j'] = '',
       [', |j, k'] = 'm.py:0:6 m.py:2:6', [', |k, p'] = '', [', |p, q'] = 'm.py:0:6', [', |q, r'] = '', [', |r, s'] = 'm.py:0:6', [', |s, t'] = 'm.py:0:6 m.py:2:6',
       [', |t, a'] = '', ['a.|pet'] = 'm.py:2:6', ['q.|pet'] = '', ['conf.|pet'] = '', ['return |u'] = '', ['|def g'] = '', [', |make\n'] = 'm.py:0:6' } },
-    rust = { { ['src/user.rs'] = 'pub struct User { pub pet: Option<Box<Pet>> }\npub struct Pet;\nimpl User {\n  pub fn new() -> Self { User { pet: None } }\n  pub fn load() -> Result<User, String> { todo!() }\n  pub fn me(&self) -> &Self { self }\n}\n',
+    rust = { { ['src/user.rs'] = 'pub struct User { pub pet: Option<Box<Pet>> }\npub struct Pet;\nimpl User {\n  pub fn new() -> Self { User { pet: None } }\n  pub fn load() -> Result<User, String> { todo!() }\n  pub fn me(&self) -> &Self { self }\n  pub fn pet(&mut self) -> &mut Self { self }\n}\n',
       ['src/main.rs'] = 'mod user;\nuse user::{User, Pet};\nfn f<T>(us: &mut Vec<User>, t: T, mut p: Pet) {\n  let a = User::new(); let b = User::load(); let c = &User { pet: None }; let d: &[Pet] = x();\n'
-        .. '  g(us, t, p, a, b, c, d, a.pet);\n}\nimpl User { fn it(&self) -> &Self { self } }\nfn h(u: User) { u.me(); }\n' }, 'src/main.rs', {
+        .. '  g(us, t, p, a, b, c, d, a.pet);\n}\nimpl User { fn it(&self) -> &Self { self } }\nfn h(u: User) { u.me(); u.pet(); u.me().pet; x().me(); u.x().me; }\n' }, 'src/main.rs', {
       ['g(|us'] = 'user.rs:0:11', [', |t,'] = '', [', |p,'] = 'user.rs:1:11', [', |a,'] = 'user.rs:0:11', [', |b,'] = '', [', |c,'] = 'user.rs:0:11', [', |d,'] = 'user.rs:1:11',
-      ['a.|pet'] = 'user.rs:1:11', ['u.|me'] = 'user.rs:0:11', ['&|Self'] = 'user.rs:0:11' } },
+      ['a.|pet'] = 'user.rs:1:11', ['u.|me'] = 'user.rs:0:11', ['u.|pet('] = 'user.rs:0:11', ['u.me().|pet'] = 'user.rs:1:11', ['x().|me('] = '', ['x().|me;'] = '', ['&|Self'] = 'user.rs:0:11' } },
     typescript = { { ['m.ts'] = 'export interface Pet { owner: User | null }\nexport class User { pets: Pet[] = []; }\nexport type Id = string;\nexport interface Run {}\nexport const Run = () => 1;\n',
       ['a.ts'] = "import { Pet, User, Run } from './m';\nimport * as m from './m';\nclass A<T> {\n  constructor(private user: m.User, private any: T) {}\n  go(p?: Pet, ...ps: Array<Pet>): Promise<User> {\n"
         .. '    const n = new m.User(); const k: keyof User = 1; const f = (x: Pet): User => x; const { pets }: User = n;\n'
