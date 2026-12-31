@@ -67,6 +67,26 @@ local function collect(out, file, bufnr, syms, want)
   return out
 end
 
+--- The occurrence of one of the given symbols of a file that stands at a place.
+---@param file string
+---@param bufnr integer?
+---@param syms tsl.Symbol[]
+---@param row integer
+---@param col integer?
+---@return tsl.Location?
+local function standing(file, bufnr, syms, row, col)
+  return collect({}, file, bufnr, syms, function(occ)
+    return occ.row == row and occ.col == col
+  end)[1]
+end
+
+--- A location the way `analysis:at` has it: the occurrence, and its symbol as `sym`.
+---@param loc tsl.Location?
+---@return tsl.Occ?
+local function as_occ(loc)
+  return loc and setmetatable({ sym = loc.sym }, { __index = loc.occ })
+end
+
 --- Order by file (`first` leading) and position, dropping duplicates.
 ---@param locs tsl.Location[]
 ---@param first string
@@ -2484,9 +2504,7 @@ local function linked(bufnr, pos, cb, defs_only, rename, known)
       local entry = idx.files[pos.file]
       local from = entry
         and entry == pos.entry
-        and collect({}, pos.file, nil, index.at(idx, pos.file, pos.name) or {}, function(o)
-          return o.row == pos[1] and o.col == pos[2]
-        end)[1]
+        and standing(pos.file, nil, index.at(idx, pos.file, pos.name) or {}, pos[1], pos[2])
       local locs, links = nil, nil
       if from then
         locs, links = link(idx, from, entry.lang, defs_only)
@@ -2494,13 +2512,7 @@ local function linked(bufnr, pos, cb, defs_only, rename, known)
       if not locs then
         return cb(nil)
       end
-      cb(
-        setmetatable({ sym = from.sym }, { __index = from.occ }),
-        entry,
-        sorted(locs, pos.file),
-        idx,
-        links
-      )
+      cb(as_occ(from), entry, sorted(locs, pos.file), idx, links)
     end)
   end
   if index.undecided(bufnr) then
@@ -2510,18 +2522,10 @@ local function linked(bufnr, pos, cb, defs_only, rename, known)
   end
   local occ, analysis = nil, known
   if pos.name then -- (`analysis:at` knows only what stands in the function that is typed in)
-    local from = collect(
-      {},
-      '',
-      bufnr,
-      vim.tbl_filter(function(sym)
-        return sym.name == pos.name
-      end, assert(known).symbols),
-      function(o)
-        return o.row == pos[1] and o.col == pos[2]
-      end
-    )[1]
-    occ = from and setmetatable({ sym = from.sym }, { __index = from.occ }) or nil
+    local named = vim.tbl_filter(function(sym)
+      return sym.name == pos.name
+    end, assert(known).symbols)
+    occ = as_occ(standing('', bufnr, named, pos[1], pos[2]))
   else
     occ, analysis = origin(bufnr, pos, known)
   end
@@ -3077,9 +3081,7 @@ end
 local function body_of(idx, loc, file)
   local tag, col = tag_of(idx, loc)
   local from = tag
-    and collect({}, loc.file, loc.bufnr, index.at(idx, loc.file, tag) or {}, function(occ)
-      return occ.row == loc.row and occ.col == col
-    end)[1]
+    and standing(loc.file, loc.bufnr, index.at(idx, loc.file, tag) or {}, loc.row, col)
   local defs = vim.tbl_filter(function(def)
     return not tag_of(idx, def) -- C++ has both under one name
   end, (split_defs(from and link(idx, from, idx.files[loc.file].lang, true))))
@@ -5690,35 +5692,22 @@ function M.type_definition(bufnr, pos, cb, known, all)
         if not parsed[path] or parsed[path].entry ~= entry then
           parsed = vim.tbl_count(parsed) < 8 and parsed or {}
           local text = table.concat(M.read_lines(path, nil, 0, 1e7), '\n') .. '\n'
+          local root = locals.parse(text, entry.lang)
           parsed[path] = {
             file = path,
             text = text,
-            root = locals.parse(text, entry.lang),
+            root = root,
             entry = entry,
             analysis = {
               lang = entry.lang,
               imports = entry.imports,
-              at = function(self, row, col)
-                local node = self.root:named_descendant_for_range(row, col, row, col)
-                for _, loc in
-                  ipairs(
-                    collect(
-                      {},
-                      path,
-                      nil,
-                      index.at(all, path, node and vim.treesitter.get_node_text(node, text)) or {},
-                      function(o)
-                        return o.row == row and o.col == col
-                      end
-                    )
-                  )
-                do
-                  return setmetatable({ sym = loc.sym }, { __index = loc.occ })
-                end
+              at = function(_, row, col)
+                local node = root:named_descendant_for_range(row, col, row, col)
+                local name = node and vim.treesitter.get_node_text(node, text)
+                return as_occ(standing(path, nil, index.at(all, path, name) or {}, row, col))
               end,
             },
           }
-          parsed[path].analysis.root = parsed[path].root
         end
         sources[path] = parsed[path]
       elseif not sources[path] then
