@@ -4052,6 +4052,14 @@ describe('imports', function()
       { 'a.c', 15, 'a.c:1:15', 1, {
         ['a.c'] = '\nstruct s { int len; };\n#define LEN(v) ((v)->len)\n',
       } },
+      { 'a.hpp', 16, 'a.hpp:1:16 a.hpp:1:44', 2, { -- `std::string` has it, too
+        ['a.hpp'] = '\nstruct A { void clear(); int own() { return clear(), 1; } };\n',
+        ['a.cpp'] = '#include "a.hpp"\nvoid f(std::string s, A a) { s.clear(); a.clear(); }\n',
+      } },
+      { 'a.hpp', 15, 'a.cpp:1:39 a.hpp:1:15', 1, { -- a field is not called, `std::string` has a method
+        ['a.hpp'] = '\nstruct A { int size; };\n',
+        ['a.cpp'] = '#include "a.hpp"\nint f(A a, std::string s) { return a . size + s.size(); }\n',
+      } },
       { 'a.c', 10, 'a.c:1:10', 1, {
         ['a.c'] = '\n#define F(x) ((x) + 1)\n#define NO x\n',
       } },

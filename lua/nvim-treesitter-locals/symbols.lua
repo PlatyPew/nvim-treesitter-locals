@@ -1182,8 +1182,12 @@ end
 ---@param loc tsl.Location
 ---@return boolean
 function Links:builtin(loc)
-  if loc.vis ~= 'member' or loc.sym.ns or not (self.pack.builtin_methods or {})[self.name] then
+  local pack, occ = pack_of(self.idx, loc.file), loc.occ
+  local kind = loc.vis == 'member' and not loc.sym.ns and (pack.builtin_methods or {})[self.name]
+  if not kind or pack.merge_exports and not (occ.dot or occ.at == 'val') then -- (`A::size` in C++)
     return false
+  elseif kind == 'field' then
+    return true
   elseif self.methods == nil then
     self.methods = vim.iter(pairs(self.groups)):any(function(_, group)
       return group.member and vim.iter(group.defs):any(function(def)

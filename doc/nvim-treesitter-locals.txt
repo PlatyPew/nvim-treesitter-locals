@@ -472,6 +472,9 @@ leaves them alone and tells you how many.
   nothing it includes uses, is its own: one of the same name elsewhere is
   another one. A file that others include, or a name that is declared without
   a body somewhere, is shared.
+- In C++, uses of a method on a value (`x.clear()`) are left alone and counted
+  when something of the standard library has a member of that name: `x` may
+  well be a `std::string`. Of a field (`size`), only the calls (`x.size()`) are.
 - In Lua, definition leads through a field that is set to a function by its
   name (`return { get = get }`, `M.get = get`); declaration stops at the field.
 - Declaration is a prototype or forward declaration where the language has

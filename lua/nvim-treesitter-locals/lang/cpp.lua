@@ -7,6 +7,17 @@ local TEMPLATE = { template_function = true, template_method = true, template_ty
 local KEYWORDS = c.keywords
   .. ' alignas alignof bool catch class concept const_cast constexpr decltype delete dynamic_cast explicit export false friend mutable namespace new noexcept nullptr operator private protected public reinterpret_cast requires static_cast template this throw true try typeid typename using virtual'
 
+-- Methods that things of the standard library have
+local LIBRARY = langs.set(
+  'append assign at back begin bucket_count c_str capacity cbegin cend clear close compare contains copy count crbegin crend data detach emplace'
+    .. ' emplace_back emplace_front emplace_hint empty end ends_with equal_range erase exchange extract fail fetch_add fetch_sub fill find'
+    .. ' find_first_not_of find_first_of find_last_not_of find_last_of flush front get good has_value insert join joinable key_eq length'
+    .. ' load lock lower_bound max_size merge notify_all notify_one open pop pop_back pop_front precision push push_back push_front put rbegin'
+    .. ' read rehash release remove_prefix remove_suffix rend replace reserve reset resize rfind shrink_to_fit size sort splice'
+    .. ' starts_with store str substr swap test top try_emplace try_lock unlock upper_bound use_count value value_or wait wait_for what width write'
+)
+LIBRARY.first, LIBRARY.second = 'field', 'field' -- of a `std::pair`
+
 --- Last name of a possibly qualified or templated name: `B` for `a::B<T>`.
 local function word(node, source)
   while node do
@@ -271,6 +282,7 @@ return vim.tbl_extend('force', c, {
   -- `E::name` or `::name` a top-level one
   qualified = true,
   group = 'c',
+  builtin_methods = LIBRARY,
   keywords = KEYWORDS,
 
   scope = function(node, source)
