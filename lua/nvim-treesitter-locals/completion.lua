@@ -694,7 +694,7 @@ function M.complete(bufnr, pos, cb, dropped)
       if class and not select(2, places_of(idx, owner)) then
         return
       end
-    elseif not SELF[recv] then
+    elseif not SELF[recv] and not values then -- (Rust: what is in front of a `.` is no module)
       -- what the pack makes of the receiver can say more than its text: the type of a variable
       local occ = analysis:at(row, start)
       local seen_as = occ and occ.recv

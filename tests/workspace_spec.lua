@@ -3126,6 +3126,9 @@ EXTERN Card *top;]], '\n'), root .. '/ct/t.h')
     assert.equals('f on', offered('lit.rs', enum:format('g().|')))
     assert.equals('f on', offered('lit.rs', enum:format('self.|')))
     assert.equals('Off On', offered('lit.rs', enum:format('E::|')))
+    -- nor is a field the module of its name
+    vim.fn.writefile({ 'pub fn free() {}' }, root .. '/on.rs')
+    assert.equals('f on', offered('lit.rs', 'mod on;\n' .. enum:format('self.on.|')))
   end)
 
   it('offers what the module exports, and nothing else, inside of an import', function()
