@@ -1700,7 +1700,8 @@ local function passed_on(idx, file, occ, name)
   return out
 end
 
---- What a definition stands for: `export { a as b }`, with or without `from './m'`, defines `b`, for what `a` is.
+--- What a definition stands for: `export { a as b }`, with or without `from './m'`, defines `b`, for what `a` is, as
+--- does `exports.b = a`.
 ---@param idx tsl.Index
 ---@param loc tsl.Location
 ---@return tsl.Location
@@ -1726,7 +1727,9 @@ local function source_of(idx, loc)
     end
     -- ponytail: read from the text, when both names are on one line
     local line = exported and own and M.read_lines(at.file, at.bufnr, at.row, at.row)[1] or ''
-    local name = line:sub(1, at.col):match('([%w_$\128-\255]+)%s+as%s+$')
+    local name, after = line:sub(1, at.col):match('([%w_$\128-\255]+)%s+as%s+$'), line:sub(at.end_col + 1)
+    -- `module.exports = { b: a }`, `exports.b = a`
+    name = name or after:match('^%s*:%s*([%w_$\128-\255]+)') or after:match('^[^;]*=%s*([%w_$\128-\255]+)')
     for _, sym in ipairs(name and index.at(idx, at.file, name) or {}) do
       if sym.ns ~= 'module' and sym.vis ~= 'member' and sym.defs[1] then
         local i = sym.defs[1].imp
@@ -2203,6 +2206,30 @@ function M.importers(bufnr, cb)
   end)
 end
 
+--- The other names the file of `def` exports it under: the `b` of `export { a as b }`, `exports.b = a`.
+-- ponytail: read from the text, when both names are on one line; not where another file does that with an import
+---@param idx tsl.Index
+---@param def tsl.Location
+---@param locs tsl.Location[] all of its occurrences
+---@return tsl.Location[]
+local function given_names(idx, def, locs)
+  local out = {}
+  if def.vis ~= 'export' or langs.group(idx.files[def.file].lang) ~= 'ecma' then
+    return out
+  end
+  local lines = M.read_lines(def.file, def.bufnr, 0, 1e7)
+  for _, loc in ipairs(locs) do
+    local line = loc.file == def.file and loc.vis == 'export' and lines[loc.row + 1] or ''
+    local name = line:sub(loc.end_col + 1):match('^%s+as%s+([%w_$\128-\255]+)') or line:sub(1, loc.col):match('([%w_$\128-\255]+)%s*[:=]%s*$')
+    collect(out, def.file, def.bufnr, vim.tbl_filter(function(sym)
+      return sym.ns == 'module'
+    end, name and index.at(idx, def.file, name) or {}), function(occ)
+      return occ.def and occ.row == loc.row
+    end)
+  end
+  return out
+end
+
 --- Every occurrence of the symbol under `pos`, definitions included (`loc.def`). On the path of an
 --- import, the imports of that file.
 ---@param bufnr integer
@@ -2220,14 +2247,21 @@ function M.references(bufnr, pos, cb)
     for _, i in ipairs(idx and occ and not def and (occ.imp and { occ.imp } or occ.sym.imports) or {}) do
       def = def or follow(idx, file, i, nil, occ.ns)[1]
     end
-    for _, from in ipairs(idx and def and def.sym and select(2, source_of(idx, def)) or {}) do
-      local listed = vim.iter(locs):any(function(loc)
-        return loc.occ == from.occ
-      end)
-      if from.sym and not listed then
-        local others, other_links = link(idx, from, idx.files[from.file].lang)
-        vim.list_extend(locs, (with_aliases(others or {}, idx, other_links, true)))
+    local function add(list)
+      for _, from in ipairs(list) do
+        local listed = vim.iter(locs):any(function(loc)
+          return loc.occ == from.occ
+        end)
+        if from.sym and not listed then
+          local others, other_links = link(idx, from, idx.files[from.file].lang)
+          vim.list_extend(locs, (with_aliases(others or {}, idx, other_links, true)))
+        end
       end
+    end
+    if idx and def and def.sym then
+      local source, way = source_of(idx, def)
+      add(way)
+      add(given_names(idx, source, locs))
     end
     cb(sorted(locs, file))
   end)

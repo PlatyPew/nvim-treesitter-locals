@@ -45,6 +45,7 @@ local ecma = [[
     object: (member_expression property: (property_identifier) @_p (#eq? @_p "prototype"))
     property: (property_identifier) @local.definition.field))
   (member_expression property: [(property_identifier) (private_property_identifier)] @local.reference)
+  (assignment_expression left: (member_expression) right: (object (pair key: (property_identifier) @local.reference)))
   (pair_pattern key: (property_identifier) @local.reference)
   (subscript_expression index: (string . (string_fragment) @local.reference .) (#lua-match? @local.reference "^[%a_$][%w_$]*$"))
 ]]
@@ -159,7 +160,7 @@ local function is_freeze(args, source)
 end
 
 --- What is known about the tree of `node`, kept for the last tree: the hooks ask for every name.
-local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string>, typed: table<string, true>, blocks: table<string, table<string, table<string, true|string>>> }
+local last = {} ---@type { root: TSNode, module: boolean?, spaces: table<string, true>, paths: table<string, true>, owners: table<string, string>, typed: table<string, true>, offers: table<string, string|false>?, blocks: table<string, table<string, table<string, true|string>>> }
 local function tree_info(node)
   local root = node:tree():root()
   if not (last.root and last.root:equal(root)) then
@@ -380,6 +381,99 @@ local function is_require(value, source)
   return false
 end
 
+--- Whether `node` is `exports` or `module.exports`.
+local function is_exports(node, source)
+  if node:type() == 'member_expression' then
+    local object, property = node:field('object')[1], node:field('property')[1]
+    return object:type() == 'identifier' and text(object, source) == 'module' and text(property, source) == 'exports'
+  end
+  return node:type() == 'identifier' and text(node, source) == 'exports'
+end
+
+--- `void 0`, which compilers give a name first.
+local function is_void(value, source)
+  return value:type() == 'undefined' or value:type() == 'unary_expression' and text(value, source) == 'void 0'
+end
+
+--- What a script exports of its own names with `exports.b = a` or `module.exports = { b: a }`: `a` for `b`. false for
+--- one that gets something else, too.
+---@return table<string, string|false>
+local function offers(node, source)
+  local info = tree_info(node)
+  if info.offers then
+    return info.offers
+  end
+  local out, names = {}, {}
+  info.offers = out
+  for stmt in info.root:iter_children() do
+    local t = stmt:type()
+    if t == 'lexical_declaration' or t == 'variable_declaration' then
+      for decl in stmt:iter_children() do
+        local name, value = decl:field('name')[1], decl:field('value')[1]
+        if name and name:type() == 'object_pattern' then
+          for part in name:iter_children() do
+            names[text(part, source)] = part:type() == 'shorthand_property_identifier_pattern' or nil
+          end
+        elseif name and not is_require(value, source) then -- (else a name for another module as a whole)
+          names[text(name, source)] = true
+        end
+      end
+    elseif t:find('_declaration$') and stmt:field('name')[1] then
+      names[text(stmt:field('name')[1], source)] = true
+    end
+  end
+  if names.exports or names.module then
+    return out
+  end
+  local function offer(name, value)
+    if value and is_void(value, source) then
+      return
+    end
+    local own = value and value:type():find('identifier$') and names[text(value, source)] and text(value, source) or false
+    name = text(name, source)
+    out[name] = (out[name] == nil or out[name] == own) and own
+  end
+  for stmt in info.root:iter_children() do
+    local value = stmt:type() == 'expression_statement' and stmt:named_child(0)
+    local lefts = {}
+    while value and value:type() == 'assignment_expression' do -- `exports.a = exports.b = value`
+      lefts[#lefts + 1], value = value:field('left')[1], value:field('right')[1]
+    end
+    for _, left in ipairs(value and lefts or {}) do
+      if left:type() == 'member_expression' and is_exports(left:field('object')[1], source) then
+        offer(left:field('property')[1], value)
+      elseif left:type() == 'member_expression' and is_exports(left, source) and value:type() == 'object' then
+        for part in value:iter_children() do
+          local short = part:type() == 'shorthand_property_identifier'
+          local key = short and part or part:field('key')[1] or part:field('name')[1]
+          if key then
+            offer(key, short and part or part:field('value')[1])
+          end
+        end
+      end
+    end
+  end
+  out.default = nil -- (importers name that as they like)
+  return out
+end
+
+--- What `exports.name`, or the key `name` in `module.exports = { name: a }`, stands for: see `offers`.
+local function offered(node, name, source)
+  local own = offers(node, source)[name] -- the table first: every member asks
+  if not own then
+    return nil
+  end
+  local parent = node:parent()
+  local ptype = parent:type()
+  local object = ptype == 'member_expression' and not parent:field('object')[1]:equal(node) and parent:field('object')[1]
+  if ptype == 'pair' then
+    local assign = parent:parent():parent()
+    object = assign and assign:type() == 'assignment_expression' and assign:field('left')[1]
+    object = object and object:type() == 'member_expression' and object
+  end
+  return object and is_exports(object, source) and own or nil
+end
+
 --- Where a `var` is bound: its function (next to the parameters) or the file, not its block.
 local function var_scope(node)
   node = node:parent()
@@ -447,7 +541,8 @@ return {
         info[kind][name] = true
       end
     end
-    return { paths = info.paths, spaces = info.spaces }
+    info.offers = known and (known.offers or {}) or info.offers -- (nobody asked: nothing is exported like that)
+    return { paths = info.paths, spaces = info.spaces, offers = info.offers }
   end,
   ident = '^#?[%a_$\128-\255][%w_$\128-\255]*$',
   object_members = set('constructor hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString valueOf'),
@@ -468,6 +563,11 @@ return {
     local parent = node:parent()
     local ptype = parent:type()
     if MEMBER[node:type()] then
+      local own = offered(node, name, source)
+      if own then -- `exports.b = a` is `export { a as b }`, and `exports.a = a` a use of `a`
+        local value = own ~= name and (parent:field('value')[1] or parent:parent():field('right')[1])
+        return value and not is_void(value, source) and { ns = 'module', scope = 'global', member = false }
+      end
       local object = ptype == 'member_expression' and parent:field('object')[1]:type()
       if object == 'super' or object == 'identifier' and not adds_member(parent, name, source) then
         return false
@@ -617,7 +717,10 @@ return {
       return not tree_info(node).spaces[name] and { scope = 'global' } or nil
     end
     local quoted = ntype == 'string_fragment' -- `a['k']`
-    if ntype == 'property_identifier' or quoted then
+    local own = ntype == 'property_identifier' and offered(node, name, source)
+    if own then
+      return { member = false, scope = 'global', export = own == name, ns = own ~= name and 'module' or nil }
+    elseif ntype == 'property_identifier' or quoted then
       parent = quoted and parent:parent() or parent
       local class = not quoted and prototype_owner(node, source) -- `P.prototype.run.call(x)`
         or ptype == 'nested_identifier' and last_name(parent:field('object')[1], source) -- `A.B.C.T`
@@ -639,6 +742,11 @@ return {
     end
     local left = assign:type() == 'assignment_expression' and assign:field('left')[1]
     if left and not left:equal(node) and text(left, source) == 'module.exports' then
+      return { export = true }
+    end
+    -- `exports.b = a`, `module.exports = { b: a }`
+    local to = ptype == 'pair' and parent:field('key')[1] or left and left:field('property')[1]
+    if to and to:type() == 'property_identifier' and offered(to, text(to, source), source) == name then
       return { export = true }
     end
     if ntype == 'shorthand_property_identifier' then

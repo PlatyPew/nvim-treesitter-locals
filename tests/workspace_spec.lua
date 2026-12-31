@@ -545,6 +545,71 @@ local IMPORTS = {
     "m.js:1:8 re.js:0:8 re.js:1:0 use.js:0:7 use.js:1:0",
   },
   {
+    "javascript: `exports.f = f` exports the function `f` like `export { f }`",
+    {
+      ["m.js"] = "function f() { f(); exports.f(); }\nclass C {}\nexports.f = f;\nmodule.exports.K = C;\nmodule.exports.K;\n",
+      ["re.js"] = "const { f } = require('./m');\nexports.f = f;\n",
+      ["use.js"] = "const m = require('./m');\nconst { f } = require('./re');\nm.f();\nf();\n",
+    },
+    "use.js", 3, 0, "definition",
+    "m.js:0:9",
+  },
+  {
+    "javascript: a function exported with `exports.f = f` has its uses in every file",
+    {
+      ["m.js"] = "function f() { f(); exports.f(); }\nclass C {}\nexports.f = f;\nmodule.exports.K = C;\nmodule.exports.K;\n",
+      ["re.js"] = "const { f } = require('./m');\nexports.f = f;\n",
+      ["use.js"] = "const m = require('./m');\nconst { f } = require('./re');\nm.f();\nf();\n",
+    },
+    "m.js", 0, 9, "rename",
+    "m.js:0:15 m.js:0:28 m.js:0:9 m.js:2:12 m.js:2:8 re.js:0:8 re.js:1:12 re.js:1:8 use.js:1:8 use.js:2:2 use.js:3:0",
+  },
+  {
+    "javascript: a class exported under another name with `exports.K = C` is found behind that",
+    {
+      ["m.js"] = "function f() { f(); exports.f(); }\nclass C {}\nexports.f = f;\nmodule.exports.K = C;\nmodule.exports.K;\n",
+      ["use.js"] = "const { K } = require('./m');\nnew K();\n",
+    },
+    "use.js", 1, 4, "definition",
+    "m.js:1:6",
+  },
+  {
+    "javascript: a class exported under another name with `exports.K = C` has the uses of both",
+    {
+      ["m.js"] = "function f() { f(); exports.f(); }\nclass C {}\nexports.f = f;\nmodule.exports.K = C;\nmodule.exports.K;\n",
+      ["use.js"] = "const { K } = require('./m');\nnew K();\n",
+    },
+    "m.js", 1, 6, "references",
+    "m.js:1:6 m.js:3:15 m.js:3:19 m.js:4:15 use.js:0:8 use.js:1:4",
+  },
+  {
+    "typescript: a constant exported under another name has the uses of both",
+    {
+      ["m.ts"] = "const v = 1;\nexport { v as vv };\n",
+      ["a.ts"] = "import { vv } from './m';\nvv;\n",
+    },
+    "m.ts", 0, 6, "references",
+    "a.ts:0:9 a.ts:1:0 m.ts:0:6 m.ts:1:14 m.ts:1:9",
+  },
+  {
+    "javascript: a value in `module.exports = { K: C }` is what the key stands for",
+    {
+      ["m.js"] = "class C {}\nconst f = 1;\nmodule.exports = {\n  K: C, f: f };\n",
+      ["use.js"] = "const m = require('./m');\nnew m.K(m.f);\n",
+    },
+    "use.js", 1, 6, "definition",
+    "m.js:0:6",
+  },
+  {
+    "javascript: `exports.f` that gets something else as well is not the function `f`",
+    {
+      ["m.js"] = "function f() {}\nexports.f = f;\nexports.f = wrap(f);\n",
+      ["use.js"] = "const { f } = require('./m');\nf();\n",
+    },
+    "m.js", 0, 9, "rename",
+    "m.js:0:9 m.js:1:12 m.js:2:17",
+  },
+  {
     "typescript: a variable exported again under another name is not the field of its name",
     {
       ["log.ts"] = "export interface Opts { level: string }\nexport let level = 'info';\n",
