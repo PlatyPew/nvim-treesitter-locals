@@ -1795,6 +1795,12 @@ describe('workspace', function()
     assert.equals('util', offered('pu/util.py', 'x = 1\n', 'pu/__init__.py', 'from . import ut|\n'))
     assert.equals('util', offered('pv/util.py', 'x = 1\n', 'pv/__init__.py', '', 'pv/side.py', 'from . import ut|\n'))
 
+    -- modules of a package
+    assert.equals('base', offered('pk/deeper/x.py', 'x = 1\n', 'pk/child.py', 'from pk.b|\nbad = 1\n'))
+    assert.equals('base deeper', offered('pk/child.py', 'import os, pk.|\nbad = 1\n'))
+    assert.equals('base child', (offered('pk/deeper/x.py', 'from ..|\nx = 1\n'):gsub(' deeper.*', '')))
+    assert.equals('', offered('pk/child.py', 'from json.|\nbad = 1\n'))
+
     vim.fn.writefile({ 'export function deep() {}', 'export type Deeper = string;' }, root .. '/deep.ts')
     vim.fn.writefile({ 'export const side = 1' }, root .. '/side.ts')
     local ts = "import './side';\nexport * from './deep';\nexport { orig, was as now } from './lib';\n"

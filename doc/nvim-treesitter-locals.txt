@@ -435,6 +435,7 @@ leaves them alone and tells you how many.
   that the module only imports and lists in `export { a }` is not offered.
   In a struct literal (Go, Rust) the fields that are not written yet come
   first, but not those of an enum variant in Rust (`E::A { }`).
+  After `from a.` and `import a.` (Python) it offers the modules in that package.
 - Extract and inline variable only act when the result still parses, and
   refuse instead of guessing. A variable that is written again is not inlined,
   nor is a value with a call in it into several uses, a loop or a closure. An

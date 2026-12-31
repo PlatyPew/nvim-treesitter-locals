@@ -99,6 +99,17 @@ local function importing(bufnr, pos, prefix, lang)
   return before:find('%sas%s+$') and '' or not before:find('%S') and module or nil
 end
 
+--- The package whose modules can be typed at `pos`: `a.b` in `from a.b.|` and `import a.b.|`, `..` in `from ..|`.
+---@return string?
+local function package(bufnr, pos, prefix, lang)
+  if lang ~= 'python' then
+    return nil
+  end
+  local head = (api.nvim_buf_get_lines(bufnr, pos[1], pos[1] + 1, false)[1] or ''):sub(1, pos[2] - #prefix)
+  local path = head:match('^%s*from%s+([%w_.\128-\255]*%.)$') or head:match('^%s*import%s+[%w_.,%s\128-\255]-([%w_.\128-\255]+%.)$')
+  return path and path:gsub('([^.])%.$', '%1') or nil
+end
+
 ---@class tsl.Typing the text a word was typed in, and what was found in it
 ---@field root TSNode
 ---@field analysis? tsl.Analysis
@@ -218,6 +229,7 @@ function M.complete(bufnr, pos, cb, dropped)
   if not prefix or in_text(bufnr, pos) then
     return cb({}, false)
   end
+  local pkg = package(bufnr, pos, prefix, parser:lang())
   local module = not sep and importing(bufnr, pos, prefix, parser:lang())
   if module == '' then
     return cb({}, false)
@@ -604,22 +616,43 @@ function M.complete(bufnr, pos, cb, dropped)
     end
   end
 
-  --- Offer what can be imported by name from the module `path`, as written in `from`. False when the project does
-  --- not have that module.
-  -- ponytail: `export { a as b }` offers `a` as well, and `import { a } from 'm'; export { a }` nothing: the index
-  -- does not hold what such a list names.
-  local function exports(idx, from, path, seen)
+  --- The files of the module `path`, as written in `from`.
+  local function files_of(idx, from, path)
     local files, rest = index.resolve_path(idx, from, path)
-    local own = path:match('[^.]*$')
     if analysis.lang == 'python' and path:find('^%.') and not next(files) then -- a folder without an __init__.py
       local dots, name = path:match('^(%.+)(.*)$')
       local dir = vim.fs.dirname(from) .. '/' .. ('../'):rep(#dots - 1) .. name:gsub('%.', '/')
       files = vim.uv.fs_stat(dir) and { [vim.fs.normalize(dir) .. '/?.py'] = true } or files
     end
-    for at in pairs(#rest == 0 and files or {}) do
-      local entry, init = idx.files[at], vim.fs.basename(at):find('^__init__%.') ~= nil
-      -- (a Python folder without an __init__.py stands for all files in it)
-      local folder = analysis.lang == 'python' and (init or index.module_name(at) ~= own) and vim.fs.dirname(at) .. '/'
+    return #rest == 0 and files or {}
+  end
+
+  --- The folder of the Python package `path` that the file `at` belongs to, if it is one, and whether it has an
+  --- __init__.py: without one it stands for all files in it.
+  local function folder_of(at, path)
+    local init = vim.fs.basename(at):find('^__init__%.') ~= nil
+    return analysis.lang == 'python' and (init or index.module_name(at) ~= path:match('[^.]*$')) and vim.fs.dirname(at) .. '/', init
+  end
+
+  --- Offer the modules and packages in a folder.
+  local function modules(idx, folder)
+    for other in pairs(idx.files) do
+      local inside = other ~= file and vim.startswith(other, folder) and other:find('%.pyi?$')
+      local name = inside and other:sub(#folder + 1):gsub('%.pyi?$', '/'):match('^([^/.]+)/')
+      if name and name ~= '__init__' then
+        add(name, 'namespace', 1, other:sub(#idx.root + 2))
+      end
+    end
+  end
+
+  --- Offer what can be imported by name from the module `path`, as written in `from`. False when the project does
+  --- not have that module.
+  -- ponytail: `export { a as b }` offers `a` as well, and `import { a } from 'm'; export { a }` nothing: the index
+  -- does not hold what such a list names.
+  local function exports(idx, from, path, seen)
+    local files = files_of(idx, from, path)
+    for at in pairs(files) do
+      local entry, folder, init = idx.files[at], folder_of(at, path)
       if not seen[at] and (init or not folder) then
         seen[at] = true
         local detail = at:sub(#idx.root + 2)
@@ -654,15 +687,10 @@ function M.complete(bufnr, pos, cb, dropped)
       end
       if folder and from == file and not seen[folder] then
         seen[folder] = true
-        for other in pairs(idx.files) do
-          local name = other ~= file and vim.startswith(other, folder) and other:sub(#folder + 1):gsub('/__init__%.', '.'):match('^([^/.]+)%.pyi?$')
-          if name and name ~= '__init__' then
-            add(name, 'namespace', 1, other:sub(#idx.root + 2))
-          end
-        end
+        modules(idx, folder)
       end
     end
-    return #rest == 0 and next(files) ~= nil
+    return next(files) ~= nil
   end
 
   local function run(idx, stale)
@@ -670,7 +698,17 @@ function M.complete(bufnr, pos, cb, dropped)
     if dropped and dropped() then
       return
     end
-    if module then
+    if pkg then
+      local folders = {}
+      for at in pairs(idx and files_of(idx, file, pkg) or {}) do
+        folders[folder_of(at, pkg) or ''] = true
+      end
+      for folder in pairs(folders) do
+        if folder ~= '' then
+          modules(idx, folder)
+        end
+      end
+    elseif module then
       if not (idx and exports(idx, file, module, {})) then -- a package from outside: what the file uses of it
         incomplete = prefix == ''
         if prefix ~= '' then
@@ -692,7 +730,7 @@ function M.complete(bufnr, pos, cb, dropped)
     cb(items, incomplete)
   end
 
-  local root = (sep or module or struct or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
+  local root = (sep or module or pkg or struct or prefix ~= '' or BARE[analysis.lang]) and index.root(bufnr)
   if root then
     -- (a partial analysis defines the same for others as the full one before it)
     local typed = not behind and bufnr or nil
@@ -717,7 +755,8 @@ M.lsp = {
       -- a trigger character that is not a member access (`a > b`, `x: int`) completes nothing
       local triggered = params.context and params.context.triggerKind == 2
       local parser = triggered and locals.parser(bufnr)
-      if triggered and not (parser and select(2, context(bufnr, pos, parser:lang()))) then
+      local lang = parser and parser:lang()
+      if triggered and not (lang and (select(2, context(bufnr, pos, lang)) or package(bufnr, pos, '', lang))) then
         return reply(nil)
       end
       M.complete(bufnr, pos, function(items, incomplete)
