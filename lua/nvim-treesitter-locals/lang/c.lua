@@ -8,14 +8,26 @@ local FORWARD = langs.set(
   'translation_unit compound_statement declaration_list template_declaration field_declaration_list'
 )
 
---- What `node` stands in, looking through labels and `#if` blocks (an include guard is one).
+local ends = {} ---@type table<string, { at: integer, node: TSNode }> see tsl.Pack.ends
+
+--- The outermost of the functions and blocks that end in or with `block` before `node`, though the parser
+--- goes on with them.
+local function ended(block, node)
+  local stop = next(ends) and ends[block:id()]
+  return stop and select(3, node:start()) >= stop.at and stop.node or nil
+end
+
+--- What `node` stands in, looking through labels, `case` and `#if` blocks (an include guard is one).
 ---@param node TSNode
 ---@return TSNode
 local function around(node)
+  local inner = node
   repeat
     node = node:parent() or node
+    local out = ended(node, inner)
+    node = out or node
     local ntype = node:type()
-  until not (ntype:find('^preproc_if') or ntype:find('^preproc_el') or ntype == 'labeled_statement')
+  until not (out or ntype:find('^preproc_if') or ntype:find('^preproc_el') or ntype == 'labeled_statement' or ntype == 'case_statement')
   return node
 end
 
@@ -34,7 +46,7 @@ local function label_scope(node)
   while node and node:type() ~= 'field_declaration_list' and node:type() ~= 'lambda_expression' do
     if node:type() == 'function_definition' then
       local d = node:field('declarator')[1]
-      if d and d:type() == 'identifier' then
+      if d and d:type() == 'identifier' or ended(node, fn) then
         break
       end
       fn = node
@@ -115,6 +127,22 @@ local function behind(node, source)
     local name = err and err:type() == 'ERROR' and err:named_child_count() == 1 and err:named_child(0)
     return name and name:type() == 'identifier' and names(node) and name or nil
   end
+end
+
+--- Whether `node` in the block of a function may define a function (or template) of the file: not as the
+--- `else if (x) {` of a broken `#if` or the `each(x) {` of a macro.
+local function defines(node, pack, source)
+  if node:type() ~= 'function_definition' then
+    return node:type() == 'template_declaration'
+  end
+  local ftype = node:field('type')[1]
+  local name = innermost(node)
+  if not ftype and name:type() ~= 'qualified_identifier' then -- (`A::A() {}`)
+    return false
+  end
+  local word = ftype and ftype:type() == 'type_identifier' and vim.treesitter.get_node_text(ftype, source)
+  return not (word and langs.is_keyword(pack, word))
+    and not langs.is_keyword(pack, vim.treesitter.get_node_text(name, source))
 end
 
 --- Where a declared name stands and its kind there: for a name behind a macro the place the macro
@@ -227,6 +255,8 @@ return {
   around = around,
   declared = declared,
   rule = rule,
+  ends = ends,
+  defines = defines,
   query = [[
     (union_specifier name: (type_identifier) @local.definition.type body: (_))
     (enum_specifier name: (type_identifier) @local.definition.type)

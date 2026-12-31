@@ -409,6 +409,41 @@ function M.analyze(root, source, lang, part)
     return a.e > b.e
   end)
 
+  --- The function or block in which the parser could not read some code and missed the end, so that the
+  --- function `sc` in `scope` ends it: the outermost that is indented no less.
+  local function ended(scope, sc)
+    if scope.node:type() == 'template_declaration' then
+      return nil -- that of the function itself
+    end
+    local col, out = select(2, sc.node:start()), nil
+    while scope ~= root_scope and not scope.member and scope.node:has_error() do
+      local whole = scope.node:type() == 'function_definition' or scope.node:type() == 'template_declaration'
+      if col == 0 or whole and col <= select(2, scope.node:start()) then
+        out = scope
+      end
+      scope = scope.parent
+    end
+    return out and pack.defines(sc.node, pack, source) and out or nil
+  end
+  --- The first of the declarations right above `node`: they stand behind the missed end, which is a `}`.
+  local function first_below(node)
+    local col, first, prev = select(2, node:start()), node, node:prev_sibling()
+    while prev and select(2, prev:start()) <= col do
+      local ntype = prev:type()
+      if ntype:find('declaration$') or ntype == 'type_definition' or ntype:find('_specifier$') then
+        first = prev
+      elseif ntype ~= 'comment' and ntype ~= ';' and not ntype:find('^preproc') then
+        break
+      end
+      prev = prev:prev_sibling()
+    end
+    return first
+  end
+  local broken = pack.defines and root:has_error()
+  for id in pairs(pack.ends or {}) do
+    pack.ends[id] = nil
+  end
+
   -- 3. Give every definition/reference its innermost scope with one sweep in source order.
   local items = {}
   local function add_item(node, d)
@@ -454,11 +489,32 @@ function M.analyze(root, source, lang, part)
   end)
   do
     local top, next_scope = root_scope, 1
-    for _, item in ipairs(items) do
+    for i, item in ipairs(items) do
       while scopes[next_scope] and scopes[next_scope].s <= item.s do
         local sc = scopes[next_scope]
         while top.e < sc.e do
           top = top.parent
+        end
+        local out = broken and ended(top, sc)
+        if out then
+          local row, col, at = first_below(sc.node):start()
+          while top ~= out.parent do
+            top.stop = { row, col }
+            pack.ends[top.node:id()] = { at = at, node = out.node }
+            top = top.parent
+          end
+          for k = next_scope - 1, 1, -1 do
+            if scopes[k].s < at then
+              break
+            end
+            scopes[k].parent = scopes[k].parent.s < at and top or scopes[k].parent
+          end
+          for k = i - 1, 1, -1 do
+            if items[k].s < at then
+              break
+            end
+            items[k].scope = items[k].scope.s < at and top or items[k].scope
+          end
         end
         sc.parent, top, next_scope = top, sc, next_scope + 1
       end
@@ -781,6 +837,9 @@ function M.analyze(root, source, lang, part)
       sym = new_symbol(name, kind, vis, rule.ns)
       if bind ~= root_scope then
         sym.scope = { bind.node:range() }
+        if bind.stop then
+          sym.scope[3], sym.scope[4] = bind.stop[1], bind.stop[2]
+        end
       end
       sym.from, sym.s0 = from, item.s
       list[#list + 1] = sym
