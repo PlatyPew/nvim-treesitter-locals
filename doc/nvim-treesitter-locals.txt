@@ -479,6 +479,18 @@ leaves them alone and tells you how many.
   (`#include "table.def"`, `"list.inc"`) are counted, not renamed.
 - In Lua, definition leads through a field that is set to a function by its
   name (`return { get = get }`, `M.get = get`); declaration stops at the field.
+  With more than ten candidates definition stops there too.
+- In Lua, what a global leads to is told by the whole path: `vim.fn.line` is
+  no `line` of the project, also after `local fn = vim.fn`. `_G.x` is the
+  global `x`; when several files set it, a rename edits those of one and counts
+  the others. `App.load` leads to the module in `_G.App = require('app')`.
+- In Lua, a use like `s:format()` on something of unknown type is left alone
+  and counted when strings or files have a method of that name.
+- In Lua, tables without a name are told apart by where they stand: the
+  `title` in `f({ title = 1 })` is not that in `g({ title = 2 })`. Those in
+  the same place, like the entries of a list, share their keys.
+- Renaming a parameter of a Lua function edits its `---@param` in the comment
+  right above; other annotations (`---@field`, `---@class`) are not read.
 - Declaration is a prototype or forward declaration where the language has
   them, otherwise the import that brings the name into the file.
 - Imports are followed to the file they name (`require('a.b')`,
