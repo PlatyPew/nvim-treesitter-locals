@@ -1388,7 +1388,9 @@ function M.supported(bufnr)
   return parser ~= nil and langs.locals(parser:lang()) ~= nil
 end
 
-local cache = {} ---@type table<integer, {tick: integer, [string]: tsl.Analysis|false}>
+local MAX_CACHED = 100 -- a symbol table may take 1 MB or more: hidden buffers beyond that are analyzed again when needed
+local cache = {} ---@type table<integer, {tick: integer, used: integer, [string]: tsl.Analysis|false}>
+local uses = 0
 
 --- Symbol table of a buffer, cached until the buffer changes.
 --- With `pos` ({row, col}, 0-based) the tree under that position is used, so injected languages
@@ -1425,14 +1427,23 @@ function M.get(bufnr, pos)
   local tick = vim.api.nvim_buf_get_changedtick(bufnr)
   local entry = cache[bufnr]
   if not entry or entry.tick ~= tick then
-    for b in pairs(cache) do
+    local count, oldest = 0, nil
+    for b, other in pairs(cache) do
       if not vim.api.nvim_buf_is_valid(b) then
         cache[b], headers[b] = nil, nil
+      elseif b ~= bufnr then
+        count = count + 1
+        oldest = (not oldest or other.used < cache[oldest].used) and #vim.fn.win_findbuf(b) == 0 and b or oldest
       end
+    end
+    if oldest and count >= MAX_CACHED then
+      cache[oldest], headers[oldest] = nil, nil
     end
     entry = { tick = tick }
     cache[bufnr] = entry
   end
+  uses = uses + 1
+  entry.used = uses
   local key = ltree:lang() .. select(3, root:range(true))
   if entry[key] == nil then
     -- the text, not the buffer: a name read from that costs more the longer its line is (minified files)

@@ -475,6 +475,28 @@ describe('completion while a function is typed in', function()
     compare('python', { python:format('|'), python:format('e|') })
   end)
 
+  it('lets go of the symbols of hidden buffers one has not been to for long', function()
+    local first, shown = {}, nil
+    for n = 1, 105 do
+      local buf = vim.api.nvim_create_buf(true, false)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'local a = 1' })
+      vim.bo[buf].filetype = 'lua'
+      first[n] = { buf, locals.get(buf) }
+      if n == 1 then
+        shown = vim.api.nvim_get_current_buf()
+        vim.api.nvim_win_set_buf(0, buf)
+      end
+    end
+    local kept = vim.tbl_map(function(at)
+      return locals.get(first[at][1]) == first[at][2]
+    end, { 105, 20, 1, 2 })
+    assert.same({ true, true, true, false }, kept)
+    vim.api.nvim_win_set_buf(0, shown)
+    for _, item in ipairs(first) do
+      vim.api.nvim_buf_delete(item[1], { force = true })
+    end
+  end)
+
   -- language, file with a `$` where the texts are typed one after the other, texts
   local PIECES = {
     -- a member that the function and the rest define as different kinds: the first one tells
