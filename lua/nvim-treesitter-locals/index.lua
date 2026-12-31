@@ -212,32 +212,28 @@ local TYPES = langs.set('class type interface enum')
 ---@return tsl.Location[] without `file`
 function M.funcs(analysis)
   local funcs = {}
+  local function add(s, o, kind, range, private)
+    funcs[#funcs + 1] = {
+      name = s.name,
+      kind = kind,
+      row = o.row,
+      col = o.col,
+      end_col = o.end_col,
+      range = range,
+      private = private,
+    }
+  end
   for _, s in ipairs(analysis.symbols) do
     for _, o in ipairs(s.defs) do
       local kind = o.kind or s.kind
       local fn, private = kind == 'function' or kind == 'method', s.vis == 'file' or nil
       if fn or private and TYPES[kind] then
-        funcs[#funcs + 1] = {
-          name = s.name,
-          kind = kind,
-          row = o.row,
-          col = o.col,
-          end_col = o.end_col,
-          range = fn and o.range or nil,
-          private = private,
-        }
+        add(s, o, kind, fn and o.range or nil, private)
       end
     end
     for _, o in ipairs(s.refs) do
       if o.range then
-        funcs[#funcs + 1] = {
-          name = s.name,
-          kind = 'method',
-          row = o.row,
-          col = o.col,
-          end_col = o.end_col,
-          range = o.range,
-        }
+        add(s, o, 'method', o.range)
       end
     end
   end
