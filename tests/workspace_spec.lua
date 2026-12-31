@@ -874,6 +874,16 @@ local IMPORTS = {
     "a.rs:0:10 a.rs:1:22 b.rs:0:14",
   },
   {
+    "rust: the library of a package goes by the name that `[lib]` gives it",
+    {
+      ["Cargo.toml"] = '[package]\nname = "core"\n\n[lib]\nname = "_core"\n\n[[bin]]\nname = "x"\n',
+      ["src/lib.rs"] = "pub struct S;\n",
+      ["tests/t.rs"] = "use _core::S;\nfn f(s: S) {}\n",
+    },
+    "src/lib.rs", 0, 11, "references",
+    "lib.rs:0:11 t.rs:0:11 t.rs:1:8",
+  },
+  {
     "rust: a macro call around items is still a use of the macro",
     { ["a.rs"] = "macro_rules! cfg_a { () => {} }\ncfg_a! {\n  fn f() {}\n}\nmod m { cfg_a! { fn g() {} } }\n" },
     "a.rs", 0, 13, "references",

@@ -1820,9 +1820,11 @@ local function resolve(index, from, import_path)
       starts = M.STD[first] and { own } or { own, here, crate_root() }
     end
     local rooted = first == 'crate' or first == 'self' or first == 'super'
-    -- ponytail: a library under the name of its package; `[lib] name` and `path` are not read
+    -- ponytail: a library where Cargo expects it; `[lib] path` is not read
     for _, lib in ipairs(not rooted and m.base['lib.rs'] or {}) do
       local crate, dir = manifest(index, vim.fs.dirname(lib), 'Cargo.toml', '%[package%].-name%s*=%s*"([^"]+)"')
+      local section = (manifest(index, vim.fs.dirname(lib), 'Cargo.toml', '%[lib%](.*)') or ''):gsub('\n%[.*', '')
+      crate = section:match('\n%s*name%s*=%s*"([^"]+)"') or crate
       if crate and crate:gsub('-', '_') == wanted[1] and (lib == dir .. '/src/lib.rs' or lib == dir .. '/lib.rs') then
         table.remove(wanted, 1)
         starts, rooted = { vim.fs.dirname(lib) }, true
