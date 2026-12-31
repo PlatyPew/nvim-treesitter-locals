@@ -3321,6 +3321,11 @@ describe('imports', function()
         { 'a.py', 0, 9 }, 'aid', { 'helper.py', 'aid.py' },
         { ['a.py'] = 'import aid\naid.x', ['b.py'] = 'from aid import x' },
       },
+      { -- on a use
+        { ['helper.py'] = 'x = 1', ['a.py'] = 'import helper\nhelper.x' },
+        { 'a.py', 1, 2 }, 'aid', { 'helper.py', 'aid.py' },
+        { ['a.py'] = 'import aid\naid.x' },
+      },
       {
         { ['pkg/__init__.py'] = '', ['pkg/util.py'] = '', ['a.py'] = 'from pkg import util as u' },
         { 'a.py', 0, 17 }, 'tool', { 'pkg/util.py', 'pkg/tool.py' },
@@ -3449,6 +3454,9 @@ describe('imports', function()
       { { ['b/u.h'] = '', ['a.c'] = '#include "b/u.h"' }, { 'a.c', 0, 10 }, 'v', 'last part' },
       { { ['u.h'] = '', ['a.c'] = '#include "u.h"' }, { 'a.c', 0, 10 }, 'v.h', 'not a valid' },
       { { ['u.h'] = '', ['a.c'] = '#include "u.h"', ['b.c'] = '#include <math.h>' }, { 'a.c', 0, 10 }, 'math', 'b.c' },
+      { { ['go.mod'] = 'module m', ['u/u.go'] = 'package u\nfunc F() {}', ['a.go'] = 'package m\nimport "m/u"\nvar x = u.F()' }, { 'a.go', 2, 8 }, 'v', 'modules cannot be renamed' },
+      { { ['util.rs'] = 'pub fn f() {}', ['main.rs'] = 'mod util;\nfn main() { util::f() }' }, { 'main.rs', 0, 4 }, 'v', 'modules cannot be renamed' },
+      { { ['util.rs'] = 'pub fn f() {}', ['main.rs'] = 'mod util;\nfn main() { util::f() }' }, { 'main.rs', 1, 12 }, 'v', 'modules cannot be renamed' },
     }
     for _, case in ipairs(cases) do
       local files, at, new, reason, prepare = unpack(case)

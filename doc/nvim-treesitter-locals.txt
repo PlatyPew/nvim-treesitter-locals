@@ -245,6 +245,7 @@ name of a module in an import renames its file too: `helper` in
 `import helper` or `from pkg import helper`, `util` in `from './lib/util'`,
 `b` in `require('a.b')`, `util` in `#include "lib/util.h"` or
 `@import("util.zig")`. Python, JavaScript, TypeScript, Lua, C, C++ and Zig.
+In Python it does so on a use of that name (`helper.x`) as well.
 You type the name without its extension, which the file keeps.
 
 - You are asked first. Then the file is renamed on disk and saved, with the
