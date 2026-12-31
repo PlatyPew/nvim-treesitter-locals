@@ -1636,6 +1636,56 @@ local function overloaded(idx, file, name, locs)
   return not places or decls > 1
 end
 
+--- `locs` without the C++ overloads that cannot be meant at `occ`, going by the number of arguments of the
+--- call or the parameters of the declaration there. All of them when that is unclear, when none fits, or
+--- when only one does that `file` does not see, while it sees others.
+---@param idx tsl.Index?
+---@param bufnr integer
+---@param occ tsl.Occ?
+---@param locs tsl.Location[]? all occurrences of the symbol
+---@return tsl.Location[]?
+local function fitting(idx, bufnr, occ, locs)
+  local parser = occ and locals.parser(bufnr)
+  local all = vim.tbl_filter(function(loc)
+    return loc.def and is_function(loc.kind) or loc.kind == 'constructor'
+  end, parser and parser:lang() == 'cpp' and locs or {})
+  local signature = require('nvim-treesitter-locals.signature')
+  local own = #all > 1 and occ and signature.count_at(bufnr, { occ.row, occ.col })
+  if not own then
+    return locs
+  end
+  local takes, required = {}, {}
+  local function key(n)
+    return n.total .. tostring(n.variadic)
+  end
+  for _, loc in ipairs(all) do
+    local n = signature.count_of(loc)
+    takes[loc] = n
+    if n then -- only the prototype has the default values
+      required[key(n)] = math.min(required[key(n)] or n.required, n.required)
+    end
+  end
+  local file = index.path(bufnr)
+  local seen = { [file] = true }
+  for _, place in ipairs(idx and included(idx, file, all[1].name, true) or {}) do
+    seen[place.file] = true
+  end
+  local misfit, sees, fits = {}, false, {}
+  for _, loc in ipairs(all) do
+    local n, here = takes[loc], seen[loc.file] or false
+    sees = sees or here
+    if n and (own.call and (own.total < required[key(n)] and not own.variadic or own.total > n.total and not n.variadic)
+      or not own.call and key(n) ~= key(own)) then
+      misfit[loc] = true
+    elseif n then
+      fits[here] = true
+    end
+  end
+  return fits[sees] and vim.tbl_filter(function(loc)
+    return not misfit[loc]
+  end, locs or {}) or locs
+end
+
 --- Name and column of the struct, union or enum that a typedef without a body of its own stands for:
 --- `typedef struct Node Node;`
 -- ponytail: read from the text, and only when all of it is on one line
@@ -1801,6 +1851,7 @@ end
 function M.definition(bufnr, pos, cb, class, all)
   local at, count = construction(bufnr, pos)
   linked(bufnr, at or pos, function(occ, analysis, locs, idx)
+    locs = fitting(idx, bufnr, occ, locs)
     local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
     local file = index.path(bufnr)
     defs, decls = nearest(idx, file, occ and occ.sym, locs, defs), nearest(idx, file, occ and occ.sym, locs, decls)
@@ -1878,6 +1929,7 @@ function M.declaration(bufnr, pos, cb)
     if not occ then
       return imported_file(bufnr, analysis, pos, cb)
     end
+    locs = fitting(idx, bufnr, occ, locs)
     local defs, decls = split_defs(locs, occ)
     local file = index.path(bufnr)
     local imports = idx and passed_on(idx, file, analysis, occ) or {}
@@ -3518,7 +3570,7 @@ local function comment_of(lines)
 end
 
 --- The comment above the prototype of the C or C++ function whose body is `defs[1]`.
--- ponytail: none for overloads and constructors, where telling which prototype it is takes the parameter types
+-- ponytail: none for constructors and overloads with as many parameters, where telling which prototype it is takes the parameter types
 ---@param idx tsl.Index?
 ---@param defs tsl.Location[]
 ---@param decls tsl.Location[]?

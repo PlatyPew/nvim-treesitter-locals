@@ -726,7 +726,7 @@ local IMPORTS = {
   {
     "cpp: the prototype of a constructor may be defined elsewhere, although the file defines another one",
     {
-      ["a.hpp"] = "struct A { A(int); A() {} };\n",
+      ["a.hpp"] = "struct A { A(int); A(char *) {} };\n",
       ["a.cpp"] = "#include \"a.hpp\"\nA::A(int i) {}\n",
     },
     "a.hpp", 0, 11, "implementation",
@@ -2160,7 +2160,7 @@ describe('imports', function()
       ['a.h'] = '/* Opens\n   it. */\nint open_it(int fd);\n// Shuts.\nint shut(int fd);\nint one; // one\nint bare(int fd);\n',
       ['a.c'] = '#include "a.h"\nint open_it(int fd) { return shut(fd); }\n// Body.\nint shut(int fd) { return bare(fd); }\nint bare(int fd) { return fd; }\n',
       ['other.c'] = 'int bare(int fd);\n// Of another program.\nint open_it(int fd);\n',
-      ['d.hpp'] = 'struct D {\n  /// Barks.\n  void bark() const;\n  /// One.\n  void run(int a);\n  /// Two.\n  void run(int a, int b);\n};\n',
+      ['d.hpp'] = 'struct D {\n  /// Barks.\n  void bark() const;\n  /// One.\n  void run(int a);\n  /// Two.\n  void run(int a, int b);\n  /// Text.\n  void run(char *a);\n};\n',
       ['d.cpp'] = '#include "d.hpp"\nvoid D::bark() const {}\nvoid D::run(int a) {}\nvoid D::run(int a, int b) {}\n',
     })
     for _, case in ipairs({
@@ -2169,7 +2169,8 @@ describe('imports', function()
       { 'a.c', 1, 29, '// Body.|int shut(int fd) { return bare(fd); }' },
       { 'a.c', 3, 26, 'int bare(int fd) { return fd; }' },
       { 'd.hpp', 2, 7, '  /// Barks.|void D::bark() const {}' },
-      { 'd.cpp', 3, 8, 'void D::run(int a) {}' }, -- which prototype is not known
+      { 'd.cpp', 3, 8, '  /// Two.|void D::run(int a, int b) {}' },
+      { 'd.cpp', 2, 8, 'void D::run(int a) {}' }, -- which prototype is not known
     }) do
       assert.equals(case[4], table.concat(await(symbols.hover, open(case[1]), { case[2], case[3] }).lines, '|'))
     end
@@ -2325,7 +2326,7 @@ describe('imports', function()
       { 'a.cpp', 2, 4, 'declaration', 'a.hpp:3:3' },
       { 'b.cpp', 1, 6, 'declaration', 'b.hpp:1:10' },
       { 'm.hpp', 2, 2, 'definition', 'm.cpp:1:3' },
-      { 'm.cpp', 1, 3, 'declaration', 'm.hpp:2:2 m.hpp:3:2' },
+      { 'm.cpp', 1, 3, 'declaration', 'm.hpp:2:2' },
       { 'm.hpp', 4, 13, 'definition', 'm.hpp:0:10' },
       { 'a.cpp', 1, 3, 'definition', 'a.cpp:1:3' },
       { 'a.cpp', 1, 0, 'definition', 'a.hpp:0:6' },
@@ -2438,6 +2439,30 @@ describe('imports', function()
     assert.same({ 'operate', 'operator' }, vim.tbl_map(function(item)
       return item.label
     end, items))
+  end)
+
+  it('goes to the C++ overload with as many parameters, and to all when none has', function()
+    project({
+      ['a.hpp'] = 'int run(int a);\nint run(int a, /* b, c */ int d = 1 < 2, int e = 0);\nint run(const char *s, int a, int b, int c, ...);\nint run(char c, int gone);\n',
+      ['a.cpp'] = '#include "a.hpp"\nint run(int a) { return a; }\nint run(int a, int d, int e) { return a; }\n',
+      ['b.cpp'] = '#include "a.hpp"\nint run(const char *s, int a, int b, int c, ...) { return a; }\n',
+      ['c.cpp'] = '#include "a.hpp"\nint x = run(1, 2, 3);\nint y = run("", 1, 2, 3, 4, 5);\nint z = run();\nint (*p)(int) = run;\nint w = run(ARGS);\n',
+      ['other.cpp'] = 'int run() { return 0; }\n',
+    })
+    for _, case in ipairs({
+      { 'a.hpp', 0, 4, 'definition', 'a.cpp:1:4' },
+      { 'a.hpp', 1, 4, 'definition', 'a.cpp:2:4' },
+      { 'a.hpp', 3, 4, 'definition', 'a.hpp:3:4' }, -- (without a body)
+      { 'a.cpp', 2, 4, 'declaration', 'a.hpp:1:4' },
+      { 'c.cpp', 1, 8, 'definition', 'a.cpp:2:4' },
+      { 'c.cpp', 2, 8, 'definition', 'b.cpp:1:4' },
+      { 'c.cpp', 3, 8, 'definition', 'a.cpp:1:4 a.cpp:2:4 b.cpp:1:4 other.cpp:0:4' }, -- not the one it does not see alone
+      { 'c.cpp', 4, 16, 'declaration', 'a.hpp:0:4 a.hpp:1:4 a.hpp:2:4 a.hpp:3:4' },
+      { 'c.cpp', 5, 8, 'definition', 'a.cpp:1:4 a.cpp:2:4 b.cpp:1:4' }, -- (a macro may be several arguments)
+    }) do
+      local file, row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
+    end
   end)
 
   it('finds what a Zig file has from an import of its own', function()

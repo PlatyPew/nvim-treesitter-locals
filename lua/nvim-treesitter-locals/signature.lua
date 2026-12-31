@@ -51,7 +51,7 @@ end
 ---@field call boolean
 ---@field total integer with those that have a default
 ---@field required integer
----@field variadic boolean
+---@field variadic boolean it may be more
 
 --- For the call or declaration of a C++ function with its name at `node`. nil: unclear.
 ---@param node TSNode?
@@ -80,9 +80,25 @@ local function count(node, source)
     elseif child:named() and ctype ~= 'comment' and ts.get_node_text(child, source) ~= 'void' then -- `f(void)`
       out.total = out.total + 1
       out.required = out.required + (ctype == 'optional_parameter_declaration' and 0 or 1)
+      -- `f(ARGS)`: a macro may stand for several
+      out.variadic = out.variadic or out.call and ts.get_node_text(child, source):find('^%u[%u%d_]*%f[(%z]') ~= nil
     end
   end
   return out
+end
+
+--- How many arguments the C++ function that is called or declared under `pos` has.
+---@param bufnr integer
+---@param pos integer[]
+---@return tsl.Count?
+function M.count_at(bufnr, pos)
+  local parser = locals.parser(bufnr)
+  if not parser then
+    return nil
+  end
+  parser:parse({ pos[1], 0, pos[1] + 1, 0 })
+  local range = { pos[1], pos[2], pos[1], pos[2] + 1 }
+  return count(parser:language_for_range(range):named_node_for_range(range), bufnr)
 end
 
 --- How many arguments the C++ function with its name at `loc` takes, read from its text.
