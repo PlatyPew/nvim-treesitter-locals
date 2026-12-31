@@ -789,6 +789,7 @@ function M.analyze(root, source, lang, part)
     return item.scope, false
   end
 
+  local forwards = false -- whether there is a definition with `forward`
   local function define(item, rule)
     local name, kind = item.name, rule.kind or item.d.kind
     local key = key_of(item, rule)
@@ -863,6 +864,7 @@ function M.analyze(root, source, lang, part)
     sym.module = rule.module or sym.module
     local occ = add_occ(sym, item, def)
     sym.forward = rule.forward and occ or nil
+    forwards = forwards or rule.forward
   end
 
   --- Definitions of a member by owner.
@@ -969,6 +971,13 @@ function M.analyze(root, source, lang, part)
       define(item, item.rule)
     elseif not item.skip then
       later[#later + 1] = item
+    end
+  end
+  for _, item in ipairs(later) do -- a local that is given something else too: no function is its definition
+    local rule = item.rule
+    local sym = forwards and rule and (rule.kind or item.d.kind) ~= 'function' and lookup(item.scope, key_of(item, rule), item.s)
+    if sym then
+      sym.forward = nil
     end
   end
   for _, item in ipairs(later) do
