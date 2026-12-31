@@ -3421,6 +3421,17 @@ function M.rename(bufnr, pos, new_name, cb)
       return cb(('"%s" is a reserved word'):format(new_name))
     end
 
+    -- `declare global { interface Window { mine: string } }` adds to a type of the browser
+    -- ponytail: by name, as what a script or `declare global` declares is not told apart; `interface Element`
+    -- counts only in a `.d.ts`, since a module may well have one of its own
+    local page = langs.group(analysis.lang) == 'ecma' and (sym.name == 'Window' or sym.name:find('^HTML%w*Element')) and '%.tsx?$'
+      or langs.group(analysis.lang) == 'ecma' and vim.tbl_contains({ 'Document', 'Element', 'Event', 'Node' }, sym.name) and '%.d%.ts$'
+    if page and vim.iter(locs):any(function(loc)
+      return loc.occ.def and (loc.occ.kind or loc.sym.kind) == 'interface' and loc.file:find(page) ~= nil
+    end) then
+      return cb(('"%s" is a type of the browser; not renaming'):format(sym.name))
+    end
+
     local file = index.path(bufnr)
     local made_up = sym.imports ~= nil and (sym.vis == 'extern' or not vim.iter(sym.defs):any(real)) and vim.iter(sym.imports):all(function(i)
       return analysis.imports[i].alias == true

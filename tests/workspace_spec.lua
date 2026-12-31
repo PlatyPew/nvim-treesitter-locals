@@ -4217,6 +4217,16 @@ describe('imports', function()
     end
   end)
 
+  it('does not rename an interface that adds to one of the browser', function()
+    project({
+      ['g.d.ts'] = 'interface Element { tip: string }\n',
+      ['a.ts'] = 'export const f = (el: Element) => el.tip;\ndeclare global {\n  interface Window { mine: string }\n}\n',
+    })
+    local buf = open('a.ts')
+    assert.equals('"Element" is a type of the browser; not renaming', (await(symbols.rename, buf, { 0, 22 }, 'zz')))
+    assert.equals('"Window" is a type of the browser; not renaming', (await(symbols.rename, buf, { 2, 12 }, 'zz')))
+  end)
+
   it('counts uses it cannot link when it renames an attribute, a parameter or a global', function()
     for _, case in ipairs({
       { 'a.py', 2, 'a.py:1:2', 1, {
