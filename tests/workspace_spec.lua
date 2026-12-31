@@ -1041,6 +1041,32 @@ describe('workspace', function()
     assert.equals('helper@6:2 leaf@7:4', calls(await(symbols.outgoing_calls, buf, { 5, 11 })))
   end)
 
+  it('takes the creation of an object for a call of its class', function()
+    project({
+      ['Dog.java'] = 'class Dog {\n  Dog(int n) {}\n  Dog self(Dog d) { return d; }\n}\n',
+      ['Use.java'] = 'class Use {\n  Dog make() { return new Dog(1); }\n  Dog pass(Dog d) { return d; }\n}\n',
+      ['k.py'] = 'class Store:\n    pass\n',
+      ['u.py'] = 'from k import Store\ndef build():\n    return Store("a")\ndef check(x: Store):\n    return isinstance(x, Store)\n',
+      ['a.hpp'] = 'struct Cat { Cat(int n); void go(); };\n',
+      ['a.cpp'] = '#include "a.hpp"\nCat::Cat(int n) {}\nvoid Cat::go() {}\nvoid f(Cat &c) {\n  Cat a(1);\n  g(Cat(2), new Cat(3));\n}\n',
+    })
+    local function calls(what, file, pos)
+      return vim.tbl_map(function(call)
+        return ('%s %d'):format(call.item.name, #call.ranges)
+      end, (await(symbols[what], open(file), pos)))
+    end
+    assert.equals('Dog.java:0:6', fmt(await(symbols.functions, open('Use.java'), { 1, 26 })))
+    assert.same({}, await(symbols.functions, open('Use.java'), { 1, 2 }))
+    assert.same({ 'make 1' }, calls('incoming_calls', 'Use.java', { 1, 26 }))
+    assert.same({ 'make 1' }, calls('incoming_calls', 'Dog.java', { 1, 2 }))
+    assert.same({ 'Dog 1' }, calls('outgoing_calls', 'Use.java', { 1, 6 }))
+    assert.same({}, calls('outgoing_calls', 'Use.java', { 2, 6 }))
+    assert.same({ 'build 1' }, calls('incoming_calls', 'k.py', { 0, 6 }))
+    assert.same({ 'Store 1' }, calls('outgoing_calls', 'u.py', { 1, 4 }))
+    assert.same({ 'f 3' }, calls('incoming_calls', 'a.cpp', { 1, 5 }))
+    assert.same({ 'Cat 3' }, calls('outgoing_calls', 'a.cpp', { 3, 5 }))
+  end)
+
   it('nests the outline by declarations, with constructors and the members of a typedef', function()
     project({
       ['a.c'] = 'typedef enum { IDLE, BUSY } State;\ntypedef struct Tag {\n  int a;\n} Tag;\ntypedef struct {\n  int b;\n} Pair, *PairPtr;\nint x, y;\n',
@@ -1073,8 +1099,7 @@ describe('workspace', function()
 
   it('credits what is in front of the name of a function to it', function()
     project({
-      ['Foo.java'] = 'class Foo {}\nclass B {\n  Foo make() { return null; } int next() { return 1; }\n}\n',
-      ['a.cpp'] = 'struct A { A(int n); };\nA::A(int n) {\n}\n',
+      ['a.cpp'] = 'int size();\ndecltype(size()) make() { return 1; } int next() { return 1; }\n',
       ['b.js'] = 'function wrap() {}\nfunction outer() {\n  wrap(function inner() {\n  });\n}\n',
     })
     local function callers(file, pos)
@@ -1082,8 +1107,7 @@ describe('workspace', function()
         return call.item.name .. ' ' .. call.item.kind
       end, (await(symbols.incoming_calls, open(file), pos)))
     end
-    assert.same({ 'make method' }, callers('Foo.java', { 0, 6 }))
-    assert.same({ 'A method' }, callers('a.cpp', { 0, 7 }))
+    assert.same({ 'make function' }, callers('a.cpp', { 0, 4 }))
     assert.same({ 'outer function' }, callers('b.js', { 0, 9 }))
   end)
 

@@ -91,6 +91,33 @@ local function is_function(kind)
   return kind == 'function' or kind == 'method'
 end
 
+--- Whether the class used at `loc` is one an object is made of there: `new C(1)`, `C(1)` in Python and C++.
+-- ponytail: read from the line, so a `new` on the one before is missed, as is `C{1}` anywhere but behind `=`,
+-- `(` and `return`; the syntax tree tells, but incoming calls would have to parse every file.
+---@param loc tsl.Location
+---@param line string
+---@param lang string
+---@param fn tsl.Location the function around it
+---@return boolean
+local function creates(loc, line, lang, fn)
+  local before, after = line:sub(1, loc.col), line:sub(loc.end_col + 1):gsub('^%s*%b<>', '')
+  if before:find('%f[%w_]new%s+[%w_.:]*$') then
+    return not after:find('^%s*[.:]') and not (lang == 'java' and after:find('^%s*%['))
+  elseif lang ~= 'cpp' then
+    return lang == 'python' and after:find('^%s*%(') ~= nil
+  end
+  return after:find('^%s*%(') and not before:find('<%s*$') -- (`function<C(int)>`)
+    or after:find('^%s*{') and (before:find('[=(]%s*$') or before:find('%f[%w_]return%s+$')) ~= nil
+    -- `C c(1);`, which is the head of a function anywhere else
+    or fn.kind ~= 'file' and (fn.row < loc.row or fn.row == loc.row and fn.col < loc.col)
+      and (';' .. before):gsub('%f[%w_]const%s+', ''):gsub('%f[%w_]static%s+', ''):find('[;{}]%s*[%w_:]*$') ~= nil
+      and after:find('^%s+[%w_]+%s*[({;]') ~= nil
+end
+
+local function is_class(kind)
+  return kind == 'class' or kind == 'type'
+end
+
 local function is_def(occ)
   return occ.def == true
 end
@@ -3100,24 +3127,29 @@ local function enclosing(funcs, loc)
   return vim.tbl_extend('force', best, { file = loc.file, bufnr = loc.bufnr })
 end
 
---- Functions that use the symbol under `pos`, each with the places it does.
+--- Functions that use the symbol under `pos`, or make an object of that class, each with the places they do.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(calls: tsl.Call[])
 function M.incoming_calls(bufnr, pos, cb)
   linked(bufnr, pos, function(_, analysis, locs, idx, links)
-    local calls, by_key, funcs = {}, {}, {}
+    local calls, by_key, funcs, texts = {}, {}, {}, {}
+    local class = vim.iter(locs or {}):any(function(loc)
+      return real_def(loc) and is_class(loc.kind)
+    end)
     for _, loc in ipairs((with_aliases(locs or {}, idx, links, true))) do
       if not loc.def and not loc.occ.imp and not loc.occ.range then
         local entry = idx and idx.files[loc.file]
         funcs[loc.file] = funcs[loc.file] or entry and index.funcs_of(entry) or index.funcs(analysis)
         local from = enclosing(funcs[loc.file], loc)
         local key = from.file .. ':' .. from.row .. ':' .. from.col
-        if not by_key[key] then
+        texts[loc.file] = texts[loc.file] or class and M.read_lines(loc.file, loc.bufnr, 0, 1e7) or {}
+        local called = not class or creates(loc, texts[loc.file][loc.row + 1] or '', (entry or analysis).lang, from)
+        if called and not by_key[key] then
           by_key[key] = { item = from, ranges = {} }
           calls[#calls + 1] = by_key[key]
         end
-        table.insert(by_key[key].ranges, loc)
+        table.insert(called and by_key[key].ranges or {}, loc)
       end
     end
     cb(calls)
@@ -3144,20 +3176,26 @@ function M.bases(bufnr, loc, cb)
   end)
 end
 
---- The functions the symbol under `pos` stands for: the constructor that starts there, else its definitions.
+--- The functions the symbol under `pos` stands for: the constructor that starts there, else its definitions, or
+--- the class an object is made of there.
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[])
 function M.functions(bufnr, pos, cb)
-  local occ = origin(bufnr, pos)
+  local occ, analysis = origin(bufnr, pos)
   if occ and occ.range and not occ.def then
     local loc = assert(M.prepare_rename(bufnr, pos))
     loc.kind = 'method'
     return cb({ loc })
   end
+  local new = false
+  if occ and analysis then
+    local at = { file = '', row = occ.row, col = occ.col, end_col = occ.end_col }
+    new = creates(at, M.read_lines('', bufnr, occ.row, occ.row)[1] or '', analysis.lang, enclosing(index.funcs(analysis), at))
+  end
   M.definition(bufnr, pos, function(locs)
     cb(vim.tbl_filter(function(loc)
-      return is_function(loc.kind)
+      return is_function(loc.kind) or new and is_class(loc.kind)
     end, locs))
   end, nil, true)
 end
@@ -3169,7 +3207,7 @@ end
 function M.outgoing_calls(bufnr, pos, cb)
   M.functions(bufnr, pos, function(defs)
     local fn = vim.iter(defs):find(function(loc)
-      return loc.range ~= nil
+      return loc.range ~= nil and is_function(loc.kind)
     end)
     if not fn then
       return cb({})
@@ -3187,7 +3225,7 @@ function M.outgoing_calls(bufnr, pos, cb)
     for _, occ in ipairs(analysis.occs) do
       local sym = occ.sym
       local inside = occ.row >= fn.range[1] and occ.row <= fn.range[2]
-      if inside and not occ.def and not occ.imp and (is_function(sym.kind) or sym.imports or sym.vis == 'extern' or sym.vis == 'member') then
+      if inside and not occ.def and not occ.imp and (is_function(sym.kind) or is_class(sym.kind) or sym.imports or sym.vis == 'extern' or sym.vis == 'member') then
         local way = table.concat({ sym.name, sym.vis, sym.ns or '', occ.at or '', occ.own or '', occ.recv or '',
           occ.deep and 'd' or '', table.concat(occ.via or {}, ',') }, '\0')
         by_way[sym] = by_way[sym] or {}
@@ -3210,6 +3248,12 @@ function M.outgoing_calls(bufnr, pos, cb)
         local target = vim.iter(targets):find(function(loc)
           return is_function(loc.kind) and not loc.weak -- one of several is no answer
         end)
+        if not target and targets[1] and is_class(targets[1].kind) and not targets[1].weak then
+          uses = vim.tbl_filter(function(use)
+            return creates(use, M.read_lines(use.file, buf, use.row, use.row)[1] or '', analysis.lang, fn)
+          end, uses)
+          target = uses[1] and targets[1]
+        end
         if target then
           local key = target.file .. ':' .. target.row .. ':' .. target.col
           if not by_target[key] then
