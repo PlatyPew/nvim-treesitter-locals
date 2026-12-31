@@ -14,38 +14,24 @@ function M.smart_rename_ts(bufnr)
   local tick = api.nvim_buf_get_changedtick(bufnr)
 
   local function rename(new_name)
-    symbols.rename(
-      bufnr,
-      pos,
-      new_name,
-      function(err, locs, skipped, unread, overrides, file, macros)
-        if err or not locs then
-          return ui.warn(err or 'rename failed')
-        end
-        for _, loc in ipairs(locs) do
-          local buf = loc.bufnr or vim.fn.bufnr(loc.file)
-          if buf ~= -1 and api.nvim_buf_is_loaded(buf) and not vim.bo[buf].modifiable then
-            return ui.warn(ui.short(loc.file) .. ' is not modifiable, rename cancelled')
-          end
-        end
-        local edit = require('nvim-treesitter-locals.lsp').workspace_edit(locs, new_name)
-        if api.nvim_buf_get_name(bufnr) == '' then -- no URI leads back to it, and nothing else uses it
-          vim.lsp.util.apply_text_edits(select(2, next(edit.changes)), bufnr, 'utf-8')
-        else
-          vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
-        end
-        ui.renamed(
-          #locs,
-          vim.tbl_count(edit.changes),
-          skipped,
-          unread,
-          overrides,
-          file,
-          new_name,
-          macros
-        )
+    symbols.rename(bufnr, pos, new_name, function(err, locs, ...)
+      if err or not locs then
+        return ui.warn(err or 'rename failed')
       end
-    )
+      for _, loc in ipairs(locs) do
+        local buf = loc.bufnr or vim.fn.bufnr(loc.file)
+        if buf ~= -1 and api.nvim_buf_is_loaded(buf) and not vim.bo[buf].modifiable then
+          return ui.warn(ui.short(loc.file) .. ' is not modifiable, rename cancelled')
+        end
+      end
+      local edit = require('nvim-treesitter-locals.lsp').workspace_edit(locs, new_name)
+      if api.nvim_buf_get_name(bufnr) == '' then -- no URI leads back to it, and nothing else uses it
+        vim.lsp.util.apply_text_edits(select(2, next(edit.changes)), bufnr, 'utf-8')
+      else
+        vim.lsp.util.apply_workspace_edit(edit, 'utf-8')
+      end
+      ui.renamed(locs, edit, new_name, ...)
+    end)
   end
 
   symbols.module_at(bufnr, pos, function(module, err)

@@ -97,19 +97,19 @@ function M.show(locs, title, none)
 end
 
 --- Report a rename that touched other files or may be incomplete.
----@param edits integer
----@param files integer
----@param skipped integer?
+---@param locs tsl.Location[]
+---@param edit lsp.WorkspaceEdit
+---@param new_name string
+---@param skipped integer? this and what follows: see symbols.rename
 ---@param unread integer?
 ---@param overrides integer? how many of the skipped are methods that may override it, or be overridden
 ---@param file string? the file that has to be called like the renamed class
----@param new_name string?
 ---@param macros integer? how many of the skipped stand in the body of a `#define`
-function M.renamed(edits, files, skipped, unread, overrides, file, new_name, macros)
+function M.renamed(locs, edit, new_name, skipped, unread, overrides, file, macros)
   skipped, unread = skipped or 0, unread or 0
-  local parts = {}
+  local parts, files = {}, vim.tbl_count(edit.changes)
   if files > 1 then
-    parts[1] = ('Renamed %d occurrences in %d files (not saved: use :wall).'):format(edits, files)
+    parts[1] = ('Renamed %d occurrences in %d files (not saved: use :wall).'):format(#locs, files)
   end
   if skipped > 0 then
     parts[#parts + 1] = ('Left %d occurrences that may belong to another definition.'):format(
