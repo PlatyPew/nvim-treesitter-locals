@@ -202,15 +202,8 @@ local function bare(node, name, source)
   if name:find('%l') or node:parent():type() ~= 'function_declarator' then
     return false
   end
-  local row, col, byte = node:start()
-  local from = math.max(row - 5, 0)
-  local before = type(source) == 'string' and source:sub(math.max(byte - 300, 0) + 1, byte)
-    or type(source) == 'number' and table.concat(
-      vim.api.nvim_buf_get_text(source, from, 0, row, col, {}),
-      '\n'
-    )
-    or ''
-  before = before:gsub('//[^\n]*', '')
+  local byte = select(3, node:start())
+  local before = source:sub(math.max(byte - 300, 0) + 1, byte):gsub('//[^\n]*', '')
   return before:find('[;{}]%s*$') ~= nil or before:find('%f[^\n]%s*#[^\n]*\n%s*$') ~= nil
 end
 

@@ -419,20 +419,16 @@ end
 -- puts the string in a different place depending on what follows.
 vim.treesitter.query.add_predicate('tsl-after-include?', function(match, _, source, predicate)
   for _, node in ipairs(match[predicate[2]] or {}) do
-    local row, col, byte = node:start()
-    if type(source) == 'string' then -- asked for every string of a file: most are told by one letter
-      local last = byte
-      while last > 0 and source:find('^%s', last) do
-        last = last - 1
-      end
-      if source:sub(last, last) ~= 'e' then
-        return false
-      end
+    -- asked for every string of a file: most are told by one letter
+    local byte = select(3, node:start())
+    local last = byte
+    while last > 0 and source:find('^%s', last) do
+      last = last - 1
     end
-    local before = type(source) == 'string'
-        and source:sub(math.max(byte - 200, 0) + 1, byte):match('[^\n]*$')
-      or type(source) == 'number' and vim.api.nvim_buf_get_text(source, row, 0, row, col, {})[1]
-      or ''
+    if source:sub(last, last) ~= 'e' then
+      return false
+    end
+    local before = source:sub(math.max(byte - 200, 0) + 1, byte):match('[^\n]*$')
     if not before:find('^%s*#%s*include%s*$') then
       return false
     end
@@ -476,11 +472,7 @@ return {
     if ntype == 'function_definition' or ntype == 'compound_statement' then
       -- the `namespace n {` of a header for C and C++ is a function to the parser
       local at = select(3, node:start())
-      if
-        ntype == 'compound_statement'
-        and type(source) == 'string'
-        and source:sub(at - 1, at):find(')', 1, true)
-      then
+      if ntype == 'compound_statement' and source:sub(at - 1, at):find(')', 1, true) then
         return nil -- (nearly all blocks: `if (x) {`)
       end
       local fn = ntype == 'compound_statement' and node:parent() or node

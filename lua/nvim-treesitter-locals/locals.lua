@@ -456,7 +456,7 @@ end
 
 --- Build the symbol table of a tree.
 ---@param root TSNode
----@param source integer|string buffer or text the tree was parsed from
+---@param source string text the tree was parsed from
 ---@param lang string
 ---@param part? tsl.Part analyze only these rows, which hold whole children of `root`
 ---@return tsl.Analysis? nil when the language has no locals query, or when all of the file is needed after all
