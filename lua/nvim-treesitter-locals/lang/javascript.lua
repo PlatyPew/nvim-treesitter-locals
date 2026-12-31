@@ -571,10 +571,7 @@ end
 
 --- Where a `var` is bound: its function (next to the parameters) or the file, not its block.
 local function var_scope(node)
-  node = node:parent()
-  while node and not FUNCTION[node:type()] do
-    node = node:parent()
-  end
+  node = langs.closest(node:parent(), FUNCTION)
   -- a static block or `declare module 'x'` is no scope itself: its body is
   local t = node and node:type()
   return node and ((t == 'class_static_block' or t == 'module') and node:field('body')[1] or node)
@@ -834,11 +831,7 @@ return {
       return { scope = 'local' } -- the name of a function/class expression is only visible inside
     elseif ptype == 'infer_type' then
       -- `T extends (a: infer A) => infer R ? R : 0`: bound by the conditional type
-      local n = parent
-      while n and n:type() ~= 'conditional_type' do
-        n = n:parent()
-      end
-      return { scope = n }
+      return { scope = langs.closest(parent, { conditional_type = true }) }
     end
 
     while ptype == 'nested_identifier' or ptype == 'member_expression' do -- `A` in `namespace A.B.C {}`

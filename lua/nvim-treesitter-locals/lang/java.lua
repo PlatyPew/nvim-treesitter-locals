@@ -186,10 +186,7 @@ local CONSTANT_TYPES =
 ---@param source integer|string
 ---@return tsl.RefRule?
 local function label_rule(node, name, source)
-  local switch = node:parent()
-  while switch and switch:type() ~= 'switch_expression' do
-    switch = switch:parent()
-  end
+  local switch = langs.closest(node, { switch_expression = true })
   local condition = switch and switch:field('condition')[1]
   local selector = condition and condition:named_child(0)
   local stype = selector and declared_type(selector, vim.treesitter.get_node_text(selector, source))
@@ -400,10 +397,7 @@ return {
       and call:type() == 'explicit_constructor_invocation'
       and is_field(node, 'constructor')
     then
-      class = call:parent()
-      while class and not CLASSES[class:type()] do
-        class = class:parent()
-      end
+      class = langs.closest(call, CLASSES)
       name = class and class:field(node:type() == 'super' and 'superclass' or 'name')[1]
       name = name and name:type() == 'superclass' and name:named_child(0) or name
       while name and name:named_child_count() > 0 do -- `a.B<T>`

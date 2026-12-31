@@ -270,6 +270,17 @@ function M.parent(node)
   return parent
 end
 
+--- The first of `node` and what is around it whose type is in `types`.
+---@param node TSNode?
+---@param types table<string, any>
+---@return TSNode?
+function M.closest(node, types)
+  while node and not types[node:type()] do
+    node = node:parent()
+  end
+  return node
+end
+
 --- True when `node` is the child of its parent stored under `field` (e.g. the `field` of `a.b`).
 ---@param node TSNode
 ---@param field string

@@ -135,9 +135,7 @@ local function declaration(node, lang, source)
     then
       return nil
     end
-    while around and around:type() ~= 'function_definition' do
-      around = around:parent()
-    end
+    around = langs.closest(around, { function_definition = true })
     local fn = around and around:field('declarator')[1]
     while fn and fn:type() ~= 'function_declarator' do
       fn = fn:field('declarator')[1]

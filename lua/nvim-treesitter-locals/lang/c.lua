@@ -64,15 +64,6 @@ local function label_scope(node)
   return fn
 end
 
---- First of `node` and its ancestors whose type is in `types`, else the root.
-local function up(node, types)
-  local parent = node:parent()
-  while parent and not types[node:type()] do
-    node, parent = parent, parent:parent()
-  end
-  return node
-end
-
 --- The declaration a declared name belongs to: its first ancestor that is not a declarator.
 ---@param node TSNode
 ---@return TSNode
@@ -196,8 +187,8 @@ end
 --- What the fields of the struct around `node` are reached through: its tag, or the first name
 --- declared with it (`typedef struct { ... } name;`). A struct with neither is part of the next.
 local function owner_name(node, source)
-  repeat
-    node = up(node, TAGS)
+  node = langs.closest(node, TAGS)
+  while node do
     local holder = node:parent()
     local name = node:field('name')[1]
     if holder and not name then
@@ -208,8 +199,8 @@ local function owner_name(node, source)
     if name then
       return vim.treesitter.get_node_text(name, source):match('[%a_][%w_]*')
     end
-    node = holder
-  until not node
+    node = langs.closest(holder, TAGS)
+  end
 end
 
 --- Whether `node` is `&operand`.

@@ -3188,9 +3188,7 @@ end
 local function parameters(bufnr, idx, occ, cb)
   local name = occ.sym.name
   local node = vim.treesitter.get_node({ bufnr = bufnr, pos = { occ.row, occ.col } })
-  while node and node:type() ~= 'call' do
-    node = node:parent()
-  end
+  node = langs.closest(node, { call = true })
   local callee = node and node:field('function')[1]
   callee = callee and callee:field('attribute')[1] or callee
   if not callee then

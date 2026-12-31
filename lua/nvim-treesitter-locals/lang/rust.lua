@@ -510,10 +510,7 @@ return {
 
   -- the type or trait around `Self`
   stands_for = function(node, bufnr)
-    local item = node and text(node, bufnr) == 'Self' and node or nil
-    while item and not SELF[item:type()] do
-      item = item:parent()
-    end
+    local item = node and text(node, bufnr) == 'Self' and langs.closest(node, SELF) or nil
     local name = item and item:field(SELF[item:type()])[1]
     local inner = name
     while inner do -- `A` of `m::A<T>`, `&A`
