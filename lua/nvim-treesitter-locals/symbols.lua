@@ -1621,8 +1621,8 @@ function Links:reached(loc, add, found, import_id)
     elseif sure then
       return 'doubt'
     end
-    -- defined nowhere in the project: a standard library
-    if self:named(recv) then
+    -- defined nowhere in the project: a standard library, or in C a variable that a macro declares
+    if self:named(recv) or idx.files[file].lang == 'c' or occ.dot and idx.files[file].lang == 'cpp' then
       return 'weak'
     end
     return 'none', 'free\0' .. recv

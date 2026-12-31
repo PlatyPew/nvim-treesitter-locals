@@ -1280,6 +1280,12 @@ local IMPORTS = {
     "a.h:0:4",
   },
   {
+    "c: a field is found behind a variable that nothing the parser reads declares",
+    { ["a.c"] = "struct buf { int lines; };\nint f(void) { return curbuf->lines; }\n" },
+    "a.c", 1, 29, "definition",
+    "a.c:0:17",
+  },
+  {
     "c: a macro or type of a source file is not that of another one, unless it includes that",
     {
       ["a.c"] = "#include \"a.h\"\n#define CHECK 1\nint a = CHECK;\n",
