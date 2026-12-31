@@ -2926,7 +2926,8 @@ function M.rename(bufnr, pos, new_name, cb)
       for path, syms in index.each(idx, group.member and new_name or '') do
         for _, s in ipairs(syms) do
           for _, def in ipairs(s.vis == 'member' and same_ns(s.ns, sym.ns, true) and s.defs or {}) do
-            if owners[home(idx, path) .. '\0' .. (def.own or def.recv or '')] and (def.own or def.recv or '') ~= '' then
+            local owner = def.own or def.recv or ''
+            if owner ~= '' and owner ~= '@' and owners[home(idx, path) .. '\0' .. owner] then -- (both: tables without a name)
               return cb(('"%s" already exists in %s'):format(new_name, def.recv))
             end
           end

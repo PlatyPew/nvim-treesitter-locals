@@ -91,6 +91,21 @@ local IMPORTS = {
     "a.lua:3:7 a.lua:7:2 a.lua:8:8",
   },
   {
+    "lua: a key of the table that a file returns is not one of another table without a name in there",
+    {
+      ["m.lua"] = "local function late(get) return { get = get } end\nfoo({ get = 1 })\nreturn { get = 1, late = late, { get = 2 } }\n",
+      ["u.lua"] = "require('m').get()\n",
+    },
+    "m.lua", 2, 9, "rename",
+    "m.lua:2:9 u.lua:0:13",
+  },
+  {
+    "lua: a key of a table without a name may be called like one of another such table",
+    { ["m.lua"] = "foo({ get = 1 })\nbar({ zz = 2 })\n" },
+    "m.lua", 0, 6, "rename",
+    "m.lua:0:6",
+  },
+  {
     "lua: a member of another module, or a function of its own that an object gets, is no use of the one a table defines",
     {
       ["base.lua"] = "local Base = {}\nBase.run = 1\nreturn Base\n",

@@ -749,7 +749,7 @@ function M.analyze(root, source, lang, part)
     local whole_path = lang == 'rust' and left and sep == '::' and written_path(left, source) or nil
     first = whole_path and whole_path:match('^[%w_]+') or first
     local r = { recv = given or last, dot = colons and left and sep ~= '::' or nil }
-    if given == '' then
+    if given == '' or given == '@' then
       r.at = 'val' -- the pack knows it to be a value
     elseif left and sep == '::' and MODULE[first] and (not given or given == last) then
       r.at, r.path = 'imp', whole_path or ts.get_node_text(left, source) -- `super::name`

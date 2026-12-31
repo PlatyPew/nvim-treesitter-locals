@@ -86,7 +86,8 @@ end
 
 -- Owners. The members of one table have to end up with the same owner name (`recv`), however they
 -- are written: `{ x = 1 }` where the table is made, `M.x` through its name, `self.x` in a method,
--- `obj.x` in a constructor. nil means the default, '' a table without a name, `<name>@<byte>` an
+-- `obj.x` in a constructor. nil means the default, '' the table without a name
+-- that the file returns, '@' the others without one, `<name>@<byte>` an
 -- object known only there.
 local recv_of, made
 
@@ -406,7 +407,9 @@ function made(ctor, source)
   end
   local owner = var and recv_of(var, source)
   local top = stmt and not stmt:parent():parent()
-  return top and owner or class and class_owner(class, source) or owner or ''
+  local list = parent:type() == 'expression_list' and parent:parent()
+  local returned = list and list:type() == 'return_statement' and list:parent():type() == 'chunk'
+  return top and owner or class and class_owner(class, source) or owner or returned and '' or '@'
 end
 
 ---@type tsl.Pack
