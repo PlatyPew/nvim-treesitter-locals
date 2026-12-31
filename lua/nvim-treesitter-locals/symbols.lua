@@ -360,8 +360,8 @@ end
 --- What `find` finds in C and C++, where headers include each other in circles: one walk through all that
 --- `file` includes, instead of the rounds of `cached`. nil when a file on the way has the name from a
 --- `using`, or only out-of-line members of it: that depends on what others found.
----@param all? boolean|'named' go on behind the files that have the name, whatever has members of it; `static` in a header
----  counts, and with 'named' every use
+---@param all? boolean go on behind the files that have the name, whatever has members of it; `static` in a header
+---  counts
 ---@return tsl.Place[]?
 local function included(idx, file, name, all)
   local links = idx.links
@@ -381,7 +381,7 @@ local function included(idx, file, name, all)
           defined(idx, at, name)
           or all
             and vim.iter(index.at(idx, at, name)):any(function(sym)
-              return sym.vis == 'file' or all == 'named'
+              return sym.vis == 'file'
             end)
         )
       if has then
@@ -775,11 +775,13 @@ function Links:apart(loc)
       end
       idx.links.sources = sources
     end
-    local users = included(idx, file, self.name, 'named')
+    local by_path = idx.names[self.name] or {}
     self.memo[key] = not self.forward
       and not sources[vim.fs.basename(file)]
-      and users ~= nil
-      and #users == 0
+      and not spaces.includes(idx, file).using[self.name]
+      and not vim.iter(pairs(spaces.seen(idx, file))):any(function(path)
+        return path ~= file and by_path[path] ~= nil
+      end)
       and vim.iter(loc.sym.defs):all(function(def)
         return OWN[def.kind or loc.sym.kind]
       end)
@@ -1228,10 +1230,8 @@ end
 function Links:owner_places(group)
   local places = vim.list_extend({}, (entity(self.idx, group.file, group.owner)))
   if self.pack.merge_exports then -- reopened namespaces, the class of out-of-line methods
-    for _, import in ipairs(self.idx.files[group.file].imports) do
-      for path in pairs(not import.name and index.resolve(self.idx, group.file, import.path) or {}) do
-        vim.list_extend(places, (find(self.idx, path, group.owner)))
-      end
+    for _, path in ipairs(spaces.includes(self.idx, group.file)) do
+      vim.list_extend(places, (find(self.idx, path, group.owner)))
     end
   end
   return places
