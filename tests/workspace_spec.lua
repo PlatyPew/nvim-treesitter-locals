@@ -1371,6 +1371,12 @@ local IMPORTS = {
     "a.hpp:0:10",
   },
   {
+    "c: the type that a pointer to a function returns behind a macro is no function",
+    { ["a.c"] = "typedef long ms_t;\nAPI ms_t (*Get)(int *key) ATTR;\nAPI ms_t (*Now)(void);\nstatic ms_t last;\n" },
+    "a.c", 3, 7, "definition",
+    "a.c:0:13",
+  },
+  {
     "cpp: a class behind a macro on a line of its own has its members, all in their place",
     { ["a.cpp"] = "namespace a {\nBEGIN\n\n// a class\nclass Foo {\n public:\n  void go() { return; }\n int k;\n int n_ GUARDED_BY(k);\n void to() { n_++; }\n};\nEND\n}\n" },
     "a.cpp", 9, 13, "definition",

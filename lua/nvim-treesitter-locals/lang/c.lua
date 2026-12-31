@@ -205,6 +205,8 @@ local function rule(node, kind, source)
     return { ns = 'label', kind = 'label', scope = label_scope(owner) }
   elseif kind == 'macro' then
     return { scope = 'global' } -- `#define` ignores blocks
+  elseif kind == 'function' and node:parent():parent():type() == 'function_declarator' then
+    return false -- the type in `API type (*name)(int);`: no function returns one
   elseif TAGS[otype] then
     if #owner:field('body') == 0 then
       -- `struct S;` declares the tag unless `struct S { ... }` is in sight; `struct S s;` uses it
