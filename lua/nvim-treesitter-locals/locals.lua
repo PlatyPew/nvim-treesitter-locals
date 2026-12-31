@@ -533,7 +533,7 @@ function M.analyze(root, source, lang, part)
     local s = scope
     while s do
       local sym = visible(s.syms[key], pos)
-      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter' and lang ~= 'rust' or sym.kind == 'function')) then
+      if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter' and lang ~= 'rust' or sym.kind == 'function' or sym.kind == 'namespace' and sym.ns ~= 'mod')) then
         sym = nil
       end
       -- members of a 'member' scope (a Python class body) are not visible in nested scopes

@@ -2007,6 +2007,8 @@ describe('imports', function()
       ['a.cpp'] = '#include "a.hpp"\nA::A(int n) {}\nA::~A() {}\nA a(1);\n',
       ['d.hpp'] = '#include "a.hpp"\nclass D : A { int v; D(int v); D(); };\nnamespace n { int v; }\n',
       ['d.cpp'] = '#include "d.hpp"\nD::D(int v) : A(4), v(v) {}\nD::D() : D(1) {}\n',
+      ['e.hpp'] = 'struct E { struct In { int n; In(int); In(); }; };\n',
+      ['e.cpp'] = '#include "e.hpp"\nnamespace n {}\nE::In::In(int i) : n(i) {}\nE::In::In() : In(1) {}\n',
     })
     for _, case in ipairs({
       { 'a.hpp', 2, 2, 'definition', 'a.cpp:1:3' },
@@ -2025,12 +2027,16 @@ describe('imports', function()
       { 'd.cpp', 1, 14, 'definition', 'a.hpp:0:6' },
       { 'd.cpp', 1, 20, 'definition', 'd.hpp:1:18' },
       { 'd.cpp', 2, 9, 'definition', 'd.hpp:1:6' },
+      { 'e.cpp', 2, 19, 'definition', 'e.hpp:0:27' },
     }) do
       local file, row, col, op, expected = unpack(case)
       assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
     end
     local _, locs, skipped = await(symbols.rename, open('a.hpp'), { 2, 2 }, 'B')
     assert.equals('a.cpp:1:0 a.cpp:1:3 a.cpp:2:0 a.cpp:2:4 a.cpp:3:0 a.hpp:0:6 a.hpp:2:2 a.hpp:3:3 d.cpp:1:14 d.hpp:1:10 fwd.hpp:0:6', fmt(locs))
+    assert.equals(0, skipped)
+    _, locs, skipped = await(symbols.rename, open('e.hpp'), { 0, 18 }, 'B')
+    assert.equals('e.cpp:2:3 e.cpp:2:7 e.cpp:3:14 e.cpp:3:3 e.cpp:3:7 e.hpp:0:18 e.hpp:0:30 e.hpp:0:39', fmt(locs))
     assert.equals(0, skipped)
   end)
 

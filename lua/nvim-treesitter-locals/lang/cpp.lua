@@ -127,6 +127,20 @@ local function initializes_class(init, name, source)
   return false
 end
 
+--- What the class whose constructor has the initializer `init` stands in, if its name is `name`: the `A` of
+--- `A::B::B() : B(1) {}`.
+local function outside(init, name, source)
+  local node = init:parent():parent():field('declarator')[1]
+  node = node and node:field('declarator')[1]
+  while node and node:field('name')[1] do
+    node = node:field('name')[1]
+  end
+  if node and word(node, source) == name then
+    local _, class = qualified(node)
+    return class and select(2, qualified(class))
+  end
+end
+
 --- For the name `node` of a constructor or destructor (`A`, `~A`, `n::A::A`): `range`, `kind` and `decl`
 --- of a tsl.RefRule.
 local function constructor(node, source)
@@ -401,6 +415,10 @@ return vim.tbl_extend('force', c, {
       if class then
         return { member = false } -- so does the call of one
       elseif class == nil then
+        local outer = outside(parent, name, source)
+        if outer then
+          return { member = true, recv = word(outer, source) }
+        end
         return { member = false, ns = 'mod', fallback = true } -- a member or a class: no variable, parameter or function
       end
     end

@@ -930,9 +930,9 @@ function Links:resolve(loc)
   return 'doubt'
 end
 
---- Whether a symbol or definition is nothing that can stand before `::`.
-local function is_value(sym)
-  return sym.kind == 'function' or sym.kind == 'var'
+--- Whether a name is nothing that can stand before `::` in Rust or be called by a constructor in C++.
+local function is_value(kind, ns)
+  return kind == 'function' or kind == 'var' or kind == 'namespace' and ns ~= 'mod'
 end
 
 --- Whether `group` is a function or value where `loc` stands before `::` (Rust), or the other way round:
@@ -941,7 +941,7 @@ function Links:other_ns(loc, group)
   local ns = loc.occ.ns or loc.sym.ns
   return not loc.occ.imp and (not ns or ns == 'mod') and vim.iter(group.defs):all(function(def)
     if ns then
-      return is_value(def)
+      return is_value(def.kind, def.sym.ns)
     end
     return def.sym.ns == 'mod'
   end)
@@ -1323,7 +1323,7 @@ local function link(idx, from, from_lang, defs_only, overrides)
         return (pack.qualified or (s.vis == 'member') == member)
           and index.shared(s, path, lang)
           -- (in C++ a member may be a value in one owner and a field in another)
-          and (not occ.ns or not is_value(s) or s.vis == 'extern' or s.vis == 'member' and pack.merge_exports)
+          and (not occ.ns or not is_value(s.kind, s.ns) or s.vis == 'extern' or s.vis == 'member' and pack.merge_exports)
           and (same_ns(s.ns, sym.ns, lang == from_lang)
             -- Rust: `use` imports a name from every namespace
             or s.ns == 'macro' and sym.imports ~= nil or sym.ns == 'macro' and s.imports ~= nil
@@ -1421,7 +1421,7 @@ local function defs_at(idx, places, ns)
       for path, syms in index.each(idx, place.name) do
         if home(idx, path) == at then
           collect(out, path, nil, vim.tbl_filter(function(sym)
-            return (sym.vis == 'export' or sym.vis == 'member') and not (ns and is_value(sym))
+            return (sym.vis == 'export' or sym.vis == 'member') and not (ns and is_value(sym.kind, sym.ns))
           end, syms), function(occ)
             return occ.def and (not place.owner or occ.recv == place.owner)
           end)
