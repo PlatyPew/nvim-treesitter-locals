@@ -4225,7 +4225,7 @@ function M.type_definition(bufnr, pos, cb, known, all)
         for _, i in ipairs(at.imp and { at.imp } or sym.imports or {}) do
           vim.list_extend(out, follow(idx, src.file, i, nil, at.ns))
         end
-        for _, loc in ipairs(passed_on(idx, src.file, src.analysis, at)) do
+        for _, loc in ipairs(passed_on(idx, src.file, at, sym.name)) do
           vim.list_extend(out, follow(idx, loc.file, loc.occ.imp))
         end
       end

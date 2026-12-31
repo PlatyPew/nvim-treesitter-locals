@@ -2807,11 +2807,11 @@ describe('imports', function()
       ['use(|p'] = 'm.ts:0:17', [', |ps'] = 'm.ts:0:17', [', |n,'] = 'm.ts:1:13', [', |k,'] = '', [', |pets'] = '', ['this.|user'] = 'm.ts:1:13', ['this.|any'] = '',
       ['n.|pets'] = 'm.ts:0:17', ['p.|owner'] = 'm.ts:1:13', [' |f(1'] = 'm.ts:1:13', ['this.|go'] = 'm.ts:1:13', ['; |r;'] = '', ['{ |q }'] = 'm.ts:1:13' } },
     zig = { { ['Timer.zig'] = 'const Self = @This();\nat: u64,\npub fn init() Self { return .{ .at = 0 }; }\n',
-      ['m.zig'] = 'pub const User = struct {\n  pet: ?*const Pet,\n  pub fn init() !*User { return error.No; }\n};\npub const Pet = struct { a: u8 };\nconst N = 3;\n',
-      ['a.zig'] = 'const m = @import("m.zig");\nconst Timer = @import("Timer.zig");\nconst User = m.User;\nfn f(us: []const User, t: *Timer, p: m.Pet, n: u8) !User {\n'
-        .. '  const a = try User.init();\n  var b = m.Pet{ .a = 1 };\n  const c = make();\n  g(us, t, p, n, a, b, c, a.pet);\n  return f();\n}\n' }, 'a.zig', {
+      ['m.zig'] = 'pub const User = struct {\n  pet: ?*const Pet,\n  pub fn init() !*User { return error.No; }\n};\npub const Pet = struct { a: u8 };\npub const Clock = @import("Timer.zig");\nconst N = 3;\n',
+      ['a.zig'] = 'const m = @import("m.zig");\nconst Timer = @import("Timer.zig");\nconst User = m.User;\nfn f(us: []const User, t: *Timer, p: m.Pet, n: u8, k: *m.Clock) !User {\n'
+        .. '  const a = try User.init();\n  var b = m.Pet{ .a = 1 };\n  const c = make();\n  g(us, t, p, n, a, b, c, a.pet, k);\n  return f();\n}\n' }, 'a.zig', {
       ['g(|us'] = 'm.zig:0:10', [', |t,'] = 'Timer.zig:0:0', [', |p,'] = 'm.zig:4:10', [', |n,'] = '', [', |a,'] = 'm.zig:0:10', [', |b,'] = 'm.zig:4:10', [', |c,'] = '',
-      ['a.|pet'] = 'm.zig:4:10', ['return |f'] = 'm.zig:0:10' } },
+      ['a.|pet'] = 'm.zig:4:10', [', |k)'] = 'Timer.zig:0:0', ['return |f'] = 'm.zig:0:10' } },
   }) do
     it(lang .. ': goes to the type the code names, and nowhere without one', function()
       local files, file, expected = unpack(case)
