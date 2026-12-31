@@ -351,6 +351,7 @@ return {
       or btype == 'for_expression'
     if
       ptype == 'tuple_struct_pattern' and is_field(node, 'type')
+      or ptype == 'match_pattern' and is_field(node, 'condition') -- `_ if ok => 1`
       or kind == 'var' and (ptype == 'scoped_identifier' or CONST_PATTERN[ptype] and not irrefutable and name:find('^%u'))
     then
       return false -- `Some(x)`, `if let a::B = x`, `(None, x)`: the queries take these for bindings

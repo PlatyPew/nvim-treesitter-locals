@@ -146,6 +146,7 @@ local CASES = {
   { "javascript", "name exported after its declaration is an export", "function foo() {}\nconst bar = 1, baz = 2;\nexport { foo };\nexport default bar;\n", 0, 9, "export 0:9 | 2:9" },
   { "javascript", "var nested several blocks deep binds at its function and merges with the parameter", "function f(a) {\n  try { if (a) { var deep = 1; var a = 2; } } catch {}\n  return deep + a;\n}\n", 2, 16, "local 0:11 1:35 | 1:12 2:16" },
   { "typescript", "constructor parameter property is also visible by bare name", "class A {\n  constructor(private svc: S) { svc.init(); }\n  m() { return this.svc; }\n}\n", 1, 32, "member 1:22 | 1:32 2:20" },
+  { "rust", "bare condition of a match arm behind `_` binds nothing", "fn f(o: E, ok: bool) {\n  match o { _ if ok => 1, x if ok => x }\n}\n", 1, 17, "local 0:11 | 1:17 1:31" },
   { "rust", "iterable of `for x in x` is the outer x, not the loop variable", "fn f(x: Vec<i32>) { for x in x { x; } }\n", 0, 5, "local 0:5 | 0:29" },
   { "rust", "alternatives of an or-pattern in a plain let are one symbol", "fn n(e: E) { let (E::A(x) | E::B(x)) = e; x; }\n", 0, 42, "local 0:23 0:33 | 0:42" },
   { "rust", "a name in the format string of a macro is a use of the variable, unless it is escaped or an argument", 'fn f(a: u8, é: u8) {\n  std::println!("é{a}{{a}} {0:>a$.a$} \\u{a} {a:?}\\\n    {a }", a);\n  println!("{a}", a = a);\n  vec![write!(w, r#"{a}\\{a:x}"#, "{a}")];\n  other!("{a}");\n  info!(a = a, "{a}");\n}\n', 0, 5, "local 0:5 | 1:20 1:32 1:35 1:46 2:5 2:11 3:22 4:21 4:25 6:12 6:17" },
