@@ -1127,8 +1127,6 @@ local function passed_in(idx, place, name)
   return {}
 end
 
-local STD = langs.set('std core alloc') -- the crates that come with Rust
-
 --- A member reached through something.
 function Links:reached(loc, add, found, import_id)
   local idx, file, occ, recv = self.idx, loc.file, loc.occ, loc.recv
@@ -1155,7 +1153,7 @@ function Links:reached(loc, add, found, import_id)
     local places, ext = locate(idx, file, i)
     local first = ext and occ.at == 'free' and idx.files[file].imports[i].path:match('^[%w_]+')
     -- (what a path in Rust starts with may come from `use super::*`)
-    if ext and (not first or STD[first] or not self:named(first) or not vim.iter(idx.files[file].imports):any(function(import)
+    if ext and (not first or index.STD[first] or not self:named(first) or not vim.iter(idx.files[file].imports):any(function(import)
       return not import.name
     end)) then
       return 'none', import_id(i, recv or '')
