@@ -40,6 +40,7 @@ local M = {}
 
 M.behind = false -- all of a buffer was analyzed since completion last looked at its entry in the index
 local whole ---@type tsl.Whole?
+local typed ---@type tsl.Whole? the last one of a text in which a call was closed: it stays that while arguments are typed
 local params ---@type vim.treesitter.Query?
 
 -- Top-level nodes worth it. What is typed in others (a type, a table) can change what the rest means in more
@@ -404,8 +405,8 @@ function M.analyze(bufnr, root, text, lang, row, col)
       end
     end
   end
-  local typed = lang == 'python' and analysis:at(row, col)
-  if typed and typed.def and typed.sym.kind == 'parameter' and rest.names[typed.sym.name] then
+  local occ = lang == 'python' and analysis:at(row, col)
+  if occ and occ.def and occ.sym.kind == 'parameter' and rest.names[occ.sym.name] then
     return nil -- `f(name=1)` elsewhere is a use of the parameter
   end
 
@@ -477,8 +478,9 @@ local function unclosed(root, row, last)
     for child in node:iter_children() do
       if child:start() > last then
         break -- the rest of the file may be in there
+      elseif child:has_error() or child:end_() > last or not child:named() then -- else all in it are closed
+        visit(child)
       end
-      visit(child)
     end
   end
   vim.iter(nodes):each(visit)
@@ -541,6 +543,9 @@ function M.get(bufnr, name, from, pos)
   end
   local lang = parser:lang()
   local text, root, changed = closed(bufnr, parser:trees()[1], lang, from, pos)
+  if changed and typed and typed.bufnr == bufnr and typed.text == text and typed.analysis.lang == lang then
+    return typed.analysis
+  end
   local analysis = M.analyze(bufnr, root, text, lang, name[1], name[2])
   if not analysis then
     if changed then
@@ -555,6 +560,7 @@ function M.get(bufnr, name, from, pos)
   end
   if analysis then
     analysis.typed = true
+    typed = changed and { bufnr = bufnr, root = root, text = text, analysis = analysis } or typed
   end
   return analysis
 end

@@ -1738,6 +1738,28 @@ describe('workspace', function()
     assert.equals(2, full) -- one for each of the functions that were typed in
   end)
 
+  it('analyzes nothing more for the signature with each letter of the arguments, also next to completion', function()
+    local locals, analyze, runs = require('nvim-treesitter-locals.locals'), nil, {}
+    local buf = open('typed.py')
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'class All:', '    def m(self, one, two): pass', '    def go(self):', '', '    def last(self): pass' })
+    analyze = locals.analyze
+    locals.analyze = function(...)
+      runs[#runs] = runs[#runs] + 1
+      return analyze(...)
+    end
+    for _, text in ipairs({ 'self.m(', 'self.m(o', 'self.m(one,', 'self.m(one, t' }) do
+      vim.api.nvim_buf_set_lines(buf, 3, 4, false, { '        ' .. text })
+      runs[#runs + 1] = 0
+      await(require('nvim-treesitter-locals.completion').complete, buf, { 3, 8 + #text })
+      runs[#runs + 1] = 0
+      local sig = await(require('nvim-treesitter-locals.signature').signature, buf, { 3, 8 + #text })
+      assert.equals('def m(self, one, two)', sig and sig.label)
+    end
+    locals.analyze = analyze
+    vim.api.nvim_buf_delete(buf, { force = true })
+    assert.same({ 0, 0, 0 }, { runs[4], runs[6], runs[8] })
+  end)
+
   it('shows the signature of a closed call in a list without the comma behind it', function()
     local buf = open('open.ts')
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
