@@ -91,7 +91,7 @@ end
 
 --- Whether `path` names no item, only modules relative to this one: `crate`, `self`, `super::super`.
 local function only_keywords(path)
-  return path ~= '' and not path:gsub('%w+', { crate = '', self = '', super = '' }):find('[^:%s]')
+  return path:find('%w') ~= nil and not path:gsub('%w+', { crate = '', self = '', super = '' }):find('[^:%s]')
 end
 
 --- Modules have their own namespace: the start of a path is a module before anything else of that
@@ -547,8 +547,8 @@ return {
       if is_field(node, 'name') then
         local path = parent:field('path')[1]
         path = path and text(path, source) or ''
-        if parent:parent():type() == 'macro_invocation' and only_keywords(path) then
-          return { ns = 'macro' } -- `crate::m!()`
+        if parent:parent():type() == 'macro_invocation' then -- `crate::m!()`, `other_crate::m!()`
+          return only_keywords(path) and { ns = 'macro' } or { ns = 'macro', member = true, recv = path:match('[%w_]+$') }
         end
         return in_path(node, source, relative(node, path, source) or { member = true, recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$') })
       end
@@ -589,6 +589,7 @@ return {
         end
         local rule = relative(node, path, source)
           or { member = true, recv = recv and text(recv, source) == 'Self' and self_type(node, source) or nil }
+        rule.ns = after == '!' and 'macro' or nil
         local beyond = after == '::' and next:next_sibling()
         if beyond and beyond:type() ~= '<' then -- (`L::go::<u8>()`)
           rule.ns, rule.fallback = 'mod', not rule.member or not name:find('^%l')

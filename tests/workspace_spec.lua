@@ -819,6 +819,21 @@ local IMPORTS = {
     "a.rs:0:11 a.rs:2:41 a.rs:2:54 a.rs:3:44 b.rs:1:19",
   },
   {
+    "rust: a macro is reached by the name of its crate, or an import from there, and is not the one of `std`",
+    {
+      ["my-lib/Cargo.toml"] = '[package]\nname = "my-lib"\n',
+      ["my-lib/src/lib.rs"] = "#[macro_use]\nmod macros;\nmod use_it;\n",
+      ["my-lib/src/macros.rs"] = "#[macro_export]\nmacro_rules! pin { () => {} }\n",
+      ["my-lib/src/use_it.rs"] = "use ext::*;\nfn f() { pin!(); }\n",
+      ["app/Cargo.toml"] = '[package]\nname = "app"\n',
+      ["app/src/main.rs"] = "mod b;\nmod c;\nfn f() { my_lib::pin!(); m!(my_lib::pin!(), std::pin::pin!()); std::pin::pin!(); ext::pin!(); }\n",
+      ["app/src/b.rs"] = "use ext::*;\nuse my_lib::pin;\nfn f() { pin!(); }\n",
+      ["app/src/c.rs"] = "use std::pin::pin;\nfn f() { pin!(); }\n",
+    },
+    "my-lib/src/macros.rs", 1, 13, "rename",
+    "b.rs:1:12 b.rs:2:9 macros.rs:1:13 main.rs:2:17 main.rs:2:36 use_it.rs:1:9",
+  },
+  {
     "rust: a macro call around items is still a use of the macro",
     { ["a.rs"] = "macro_rules! cfg_a { () => {} }\ncfg_a! {\n  fn f() {}\n}\nmod m { cfg_a! { fn g() {} } }\n" },
     "a.rs", 0, 13, "references",

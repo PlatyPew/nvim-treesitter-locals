@@ -371,6 +371,16 @@ local function included(idx, file, name, all)
   return places
 end
 
+--- The files that the crate which `file` is a module of starts with (Rust): none for one of its tests or examples.
+---@return table<string, true>
+local function in_crate(idx, file)
+  local out = {}
+  for root in pairs((index.resolve(idx, file, 'crate'))) do
+    out[root] = vim.startswith(file, vim.fs.dirname(root) .. '/') or nil
+  end
+  return out
+end
+
 --- Where the module `file` has the name `name` from: itself, or what it imports and exports again.
 ---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[]
 local find
@@ -396,6 +406,15 @@ find = cached('find', function(idx, file, name)
           -- the `local M` of another module is not this one
           places[#places + 1] = (not place.loose or pack_of(idx, file).merge_exports) and place or nil
         end
+      end
+    end
+  end
+  if #places == 0 and idx.files[file].lang == 'rust' then -- `#[macro_export]` puts a macro in the root of its crate
+    for path, syms in index.each(idx, name) do
+      if vim.iter(syms):any(function(sym)
+        return sym.ns == 'macro' and sym.vis == 'export'
+      end) and in_crate(idx, path)[file] then
+        places[#places + 1] = { file = path, name = name }
       end
     end
   end
@@ -1438,6 +1457,16 @@ function Links:free(loc)
     end
   end
   local found, unknown = {}, false
+  local macro = loc.sym.ns == 'macro' and idx.files[loc.file].lang == 'rust'
+  for i, import in ipairs(macro and idx.files[loc.file].imports or {}) do
+    if import.name == self.name then
+      for _, place in ipairs((locate(idx, loc.file, i))) do
+        found[self:at(place) or 0] = true
+      end
+      found[0] = nil
+      return next(found) and 'bound' or 'weak', found -- (weak: `use std::pin;` is not the macro)
+    end
+  end
   local shared = self.groups['\1']
   if shared and next(self.groups, next(self.groups)) == nil and not shared.module then -- C: whatever leads there
     return 'bound', { [root_of(shared)] = true }
@@ -1485,6 +1514,8 @@ function Links:free(loc)
   for _, group in pairs(self.groups) do
     if not group.member and has_globals(pack) and not group.module and not (group.apart and loc.sym.ns ~= 'tag') then
       found[root_of(group)], count = true, count + 1
+      -- a macro of the same crate comes before what `use ext::*` may bring in
+      unknown = unknown and not (macro and in_crate(idx, group.file)[next(in_crate(idx, loc.file)) or ''])
     elseif group.member and occ.self or group.member and pack.merge_exports then
       members = members or occ.self ~= nil or is_namespace(idx, group.file, group.owner or '')
     end
