@@ -227,6 +227,14 @@ local IMPORTS = {
     "item.lua:3:14 item.lua:4:5",
   },
   {
+    "lua: a method that strings have, on something of unknown type, is not the function of the project",
+    {
+      ["m.lua"] = "local M = {}\nfunction M.format(s, x) return s:format(1), x.format(1) end\nreturn M\n",
+    },
+    "m.lua", 1, 11, "rename",
+    "m.lua:1:11 m.lua:1:46",
+  },
+  {
     "lua: a table reached through a field that is called like a required module keeps its methods",
     {
       ["a.lua"] = "local config = require('conf')\nlocal git = require('git')\nprint(config.title, git.config.get('x'))\n",

@@ -1181,6 +1181,13 @@ function Links:candidates(loc, how)
   return out, count, unlikely
 end
 
+--- Keep the lines of the file of `loc`.
+function Links:read_file(loc)
+  if self.read ~= loc.file then
+    self.read, self.lines = loc.file, M.read_lines(loc.file, loc.bufnr, 0, 1e7)
+  end
+end
+
 --- Whether `loc`, a member of something of unknown type, is most likely a method that comes with the language.
 ---@param loc tsl.Location
 ---@return boolean
@@ -1191,6 +1198,9 @@ function Links:builtin(loc)
     return false
   elseif kind == 'field' then
     return true
+  elseif pack.colon_methods then
+    self:read_file(loc)
+    return (self.lines[loc.row + 1] or ''):sub(loc.col, loc.col) == ':'
   elseif self.methods == nil then
     self.methods = vim.iter(pairs(self.groups)):any(function(_, group)
       return group.member and vim.iter(group.defs):any(function(def)
@@ -1199,8 +1209,8 @@ function Links:builtin(loc)
     end)
   end
   -- when the project has it as a field only, like `title`, `x.title` is that field and `x.title()` is not
-  if not self.methods and self.read ~= loc.file then
-    self.read, self.lines = loc.file, M.read_lines(loc.file, loc.bufnr, 0, 1e7)
+  if not self.methods then
+    self:read_file(loc)
   end
   return self.methods or (self.lines[loc.row + 1] or ''):find('^%s*%(', loc.end_col + 1) ~= nil
 end

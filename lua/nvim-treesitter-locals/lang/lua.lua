@@ -471,6 +471,9 @@ return {
   -- the values of a `for` header are evaluated outside of its variables' scope
   ordered = { variable_declaration = true, for_generic_clause = true, for_numeric_clause = true },
   ordered_root = true,
+  -- of strings and files, which are called with a `:`
+  colon_methods = true,
+  builtin_methods = langs.set('byte find format gmatch gsub len lower match rep reverse sub upper close flush lines read seek setvbuf write'),
   keywords = 'and break do else elseif end false for function goto if in local nil not or repeat return then true until while',
 
   def = function(node, kind, name, source)
