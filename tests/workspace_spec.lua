@@ -3682,6 +3682,16 @@ describe('imports', function()
     end
   end)
 
+  it('reads no file for each of many fields that may be meant', function()
+    local files = { ['u.lua'] = 'local function f(x) x.get() end\n' }
+    for i = 1, 11 do
+      files[('m%d.lua'):format(i)] = 'local function get() end\nreturn { get = get }\n'
+    end
+    project(files)
+    local locs = await(symbols.definition, open('u.lua'), { 0, 22 })
+    assert.same({ 11, 1 }, { #locs, locs[1].row })
+  end)
+
   it('goes to the Java constructor that takes as many arguments', function()
     project({
       ['p/D.java'] = 'package p;\npublic class D {\n  D() { this(1); }\n  D(int a) {}\n  D(int a, int b, int... c) {}\n  static D mk() { return new D(1); }\n}\n',

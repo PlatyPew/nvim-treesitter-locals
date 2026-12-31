@@ -2688,7 +2688,7 @@ function M.definition(bufnr, pos, cb, class, all, known)
     local sources = {}
     for _, loc in ipairs(idx and defs or {}) do
       vim.list_extend(sources, vim.tbl_map(function(source)
-        return set_to(idx, source) or source
+        return #defs <= 10 and set_to(idx, source) or source -- (it reads the whole file)
       end, (select(3, source_of(idx, loc)))))
       local on = not pos.name and occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col
       local bodies = on and body_of(idx, loc, file) or {}
