@@ -4412,6 +4412,11 @@ describe('imports', function()
     assert.equals('a.py:4:6', fmt(select(2, await(symbols.rename, buf, { 4, 6 }, 'item'))))
   end)
 
+  it('refuses to rename the macro of another crate as the one of its name in the project (Rust)', function()
+    project({ ['src/lib.rs'] = '#[macro_export]\nmacro_rules! join { () => {} }\n', ['tests/a.rs'] = 'use futures::join;\nfn f() { join!() }\n' })
+    assert.matches('It is not certain', (await(symbols.rename, open('tests/a.rs'), { 1, 9 }, 'zz')))
+  end)
+
   it('refuses to rename the function of a type that is only one of that name (Rust)', function()
     project({
       ['src/lib.rs'] = 'mod b;\nmod c;\n',

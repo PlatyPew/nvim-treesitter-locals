@@ -1537,7 +1537,7 @@ function Links:free(loc)
         found[self:at(place) or 0] = true
       end
       found[0] = nil
-      return next(found) and 'bound' or 'weak', found -- (weak: `use std::pin;` is not the macro)
+      return next(found) and 'bound' or 'doubt', found -- (`use std::pin;` is not the macro)
     end
   end
   local shared = self.groups['\1']
