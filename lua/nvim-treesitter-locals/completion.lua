@@ -321,7 +321,8 @@ function M.complete(bufnr, pos, cb, dropped)
   local struct = body and pack.literal(body, source)
 
   local function add(label, kind, sort, detail, occ)
-    if not seen[label] and vim.startswith(label, prefix) and not langs.is_operator(label) then
+    local new = sep and group == 'ecma' and label == 'constructor' -- (nobody writes `a.constructor(`)
+    if not seen[label] and not new and vim.startswith(label, prefix) and not langs.is_operator(label) then
       seen[label] = true
       items[#items + 1] = { label = label, kind = kind, sort = sort, detail = detail, at = occ and { occ.row, occ.col } }
     end
@@ -682,6 +683,9 @@ function M.complete(bufnr, pos, cb, dropped)
     if owner then
       members_of(idx, owner)
       lineage(idx, owner, 1)
+      if group == 'ecma' and idx and not select(2, places_of(idx, owner)) then
+        return
+      end
     elseif not SELF[recv] then
       -- what the pack makes of the receiver can say more than its text: the type of a variable
       local occ = analysis:at(row, start)

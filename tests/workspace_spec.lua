@@ -2861,6 +2861,13 @@ describe('workspace', function()
     assert.equals('count', offered('cd.cpp', '#include "cd.hpp"\nint Conf::count = 0;\nint Other::coup = 0;\nvoid Conf::make() { cou| }\n'))
   end)
 
+  it('completes after `this` only what the class has when all its bases are known', function()
+    local class = 'class A%s { list: { inner: number }[] = []; constructor() {} own() { this.%s| } }\nclass B { other() {} }\n'
+    assert.equals('list own', offered('this.ts', class:format('', '')))
+    assert.equals('', offered('this.ts', class:format('', 'ot')))
+    assert.equals('other', offered('this.ts', class:format(' extends Out', 'ot')))
+  end)
+
   it('completes after `super` what the base class got from its own bases', function()
     local js = '%sclass Mid extends Top { own() {} }\nclass Low extends Mid {\n  low() {\n    super.|\n  }\n}\nclass Other { other() {} }\n'
     local top = 'class Top { greet() {} hello() {} }\n'

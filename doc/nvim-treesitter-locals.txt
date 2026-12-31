@@ -579,6 +579,8 @@ leaves them alone and tells you how many.
   When a class is based on one outside of the project, implements `Deref`
   (Rust) or has macros in it that the parser cannot read (C, C++), its own
   members come first and the others follow.
+  After `this.` in a class (JavaScript, TypeScript) it offers only what the
+  class and those it is based on have, if they are all in the project.
   In `from a import` and `import { } from './a'` (Python, JavaScript,
   TypeScript) it offers what that module exports, or for a package outside of
   the project the names your file already uses. Behind `as` in it are the names
