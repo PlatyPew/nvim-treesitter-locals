@@ -61,14 +61,6 @@ local function literal_type(body, source, path)
   return recv
 end
 
---- Name a `.` member is reached through. `.` never reaches a module, but variables and fields are
---- often named like one, so only a type name counts (a unit struct, `A.go()`): anything else
---- becomes '', which no owner or import is called.
-local function dot_receiver(value, source)
-  local name = value and text(value, source) or ''
-  return name:find('^%u%f[%U][%w_]*$') and name or ''
-end
-
 --- Rule for a name directly under `path`, when that is made of `self` and `super` only: an item of
 --- an inline module around `node`, or of the file. nil when the path leaves the file or may do so
 --- (`crate`, more `super` than inline modules) and for every other path.
@@ -189,11 +181,21 @@ local function opens_block(at, source)
   return false
 end
 
---- Rule for the name behind a `.`: a method when it is called (`x.f()`), else a field, which may have the name of a method.
+--- Rule for the name `node` behind `value` and a `.`: a method when it is called (`x.f()`), else a field, which may
+--- have the name of a method. `.` never reaches a module, but variables and fields are often named like one, so
+--- only a type name counts (a unit struct, `A.go()`), and `self`: with anything else `recv` is '', which no owner
+--- or import is called.
+---@param node TSNode
 ---@param called boolean
----@param recv string?
+---@param value TSNode? nil in a broken macro call
+---@param source integer|string
 ---@return tsl.RefRule
-local function dot_member(called, recv)
+local function dot_member(node, called, value, source)
+  local recv = value and value:type() == 'self' and self_type(node, source)
+  if not recv then
+    local name = value and text(value, source) or ''
+    recv = name:find('^%u%f[%U][%w_]*$') and name or ''
+  end
   return { member = true, recv = recv, ns = not called and 'field' or nil }
 end
 
@@ -654,10 +656,7 @@ return {
       local around = parent:parent()
       local called = around:type() == 'call_expression' and is_field(parent, 'function')
         or around:type() == 'generic_function'
-      return dot_member(
-        called,
-        value:type() == 'self' and self_type(node, source) or dot_receiver(value, source)
-      )
+      return dot_member(node, called, value, source)
     elseif ptype == 'field_initializer' and is_field(node, 'field') then
       return { member = true, recv = literal_type(parent:parent():parent(), source), ns = 'field' }
     elseif ptype == 'shorthand_field_initializer' then
@@ -677,12 +676,8 @@ return {
       local sep, after = prev and prev:type(), next and next:type()
       if sep == '.' then
         -- `println!("{}", v.len())`
-        local recv = prev:prev_sibling()
         local called = after == 'token_tree' and next:child(0):type() == '(' or after == '::'
-        return dot_member(
-          called,
-          recv and recv:type() == 'self' and self_type(node, source) or dot_receiver(recv, source)
-        )
+        return dot_member(node, called, prev:prev_sibling(), source)
       elseif sep == '::' then
         local recv, path = prev:prev_sibling(), ''
         while prev and (prev:type() == '::' or only_keywords(text(prev, source))) do
