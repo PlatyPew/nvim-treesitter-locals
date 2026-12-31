@@ -512,6 +512,25 @@ local IMPORTS = {
     "a.ts:0:9 a.ts:1:0 b.ts:0:15 b.ts:0:9 b.ts:1:0 m.ts:0:6 m.ts:1:14 m.ts:1:9",
   },
   {
+    "javascript: a key called `default` inside of a module is not its default export",
+    {
+      ["vue.js"] = "const size = 1;\nexport default {\n  props: { size: { default: 1 } },\n}\n",
+      ["use.js"] = "import Comp from './vue';\nComp;\n",
+    },
+    "use.js", 1, 0, "definition",
+    "vue.js:1:0",
+  },
+  {
+    "javascript: a key called `default` inside of a CommonJS module is not what it exports",
+    {
+      ["m.js"] = "\nmodule.exports = function make() { return input({ default: '' }) }\n",
+      ["re.js"] = "export { default as make } from './m';\n",
+      ["use.js"] = "import { make } from './re';\nmake();\n",
+    },
+    "use.js", 1, 0, "references",
+    "re.js:0:20 use.js:0:9 use.js:1:0",
+  },
+  {
     "typescript: a name a module does not have is not its default export",
     {
       ["m.ts"] = "const a = 1;\nexport default a;\nexport { gone } from './gen';\n",

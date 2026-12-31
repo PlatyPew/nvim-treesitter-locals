@@ -179,6 +179,11 @@ local function home(idx, file)
   return pack_of(idx, file).dir_package and vim.fs.dirname(file) .. '/' or file
 end
 
+--- Whether `name` is the default export of a script, which no key `default` of an object in it is.
+local function is_default(idx, file, name)
+  return name == 'default' and langs.group(idx.files[file].lang) == 'ecma'
+end
+
 --- The symbol that defines `name` at the top level of (the home of) `file`, or as a member there.
 ---@return tsl.Symbol?, string? path
 local function defined(idx, file, name)
@@ -194,7 +199,7 @@ local function defined(idx, file, name)
     for _, sym in ipairs(syms) do
       if #sym.defs > 0 and sym.vis == 'export' and not sym.defs[1].imp then
         return sym, path
-      elseif #sym.defs > 0 and sym.vis == 'member' then
+      elseif #sym.defs > 0 and sym.vis == 'member' and not is_default(idx, file, name) then
         member, member_path = sym, path
       end
     end
@@ -1530,10 +1535,11 @@ local function defs_at(idx, places, ns)
   for _, place in ipairs(vim.list_extend(named, places)) do
     if place.name then
       local at = home(idx, place.file)
+      local top = is_default(idx, place.file, place.name)
       for path, syms in index.each(idx, place.name) do
         if home(idx, path) == at then
           collect(out, path, nil, vim.tbl_filter(function(sym)
-            return (sym.vis == 'export' or sym.vis == 'member') and not (ns and is_value(sym.kind, sym.ns))
+            return (sym.vis == 'export' or sym.vis == 'member' and not top) and not (ns and is_value(sym.kind, sym.ns))
           end, syms), function(occ)
             return occ.def and (not place.owner or occ.recv == place.owner)
           end)
