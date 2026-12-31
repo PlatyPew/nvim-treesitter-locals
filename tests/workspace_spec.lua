@@ -294,6 +294,15 @@ local IMPORTS = {
     "g.cpp:1:12 g.hpp:2:6",
   },
   {
+    "cpp: a prototype behind a macro is no member of the qualified type it gives",
+    {
+      ["g.hpp"] = "namespace geo {\nCONST std::chrono::nanoseconds convert(int d);\n}\n",
+      ["g.cpp"] = "#include \"g.hpp\"\nnamespace geo {\nstd::chrono::nanoseconds convert(int d) { return f(d); }\n}\n",
+    },
+    "g.cpp", 2, 25, "references",
+    "g.cpp:2:25 g.hpp:1:31",
+  },
+  {
     "python: from-import picks one of two same-named top-level functions",
     {
       ["x.py"] = "def get():\n    pass\n",

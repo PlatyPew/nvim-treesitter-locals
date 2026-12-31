@@ -291,6 +291,14 @@ return vim.tbl_extend('force', c, {
     end
     local at
     at, kind = c.declared(node, kind, source) -- nil: in an error or a macro, unless `misparsed`
+    local apart = false
+    if ptype == 'qualified_identifier' and node:prev_sibling() and node:prev_sibling():missing() then
+      -- `MACRO n::type f();`: the parser puts a `::` before the name
+      at, kind, apart = whole(parent), 'function', true
+      if at:parent():type() ~= 'function_declarator' then
+        return false
+      end
+    end
     local owner = at and c.declaration(at)
     if ptype == 'init_declarator' and kind == 'var' then -- `void f(T *a, void (*g)(T *a));`, to the parser an object
       local vtype = owner and owner:field('type')[1]
@@ -305,7 +313,7 @@ return vim.tbl_extend('force', c, {
       if right then -- the `a` of `namespace a::b::c {}` is declared like any other name
         return { member = true, recv = word(left, source) }
       end
-    elseif ptype == 'qualified_identifier' then
+    elseif ptype == 'qualified_identifier' and not apart then
       local recv = word(parent:field('scope')[1], source)
       local top = whole(parent)
       local holder = top:parent()
