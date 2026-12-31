@@ -272,6 +272,16 @@ local IMPORTS = {
     "t.lua:0:7 ui.lua:1:11",
   },
   {
+    "lua: a member of a global that is set to a module is the one of that module",
+    {
+      ["lib/util.lua"] = "local M = setmetatable({}, {})\nfunction M.load() end\nreturn M\n",
+      ["init.lua"] = "_G.App = require('lib.util')\nreturn { pick = 1, load = 2 }\n",
+      ["u.lua"] = "App.load()\n",
+    },
+    "u.lua", 0, 4, "definition",
+    "util.lua:1:11",
+  },
+  {
     "lua: a member of the tables that a global of the host or the language has is no function of the project",
     {
       ["util/diagnostic.lua"] = "local M = {}\nfunction M.disable() end\nfunction M.concat() M.disable() end\nreturn M\n",

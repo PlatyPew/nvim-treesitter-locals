@@ -498,6 +498,23 @@ local globals = cached('globals', function(idx, lang, name)
   return out
 end)
 
+--- The modules that a global of Lua is set to: `_G.App = require('app')`.
+-- ponytail: read from the text, when it is all on one line
+---@type fun(idx: tsl.Index, name: string, _: string): tsl.Place[]
+local required = cached('required', function(idx, name)
+  local out = {}
+  for _, place in ipairs((globals(idx, 'lua', name))) do
+    for _, def in ipairs(defined(idx, place.file, name).defs) do
+      local line = M.read_lines(place.file, nil, def.row, def.row)[1] or ''
+      local path = line:sub(def.end_col + 1):match('^%s*=%s*require%s*%(?%s*["\']([^"\']+)["\']%s*%)?%s*$')
+      for module in pairs(path and index.resolve(idx, place.file, path) or {}) do
+        out[#out + 1] = { file = module }
+      end
+    end
+  end
+  return out
+end)
+
 --- What a class, table or module called `name` is in `file`, as seen from its top level.
 ---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[], boolean? external
 local entity
@@ -1674,6 +1691,9 @@ function Links:reached(loc, add, found, import_id)
       if not (path and occ.deep and is_top(idx, place)) then -- a global `fn` is not `vim.fn`
         lead(place)
       end
+    end
+    for _, place in ipairs(path and not occ.deep and required(idx, path, '') or {}) do
+      lead(place)
     end
     -- `other_crate::name` without a `use`
     for path in pairs(not sure and idx.files[file].lang == 'rust' and index.resolve(idx, file, recv) or {}) do
