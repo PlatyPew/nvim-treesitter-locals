@@ -3058,6 +3058,8 @@ describe('imports', function()
     project({ ['a.rs'] = 'struct A;\nimpl A { fn me(&self) -> &A { self } }\n' })
     assert.equals('No symbol under the cursor', (await(symbols.rename, open('a.rs'), { 1, 16 }, 'zz')))
     assert.is_nil(symbols.prepare_rename(open('a.rs'), { 1, 16 }))
+    project({ ['a.js'] = 'function f() { const package = 1; return package }\n' }) -- reserved in strict code only
+    assert.equals('a.js:0:21 a.js:0:41', fmt(select(2, await(symbols.rename, open('a.js'), { 0, 21 }, 'zz'))))
   end)
 
   it('leaves the keyword arguments of a constructor when it renames an attribute (Python)', function()

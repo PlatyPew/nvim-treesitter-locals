@@ -2209,7 +2209,7 @@ end
 ---@param sym tsl.Symbol
 ---@param lang string
 local function is_fixed(sym, lang)
-  return langs.is_operator(sym.name) or sym.vis == 'local' and langs.is_keyword(langs.get(lang), sym.name)
+  return langs.is_operator(sym.name) or lang == 'rust' and sym.vis == 'local' and sym.name == 'self'
 end
 
 --- The name under `pos`, if it is something rename can handle.
