@@ -865,6 +865,15 @@ local IMPORTS = {
     "",
   },
   {
+    "rust: the bare name of an associated type is that of the type outside",
+    {
+      ["a.rs"] = "pub trait Input {}\ntrait T { type Input: Input; }\nstruct Error;\nimpl T for u8 { type Error = Error; fn f() -> Error {} }\n",
+      ["b.rs"] = "use crate::a::Input;\n",
+    },
+    "b.rs", 0, 14, "references",
+    "a.rs:0:10 a.rs:1:22 b.rs:0:14",
+  },
+  {
     "rust: a macro call around items is still a use of the macro",
     { ["a.rs"] = "macro_rules! cfg_a { () => {} }\ncfg_a! {\n  fn f() {}\n}\nmod m { cfg_a! { fn g() {} } }\n" },
     "a.rs", 0, 13, "references",

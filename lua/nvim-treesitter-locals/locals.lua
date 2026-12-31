@@ -718,8 +718,8 @@ function M.analyze(root, source, lang, part)
       if sym and (types and not TYPES[sym.kind] or path and (sym.kind == 'var' or sym.kind == 'parameter' and lang ~= 'rust' or sym.kind == 'function' or sym.kind == 'namespace' and sym.ns ~= 'mod')) then
         sym = nil
       end
-      -- members of a 'member' scope (a Python class body) are not visible in nested scopes
-      if sym and not (s.member == 'member' and s ~= scope and sym.vis == 'member') then
+      -- members of a 'member' scope (a Python class body) are not visible in nested scopes, those of an `impl` nowhere
+      if sym and not (s.member == 'member' and (s ~= scope or lang == 'rust') and sym.vis == 'member') then
         return sym, s
       end
       s = s.parent
