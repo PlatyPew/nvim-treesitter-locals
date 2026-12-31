@@ -4060,6 +4060,11 @@ describe('imports', function()
         ['a.hpp'] = '\nstruct A { int size; };\n',
         ['a.cpp'] = '#include "a.hpp"\nint f(A a, std::string s) { return a . size + s.size(); }\n',
       } },
+      { 'a.h', 8, 'a.c:1:8 a.h:1:8', 2, { -- in what C includes under a name of its own
+        ['a.h'] = '\n#define ROW(x) x,\n',
+        ['a.c'] = '#include "a.h"\nint f = ROW(1) 2;\n#include "rows.inc"\n',
+        ['rows.inc'] = 'ROW(1) // ROW\nROW(2)\n',
+      } },
       { 'a.c', 10, 'a.c:1:10', 1, {
         ['a.c'] = '\n#define F(x) ((x) + 1)\n#define NO x\n',
       } },

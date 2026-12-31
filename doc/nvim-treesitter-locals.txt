@@ -475,6 +475,8 @@ leaves them alone and tells you how many.
 - In C++, uses of a method on a value (`x.clear()`) are left alone and counted
   when something of the standard library has a member of that name: `x` may
   well be a `std::string`. Of a field (`size`), only the calls (`x.size()`) are.
+- In C and C++ the uses in what a file includes that is not read as C
+  (`#include "table.def"`, `"list.inc"`) are counted, not renamed.
 - In Lua, definition leads through a field that is set to a function by its
   name (`return { get = get }`, `M.get = get`); declaration stops at the field.
 - Declaration is a prototype or forward declaration where the language has

@@ -2997,6 +2997,33 @@ local function in_macros(idx, file, bufnr, sym)
   return count
 end
 
+--- How many words may mean `sym` in what C files include that is no file of the index: `#include "table.def"`.
+---@param idx tsl.Index
+---@param sym tsl.Symbol
+---@return integer
+local function in_fragments(idx, sym)
+  local seen, count = {}, 0
+  for file, entry in pairs(langs.is_operator(sym.name) and {} or idx.files) do
+    for _, import in ipairs(langs.group(entry.lang) == 'c' and entry.imports or {}) do
+      local path = import.path
+      if not import.angled and path:find('%.%w+$') and not path:find('%.[hH][%w+]*$') and not next((index.resolve(idx, file, path))) then
+        for _, dir in ipairs({ vim.fs.dirname(file), idx.root or '' }) do
+          local at = vim.fs.normalize(dir .. '/' .. path)
+          if seen[at] == nil then
+            seen[at] = vim.uv.fs_stat(at) ~= nil
+            local text = seen[at] and text_of(at, sym.name)
+            count = count + (text and select(2, CODE:match(text):gsub('%f[%w_]' .. sym.name .. '%f[^%w_]', '')) or 0)
+          end
+          if seen[at] then
+            break
+          end
+        end
+      end
+    end
+  end
+  return count
+end
+
 --- Definitions a rename leaves behind that may have to change with it: overridden and overriding
 --- methods, members of tables nobody named and, when uses were left alone, what those may mean.
 ---@param links tsl.Links
@@ -3420,6 +3447,7 @@ function M.rename(bufnr, pos, new_name, cb)
     if overrides > 0 then
       half_renamed[sym.name .. '\0' .. new_name] = true
     end
+    skipped = skipped + (idx and langs.group(analysis.lang) == 'c' and in_fragments(idx, sym) or 0)
     cb(nil, edits, skipped + macros, idx and unread_of(idx, analysis.lang) or 0, overrides, named and named.file, macros)
   end, false, true)
 end
