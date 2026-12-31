@@ -1316,6 +1316,25 @@ local IMPORTS = {
     "a.c:1:0 b.c:0:12",
   },
   {
+    "cpp: a type of a module is that of the files that import it",
+    {
+      ["w.cppm"] = "export module w;\nexport class Widget {};\n",
+      ["m.cpp"] = "import w;\nWidget x;\n",
+    },
+    "w.cppm", 1, 13, "rename",
+    "m.cpp:1:0 w.cppm:1:13",
+  },
+  {
+    "c: a struct of a source file is meant where another one points to it without a declaration",
+    {
+      ["a.c"] = "struct ctx { int n; };\n",
+      ["b.c"] = "extern struct ctx *get(void);\n",
+      ["c.c"] = "struct ctx { int own; };\n",
+    },
+    "b.c", 0, 14, "definition",
+    "a.c:0:7 c.c:0:7",
+  },
+  {
     "cpp: the call of a macro in front of a block is no function",
     {
       ["t.hpp"] = "#define TEST(a, b) void a##b()\n",

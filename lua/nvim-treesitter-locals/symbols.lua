@@ -604,6 +604,8 @@ local function real_def(loc)
   return loc.def and loc.vis ~= 'extern' and not loc.occ.imp -- an import defines nothing
 end
 
+local text_of
+
 -- What a source file of C or C++ has for itself: nothing links it to one of the same name in another
 local OWN = { macro = true, type = true, constant = true }
 
@@ -634,6 +636,7 @@ function Links:apart(loc)
       and vim.iter(loc.sym.defs):all(function(def)
         return OWN[def.kind or loc.sym.kind]
       end)
+      and not (idx.files[file].lang == 'cpp' and text_of(file, 'export module')) -- which `import` leads to
   end
   return self.memo[key]
 end
@@ -1366,7 +1369,7 @@ function Links:free(loc)
   end
   local count, members = 0, false
   for _, group in pairs(self.groups) do
-    if not group.member and has_globals(pack) and not group.module and not group.apart then
+    if not group.member and has_globals(pack) and not group.module and not (group.apart and loc.sym.ns ~= 'tag') then
       found[root_of(group)], count = true, count + 1
     elseif group.member and occ.self or group.member and pack.merge_exports then
       members = members or occ.self ~= nil or is_namespace(idx, group.file, group.owner or '')
@@ -2144,7 +2147,7 @@ end
 ---@param needle string
 ---@param bufnr? integer
 ---@return string?
-local function text_of(file, needle, bufnr)
+function text_of(file, needle, bufnr)
   local text
   local f = not bufnr and vim.fn.bufloaded(file) == 0 and io.open(file, 'rb')
   if f then
