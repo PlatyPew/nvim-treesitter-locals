@@ -490,6 +490,10 @@ leaves them alone and tells you how many.
   `x.length` on something of unknown type when strings, arrays, maps, promises
   or the elements of a page have it. It is edited where the code gives the type
   of `x`: `(x: Splitter) => x.split()`, `x = new Splitter()`.
+- In Rust, so is a use like `x.iter()` or `x.len()` when `std` has the method,
+  but for where the code gives the type of `x` (`x: &Pool`, `self.pool.len()`
+  in a struct with `pool: Pool`), and one like `x.py()` when another type has a
+  field of that name. Definition leads nowhere from the first kind.
 - In Lua, tables without a name are told apart by where they stand: the
   `title` in `f({ title = 1 })` is not that in `g({ title = 2 })`. Those in
   the same place, like the entries of a list, share their keys.
