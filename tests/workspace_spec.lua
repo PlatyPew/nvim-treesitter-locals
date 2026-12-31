@@ -285,6 +285,17 @@ local IMPORTS = {
     "g.cpp:1:5",
   },
   {
+    "c: a prototype is no definition's when two headers it includes have one",
+    {
+      ["x.h"] = "static inline int area(int w) { return w; }\n",
+      ["y.h"] = "static inline int area(int w) { return 2 * w; }\n",
+      ["g.h"] = "#ifdef X\n#include \"x.h\"\n#else\n#include \"y.h\"\n#endif\nint area(int w);\n",
+      ["m.c"] = "#include \"g.h\"\nint side(void) { return area(1); }\n",
+    },
+    "g.h", 5, 4, "references",
+    "g.h:5:4 m.c:1:24",
+  },
+  {
     "cpp: a class with two macros in front of its name is called what stands last",
     {
       ["g.hpp"] = "class API WARN_UNUSED Mutex final {\npublic:\n void lock();\n};\nclass API WARN_UNUSED Mutex2 : public Base {\n void lock();\n};\n",

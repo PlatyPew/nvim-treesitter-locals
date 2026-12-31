@@ -712,13 +712,14 @@ function Links.new(idx, name, all, pack)
       end
     end
   end
-  for _, group in pairs(shared and shared.decl and not shared.joined and self.groups or {}) do
-    -- `extern inline int f();` below the include of a header with `static inline int f() {}`
-    if not group.member and group.file and not group.decl and vim.iter(shared.defs):all(function(loc)
-      return self:sees(loc.file)[group.file]
-    end) then
-      shared.joined = group
-    end
+  if shared and shared.decl and not shared.joined then
+    -- `extern inline int f();` below the include of a header with `static inline int f() {}`, when only one has it
+    local bodies = vim.tbl_filter(function(group)
+      return not group.member and group.file and not group.decl and vim.iter(shared.defs):all(function(loc)
+        return self:sees(loc.file)[group.file]
+      end)
+    end, vim.tbl_values(self.groups))
+    shared.joined = #bodies == 1 and bodies[1] or nil
   end
   for _, group in pairs(self.groups) do
     if group.member and group.decl and not group.joined and pack.merge_exports and is_namespace(idx, group.file, group.owner) then
