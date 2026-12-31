@@ -466,7 +466,7 @@ function M.complete(bufnr, pos, cb, dropped)
       local inside = not sc
         or (sc[1] < row or sc[1] == row and sc[2] <= col) and (row < sc[3] or row == sc[3] and col <= sc[4])
       -- declare-before-use: a variable counts from its definition on
-      local declared = not (ordered and sym.kind == 'var' and sym.defs[1] and (sc or pack.ordered_root))
+      local declared = not (ordered and (sym.kind == 'var' or sym.kind == 'constant') and sym.defs[1] and (sc or pack.ordered_root))
         or vim.iter(sym.defs):any(function(def)
           return def.row < row or def.row == row and def.end_col < start
         end)

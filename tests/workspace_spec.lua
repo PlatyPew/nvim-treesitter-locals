@@ -1049,6 +1049,7 @@ describe('workspace', function()
       ['u.py'] = 'from k import Store\ndef build():\n    return Store("a")\ndef check(x: Store):\n    return isinstance(x, Store)\n',
       ['a.hpp'] = 'struct Cat { Cat(int n); void go(); };\n',
       ['a.cpp'] = '#include "a.hpp"\nCat::Cat(int n) {}\nvoid Cat::go() {}\nvoid f(Cat &c) {\n  Cat a(1);\n  g(Cat(2), new Cat(3));\n}\n',
+      ['t.ts'] = 'type Pt = { x: number };\nfunction Pt(): Pt { return { x: 1 }; }\nfunction g() { return Pt(); }\n', -- a type of the same name
     })
     local function calls(what, file, pos)
       return vim.tbl_map(function(call)
@@ -1065,6 +1066,8 @@ describe('workspace', function()
     assert.same({ 'Store 1' }, calls('outgoing_calls', 'u.py', { 1, 4 }))
     assert.same({ 'f 3' }, calls('incoming_calls', 'a.cpp', { 1, 5 }))
     assert.same({ 'Cat 3' }, calls('outgoing_calls', 'a.cpp', { 3, 5 }))
+    assert.same({}, calls('outgoing_calls', 'a.cpp', { 1, 5 })) -- the name of a constructor is no call of it
+    assert.same({ 'Pt 1', 'g 1' }, calls('incoming_calls', 't.ts', { 1, 9 }))
   end)
 
   it('nests the outline by declarations, with constructors and the members of a typedef', function()

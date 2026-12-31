@@ -765,7 +765,7 @@ function M.analyze(root, source, lang, part)
     bind.syms[key] = list
     local ordered = rule.ordered
     if ordered == nil then
-      ordered = pack.ordered ~= nil and kind == 'var' and (bind ~= root_scope or pack.ordered_root == true)
+      ordered = pack.ordered ~= nil and (kind == 'var' or kind == 'constant') and (bind ~= root_scope or pack.ordered_root == true)
     end
     local from = ordered and (rule.from or visible_from(item)) or nil
     local sym

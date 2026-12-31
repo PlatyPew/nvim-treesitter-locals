@@ -102,7 +102,7 @@ end
 local function creates(loc, line, lang, fn)
   local before, after = line:sub(1, loc.col), line:sub(loc.end_col + 1):gsub('^%s*%b<>', '')
   if before:find('%f[%w_]new%s+[%w_.:]*$') then
-    return not after:find('^%s*[.:]') and not (lang == 'java' and after:find('^%s*%['))
+    return not after:find('^%s*%.') and not after:find('^%s*::') and not (lang == 'java' and after:find('^%s*%['))
   elseif lang ~= 'cpp' then
     return lang == 'python' and after:find('^%s*%(') ~= nil
   end
@@ -3134,9 +3134,12 @@ end
 function M.incoming_calls(bufnr, pos, cb)
   linked(bufnr, pos, function(_, analysis, locs, idx, links)
     local calls, by_key, funcs, texts = {}, {}, {}, {}
-    local class = vim.iter(locs or {}):any(function(loc)
-      return real_def(loc) and is_class(loc.kind)
-    end)
+    local kinds = {}
+    for _, loc in ipairs(locs or {}) do
+      kinds[real_def(loc) and loc.kind or ''] = true
+    end
+    -- (`type A = ..; function A() {}`, `struct stat` and `stat()`: any use may be a call)
+    local class = (kinds.class or kinds.type) and not (kinds['function'] or kinds.method)
     for _, loc in ipairs((with_aliases(locs or {}, idx, links, true))) do
       if not loc.def and not loc.occ.imp and not loc.occ.range then
         local entry = idx and idx.files[loc.file]
@@ -3189,7 +3192,7 @@ function M.functions(bufnr, pos, cb)
     return cb({ loc })
   end
   local new = false
-  if occ and analysis then
+  if occ and analysis and not occ.def then
     local at = { file = '', row = occ.row, col = occ.col, end_col = occ.end_col }
     new = creates(at, M.read_lines('', bufnr, occ.row, occ.row)[1] or '', analysis.lang, enclosing(index.funcs(analysis), at))
   end
@@ -3197,7 +3200,7 @@ function M.functions(bufnr, pos, cb)
     cb(vim.tbl_filter(function(loc)
       return is_function(loc.kind) or new and is_class(loc.kind)
     end, locs))
-  end, nil, true)
+  end, true, true)
 end
 
 --- Functions used inside the function under `pos`, each with the places it is used.
@@ -3225,7 +3228,7 @@ function M.outgoing_calls(bufnr, pos, cb)
     for _, occ in ipairs(analysis.occs) do
       local sym = occ.sym
       local inside = occ.row >= fn.range[1] and occ.row <= fn.range[2]
-      if inside and not occ.def and not occ.imp and (is_function(sym.kind) or is_class(sym.kind) or sym.imports or sym.vis == 'extern' or sym.vis == 'member') then
+      if inside and not occ.def and not occ.imp and not occ.range and (is_function(sym.kind) or is_class(sym.kind) or sym.imports or sym.vis == 'extern' or sym.vis == 'member') then
         local way = table.concat({ sym.name, sym.vis, sym.ns or '', occ.at or '', occ.own or '', occ.recv or '',
           occ.deep and 'd' or '', table.concat(occ.via or {}, ',') }, '\0')
         by_way[sym] = by_way[sym] or {}
@@ -3266,7 +3269,7 @@ function M.outgoing_calls(bufnr, pos, cb)
         if pending == 0 then
           cb(calls)
         end
-      end, nil, true)
+      end, true, true)
     end
   end)
 end

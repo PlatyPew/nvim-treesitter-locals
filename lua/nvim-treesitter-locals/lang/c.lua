@@ -173,8 +173,6 @@ local function rule(node, kind, source)
       return forward(owner) and { ns = 'tag', weak = true, decl = true } or false
     end
     return { ns = 'tag' }
-  elseif otype == 'enumerator' then
-    return { kind = kind, ordered = true }
   elseif otype == 'field_declaration' then
     return { kind = kind, member = true, recv = owner_name(owner, source) }
   elseif kind ~= 'type' and otype:find('parameter_declaration$') then
