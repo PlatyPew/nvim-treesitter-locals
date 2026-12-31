@@ -531,6 +531,24 @@ local IMPORTS = {
     "re.js:0:20 use.js:0:9 use.js:1:0",
   },
   {
+    "typescript: a variable exported again under another name is not the field of its name",
+    {
+      ["log.ts"] = "export interface Opts { level: string }\nexport let level = 'info';\n",
+      ["index.ts"] = "export { level as logLevel } from './log';\n",
+    },
+    "index.ts", 0, 18, "definition",
+    "log.ts:1:11",
+  },
+  {
+    "python: an import under another name is not the attribute of its name",
+    {
+      ["m.py"] = "class Opts:\n    level = 1\nlevel = 2\n",
+      ["u.py"] = "from m import level as other\nother\n",
+    },
+    "u.py", 1, 0, "definition",
+    "m.py:2:0",
+  },
+  {
     "typescript: a name a module does not have is not its default export",
     {
       ["m.ts"] = "const a = 1;\nexport default a;\nexport { gone } from './gen';\n",

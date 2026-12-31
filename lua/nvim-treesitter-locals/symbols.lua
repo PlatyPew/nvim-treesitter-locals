@@ -1535,7 +1535,10 @@ local function defs_at(idx, places, ns)
   for _, place in ipairs(vim.list_extend(named, places)) do
     if place.name then
       local at = home(idx, place.file)
+      local pack, sym = pack_of(idx, place.file), not place.owner and not place.loose and defined(idx, place.file, place.name)
+      -- the fields of its name are others; but `M.f` is what a Lua module exports, not a global `f`
       local top = is_default(idx, place.file, place.name)
+        or sym and sym.vis == 'export' and not pack.merge_exports and idx.files[place.file].lang ~= 'lua'
       for path, syms in index.each(idx, place.name) do
         if home(idx, path) == at then
           collect(out, path, nil, vim.tbl_filter(function(sym)
@@ -3201,7 +3204,7 @@ local function declared(idx, types, file)
   for type in pairs(types) do
     local defs, decls = split_defs(vim.tbl_filter(function(loc) -- not its constructor
       return not (loc.vis == 'member' and (is_function(loc.kind) or loc.kind == 'field'))
-    end, (defs_at(idx, { { file = type.file, name = type.name } }))))
+    end, (defs_at(idx, { { file = type.file, name = type.name, loose = true } })))) -- (or a class in a class)
     defs = #defs > 0 and defs or decls
     if #defs == 0 and type.at then
       defs = { { file = type.file, row = type.at[1], col = type.at[2], end_col = type.at[3], name = type.name, kind = 'class', vis = 'file', def = true } }
