@@ -516,8 +516,10 @@ return {
     while UP[top:type()] do
       top = top:parent()
     end
-    if top:type() == 'attribute' then
-      return false -- `#[cfg(test)]`, `#[test]` never name an item of the file
+    local after, before = node:next_sibling(), node:prev_sibling()
+    local in_a_path = ptype == 'token_tree' and (after and after:type() == '::' or before and before:type() == '::')
+    if top:type() == 'attribute' and not in_a_path then
+      return false -- `#[cfg(test)]`, `#[test]` never name an item of the file, unlike `#[serde(with = a::b)]`
     elseif ptype == 'scoped_identifier' or ptype == 'scoped_type_identifier' then
       if is_field(node, 'name') then
         local path = parent:field('path')[1]

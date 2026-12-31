@@ -352,12 +352,31 @@ local IMPORTS = {
   {
     "rust: items in a macro call that stands where items stand are those of the module, trait or type around it",
     {
-      ["lib.rs"] = "macro_rules! cfg_a { ($($i:item)*) => { $($i)* }; }\ncfg_a! {\n  pub mod io;\n  cfg_a! { pub use io::pipe; }\n}\n",
+      ["lib.rs"] = "macro_rules! cfg_a { ($($i:item)*) => { $($i)* }; }\ncfg_a! {\n  #![unix]\n  other!(1);\n  pub mod io;\n  cfg_a! { pub use io::pipe; }\n}\n",
       ["io.rs"] = "cfg_a! {\n  /// Doc.\n  pub fn pipe() {}\n  pub struct S;\n  impl S { cfg_a! { pub fn go(&self) { pipe(); } } }\n}\n",
       ["user.rs"] = "use crate::pipe;\nfn f() { pipe(); crate::io::pipe(); }\n",
     },
     "user.rs", 1, 9, "references",
-    "io.rs:2:9 io.rs:4:39 lib.rs:3:23 user.rs:0:11 user.rs:1:28 user.rs:1:9",
+    "io.rs:2:9 io.rs:4:39 lib.rs:5:23 user.rs:0:11 user.rs:1:28 user.rs:1:9",
+  },
+  {
+    "rust: the whole path of a function in another crate is followed without a `use`, also in a macro call",
+    {
+      ["app/Cargo.toml"] = '[package]\nname = "app"\n',
+      ["app/src/lib.rs"] = "pub mod io;\n",
+      ["app/src/io.rs"] = "mod mem;\npub use self::mem::pipe;\n",
+      ["app/src/io/mem.rs"] = "pub fn pipe() {}\n",
+      ["b/Cargo.toml"] = '[package]\nname = "b"\n',
+      ["b/src/lib.rs"] = "fn f() {\n  app::io::pipe();\n  assert!(app::io::pipe());\n  std::io::pipe();\n  ext::io::pipe();\n}\n",
+    },
+    "b/src/lib.rs", 1, 11, "references",
+    "io.rs:1:19 lib.rs:1:11 lib.rs:2:19 mem.rs:0:7",
+  },
+  {
+    "rust: a path in an attribute names a function, a single word there does not",
+    { ["a.rs"] = "struct S;\nimpl S { fn read() {} }\nfn test() {}\nenum E { A(#[pyo3(from = S::read)] u8) }\n#[test]\nfn f() {}\n" },
+    "a.rs", 1, 12, "references",
+    "a.rs:1:12 a.rs:3:28",
   },
   {
     "rust: a macro call around items is still a use of the macro",

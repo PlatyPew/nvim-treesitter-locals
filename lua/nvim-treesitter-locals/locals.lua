@@ -282,6 +282,22 @@ local function receiver(node, source)
   return left, name(leaf), last and name(last), stype
 end
 
+--- The path `a::b` in front of a name in Rust, `left` being its end: in a macro call the parser makes no paths.
+--- nil when it is only one name, or starts with a type or something else than a name.
+---@param left TSNode
+---@param source integer|string
+---@return string?
+local function written_path(left, source)
+  local path, at = ts.get_node_text(left, source), left:parent():type() == 'token_tree' and left:prev_sibling() or nil
+  while at and at:type() == '::' do
+    local name = at:prev_sibling()
+    path = (name and ts.get_node_text(name, source) or '') .. '::' .. path
+    at = name and name:prev_sibling()
+  end
+  path = path:gsub('%s', '')
+  return path:find('^[%l_][%w_]*::[%w_:]+$') and path or nil
+end
+
 --- Add the names in `node`, a part of the head of a class, to `out`: `a.b` for the path `a::b`, and `.b`
 --- for one of something computed (`f().b`), which nothing follows.
 ---@param node TSNode
@@ -707,11 +723,13 @@ function M.analyze(root, source, lang, part)
   ---@param given string? the owner the pack knows
   local function reached(item, given)
     local left, first, last, sep = receiver(item.node, source)
+    local whole_path = lang == 'rust' and left and sep == '::' and written_path(left, source) or nil
+    first = whole_path and whole_path:match('^[%w_]+') or first
     local r = { recv = given or last, dot = colons and left and sep ~= '::' or nil }
     if given == '' then
       r.at = 'val' -- the pack knows it to be a value
     elseif left and sep == '::' and MODULE[first] and (not given or given == last) then
-      r.at, r.path = 'imp', ts.get_node_text(left, source) -- `super::name`
+      r.at, r.path = 'imp', whole_path or ts.get_node_text(left, source) -- `super::name`
     elseif first == 'literal' then
       r.at = 'lit'
     elseif not left and not given then
@@ -747,7 +765,7 @@ function M.analyze(root, source, lang, part)
       elseif not name or not r.recv then
         r.at = 'val' -- `f().name`
       else
-        local deep = left ~= nil and left:child_count() > 0
+        local deep = whole_path ~= nil or left ~= nil and left:child_count() > 0
         -- (`super.a.b`; `super.b` of a base class the pack does not know)
         local is_local = SELF[first] or first == 'super' or head and head.vis == 'local'
         r.deep = deep or nil
@@ -762,6 +780,7 @@ function M.analyze(root, source, lang, part)
           or not is_local and (deep or TYPES[head.kind] or not left) and 'name'
           or head and is_local and (path or TYPES[head.kind]) and 'name'
           or 'val'
+        r.path = r.at == 'free' and whole_path or nil -- `other_crate::a::name`
       end
     end
     return r
@@ -1262,7 +1281,7 @@ function M.analyze(root, source, lang, part)
     return found, last and left[2] - last.e
   end
 
-  local function import_path(path) -- `super::name`: as if `super` had been imported
+  local function import_path(path) -- `super::name`, `other_crate::a::name`: as if `super` or `other_crate::a` had been imported
     if not by_name[path] then
       imports[#imports + 1] = { path = path, name = path, alias = true }
       by_name[path] = { #imports }
