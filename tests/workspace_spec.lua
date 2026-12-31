@@ -1280,6 +1280,15 @@ local IMPORTS = {
     "a.h:0:4",
   },
   {
+    "cpp: the call of a macro in front of a block is no function",
+    {
+      ["t.hpp"] = "#define TEST(a, b) void a##b()\n",
+      ["a.cpp"] = "#include \"t.hpp\"\nTEST(Suite, One) {}\n",
+    },
+    "a.cpp", 1, 0, "definition",
+    "t.hpp:0:8",
+  },
+  {
     "cpp: a pointer or parameter behind a macro for nullability is called what stands last",
     { ["a.cpp"] = "int f(const char* absl_nullable p, int* _Nonnull q) { return *p + *q; }\n" },
     "a.cpp", 0, 62, "definition",

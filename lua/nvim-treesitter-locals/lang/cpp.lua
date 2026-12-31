@@ -164,6 +164,20 @@ local function outside(init, name, source)
   end
 end
 
+--- Whether the function definition `decl` has no type and is no constructor: `TEST(Suite, Name) { ... }`, the call of a
+--- macro.
+local function typeless(decl, source)
+  local head = decl:type() == 'function_definition' and decl:child(0)
+  if not head or head:type() ~= 'function_declarator' or head:field('declarator')[1]:type() ~= 'identifier' then
+    return false
+  end
+  local outer = decl
+  repeat
+    outer = c.around(outer)
+  until outer:type() ~= 'template_declaration'
+  return home(outer, source) ~= 'class'
+end
+
 --- For the name `node` of a constructor or destructor (`A`, `~A`, `n::A::A`): `range`, `kind` and `decl`
 --- of a tsl.RefRule.
 local function constructor(node, source)
@@ -176,7 +190,7 @@ local function constructor(node, source)
   if parent:type() == 'function_declarator' and is_field(node, 'declarator') and not wraps(parent:prev_sibling()) then
     local decl = c.declaration(node)
     decl = decl:type() == 'ERROR' and decl:parent() or decl
-    return { range = decl, kind = kind, decl = decl:type() ~= 'function_definition' }
+    return not typeless(decl, source) and { range = decl, kind = kind, decl = decl:type() ~= 'function_definition' } or nil
   elseif parent:type() == 'call_expression' and parent:parent():type() == 'expression_statement' then
     -- the prototype `A(int);` in a class of `misparsed` is a call to the parser
     local inside, called = home(c.around(parent:parent()), source)
@@ -401,6 +415,9 @@ return vim.tbl_extend('force', c, {
     end
     if (kind == 'function' or kind == 'method') and inside == 'class' and word(called, source) == name then
       return false -- a constructor names its class (a "method" when a macro stands before it)
+    end
+    if kind == 'function' and not op and name ~= 'main' and typeless(owner, source) then
+      return false
     end
 
     local rule = c.rule(at or node, kind, source)
