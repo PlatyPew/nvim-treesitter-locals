@@ -1387,12 +1387,13 @@ end
 ---@return boolean
 function Links:builtin(loc)
   local pack, occ = pack_of(self.idx, loc.file), loc.occ
-  local kind = loc.vis == 'member' and not loc.sym.ns and (pack.builtin_methods or {})[self.name]
+  local method = loc.sym.ns == 'method' -- (Java, where nothing else is one)
+  local kind = loc.vis == 'member' and (method or not loc.sym.ns) and (pack.builtin_methods or {})[self.name]
   if not kind or pack.merge_exports and not (occ.dot or occ.at == 'val') then -- (`A::size` in C++)
     return false
   elseif pack.group == 'ecma' and self.name ~= 'length' and not self:behind_dot(loc) then
     return false -- (nobody writes `const { size } = map`)
-  elseif kind == 'field' or self.idx.files[loc.file].lang == 'rust' then -- (a field has an `ns` in Rust)
+  elseif kind == 'field' or method or self.idx.files[loc.file].lang == 'rust' then -- (a field has an `ns` in Rust)
     return true
   elseif pack.colon_methods then
     self:read_file(loc)

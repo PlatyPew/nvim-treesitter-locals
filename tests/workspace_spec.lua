@@ -4574,6 +4574,9 @@ describe('imports', function()
       { 'a.py', 2, 'a.py:1:2 a.py:2:19', 1, { -- while `title` is a method of strings only where it is called
         ['a.py'] = 'class C:\n  title = 1\ndef f(x): return x.title + x.title()\n',
       } },
+      { 'Kind.java', 10, 'Kind.java:1:10 Kind.java:2:41', 1, { -- `Class` has an `isInstance()`, too
+        ['Kind.java'] = 'class Kind {\n  boolean isInstance(Object o) { return true; }\n  boolean f(Kind k, Object o) { return k.isInstance(o) || Kind.class.isInstance(o) || of().isInstance(o); }\n}\n',
+      } },
       { 'Lazy.java', 23, 'Lazy.java:1:23 Lazy.java:2:27', 3, { -- `Number` of Java declares it, too
         ['Lazy.java'] = 'class Lazy extends Number {\n  @Override public int intValue() { return 1; }\n  public long l() { return intValue(); }\n}\n',
         ['Use.java'] = 'class Use {\n  int f() { return n().intValue() + n().intValue(); }\n}\n',

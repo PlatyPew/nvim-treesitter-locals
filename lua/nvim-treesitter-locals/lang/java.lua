@@ -88,7 +88,7 @@ local function declared_type(node, name)
 end
 
 --- The class of the value of `node`, when the code names it: the type of a variable, of `this.field`, of a cast
---- or of a new object.
+--- of a new object or of `A.class`.
 -- ponytail: not what a method returns, nor the bound of a type parameter
 ---@param node TSNode?
 ---@param source integer|string
@@ -109,6 +109,8 @@ local function class_of(node, source)
     class = fields and fields[1].type
   elseif ntype == 'cast_expression' or ntype == 'object_creation_expression' then
     class = vim.treesitter.get_node_text(node:field('type')[1], source)
+  elseif ntype == 'class_literal' then
+    class = 'Class'
   end
   class = class and class:gsub('%s*%b<>', '')
   if class and class:find('%]$') then
@@ -313,6 +315,22 @@ return {
   -- defined), and inherited members used bare (externs) all meet the definition by name
   qualified = true,
   empty_bases = langs.set('Object Serializable Cloneable RandomAccess'),
+  -- of strings, classes, collections, streams and the like
+  builtin_methods = langs.set('accept add addAll addFirst addLast allMatch andThen anyMatch append apply applyAsInt ascendingIterator'
+    .. ' asList asSubclass call cast ceilingEntry ceilingKey charAt chars clear clone close codePointAt collect compare compareTo'
+    .. ' compareToIgnoreCase computeIfAbsent computeIfPresent concat contains containsAll containsKey containsValue count'
+    .. ' delete deleteCharAt descendingIterator descendingMap distinct element endsWith entrySet equals equalsIgnoreCase'
+    .. ' filter findAny findFirst firstEntry firstKey flatMap floorEntry floorKey flush forEach format get'
+    .. ' getAnnotation getBytes getCause getClass getComponentType getDeclaredField getDeclaredFields getDeclaredMethod getDeclaredMethods'
+    .. ' getFirst getInterfaces getKey getLast getMessage getMethod getMethods getModifiers getName getOrDefault getPackage'
+    .. ' getSimpleName getStackTrace getSuperclass getValue hasMoreElements hasNext hashCode headMap headSet ifPresent'
+    .. ' indexOf insert intValue isArray isAssignableFrom isBlank isEmpty isEnum isInstance isInterface isPresent isPrimitive'
+    .. ' iterator join keySet lastEntry lastIndexOf lastKey length limit lines listIterator longValue doubleValue map mapToInt mapToObj'
+    .. ' matches max merge min newInstance next nextElement noneMatch notify notifyAll offer orElse orElseGet orElseThrow'
+    .. ' parallelStream peek poll pollFirst pollLast pop previous printStackTrace push put putAll putIfAbsent read readLine reduce'
+    .. ' remove removeAll removeFirst removeIf removeLast repeat replace replaceAll replaceFirst retainAll reverse run set'
+    .. ' setAccessible setLength setValue size skip sort sorted split startsWith stream strip subList subMap subSequence'
+    .. ' substring tailMap tailSet test toArray toCharArray toList toLowerCase toString toUpperCase trim values wait write'),
   object_members = langs.set('clone equals finalize getClass hashCode notify notifyAll toString wait'),
   ident = '^[%a_$\128-\255][%w_$\128-\255]*$',
   keywords = 'abstract assert boolean break byte case catch char class const continue default do double else enum'
