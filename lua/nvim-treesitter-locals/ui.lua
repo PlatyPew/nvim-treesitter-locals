@@ -29,6 +29,17 @@ function M.jump(loc, only)
   vim.cmd('normal! zv')
 end
 
+--- What `symbols.hover` found, for the protocol: with file and line when it is in another file.
+---@param hover { lines: string[], filetype: string, loc: tsl.Location }
+---@return lsp.MarkupContent
+function M.markdown(hover)
+  local value = ('```%s\n%s\n```'):format(hover.filetype, table.concat(hover.lines, '\n'))
+  if not hover.loc.bufnr then
+    value = value .. ('\n\n*%s:%d*'):format(M.short(hover.loc.file), hover.loc.row + 1)
+  end
+  return { kind = 'markdown', value = value }
+end
+
 --- Jump to the only location, or list several in Snacks.picker (when installed) or quickfix.
 ---@param locs tsl.Location[]
 ---@param title string

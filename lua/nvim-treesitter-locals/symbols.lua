@@ -1453,23 +1453,55 @@ local function link(idx, from, from_lang, defs_only, overrides)
   end
 end
 
+---@class tsl.Named a position ({row, col}) that a completion item came from
+---@field [integer] integer
+---@field name string
+---@field file? string when it is not in the buffer
+---@field entry? tsl.FileEntry what the index said about that file then
+
 --- Every occurrence in the workspace of the symbol under `pos`.
 --- `cb(occ, analysis, locs, idx, links)`; `locs` is sorted, the origin's file first. For a symbol other
 --- files cannot see there is no `idx` and no `links`.
 ---@param bufnr integer
----@param pos integer[]
+---@param pos integer[]|tsl.Named
 ---@param cb fun(occ?: tsl.Occ, analysis?: tsl.Analysis, locs?: tsl.Location[], idx?: tsl.Index, links?: tsl.Links)
 ---@param defs_only? boolean leave out the references in other files, and take `Self` for the type it is (Rust)
 ---@param rename? boolean with a fresh index (see index.update), and methods that override each other as one
 ---@param known? tsl.Analysis that of the buffer, when it is known
 local function linked(bufnr, pos, cb, defs_only, rename, known)
-  if index.undecided(bufnr) then
-    return index.update(index.root(bufnr) --[[@as string]], function()
-      linked(bufnr, pos, cb, defs_only, rename)
+  if pos.file then
+    return with_index(bufnr, assert(known), function(idx)
+      local entry = idx.files[pos.file]
+      local from = entry and entry == pos.entry and collect({}, pos.file, nil, index.at(idx, pos.file, pos.name) or {}, function(o)
+        return o.row == pos[1] and o.col == pos[2]
+      end)[1]
+      local locs, links = nil, nil
+      if from then
+        locs, links = link(idx, from, entry.lang, defs_only)
+      end
+      if not locs then
+        return cb(nil)
+      end
+      cb(setmetatable({ sym = from.sym }, { __index = from.occ }), entry, sorted(locs, pos.file), idx, links)
     end)
   end
-  local occ, analysis = origin(bufnr, pos, known)
-  local stands_for = not occ and defs_only and analysis and langs.get(analysis.lang).stands_for
+  if index.undecided(bufnr) then
+    return index.update(index.root(bufnr) --[[@as string]], function()
+      linked(bufnr, pos, cb, defs_only, rename, pos.name and known or nil)
+    end)
+  end
+  local occ, analysis = nil, known
+  if pos.name then -- (`analysis:at` knows only what stands in the function that is typed in)
+    local from = collect({}, '', bufnr, vim.tbl_filter(function(sym)
+      return sym.name == pos.name
+    end, assert(known).symbols), function(o)
+      return o.row == pos[1] and o.col == pos[2]
+    end)[1]
+    occ = from and setmetatable({ sym = from.sym }, { __index = from.occ }) or nil
+  else
+    occ, analysis = origin(bufnr, pos, known)
+  end
+  local stands_for = not occ and not pos.name and defs_only and analysis and langs.get(analysis.lang).stands_for
   local at = stands_for and stands_for(vim.treesitter.get_node({ bufnr = bufnr, pos = { pos[1], pos[2] } }), bufnr)
   if at then
     occ, analysis = origin(bufnr, at, known)
@@ -1749,14 +1781,18 @@ end
 ---@param bufnr integer
 ---@param occ tsl.Occ?
 ---@param locs tsl.Location[]? all occurrences of the symbol
+---@param file? string the file `occ` is in, when that is not the buffer
 ---@return tsl.Location[]?
-local function fitting(idx, bufnr, occ, locs)
+local function fitting(idx, bufnr, occ, locs, file)
   local parser = occ and locals.parser(bufnr)
   local all = vim.tbl_filter(function(loc)
     return loc.def and is_function(loc.kind) or loc.kind == 'constructor'
   end, parser and parser:lang() == 'cpp' and locs or {})
   local signature = require('nvim-treesitter-locals.signature')
-  local own = #all > 1 and occ and signature.count_at(bufnr, { occ.row, occ.col })
+  local from = file and vim.iter(all):find(function(loc)
+    return loc.file == file and loc.row == occ.row and loc.col == occ.col
+  end)
+  local own = #all > 1 and occ and (from and signature.count_of(from) or not file and signature.count_at(bufnr, { occ.row, occ.col }))
   if not own then
     return locs
   end
@@ -1771,7 +1807,7 @@ local function fitting(idx, bufnr, occ, locs)
       required[key(n)] = math.min(required[key(n)] or n.required, n.required)
     end
   end
-  local file = index.path(bufnr)
+  file = file or index.path(bufnr)
   local seen = { [file] = true }
   for _, place in ipairs(idx and included(idx, file, all[1].name, true) or {}) do
     seen[place.file] = true
@@ -1956,17 +1992,20 @@ end
 --- Where the symbol under `pos` is defined. Real definitions win over declarations, and those
 --- over imports. A call that creates an object leads to the constructor.
 ---@param bufnr integer
----@param pos integer[]
+---@param pos integer[]|tsl.Named
 ---@param cb fun(locs: tsl.Location[], decls?: tsl.Location[], idx?: tsl.Index) `decls`: the declarations, next to definitions
 ---@param class? boolean for a constructor, or a call of one, its class
 ---@param all? boolean with the keys of literals that have a type, which may hold a function
 ---@param known? tsl.Analysis that of the buffer, when it is known
 function M.definition(bufnr, pos, cb, class, all, known)
-  local at, count = construction(bufnr, pos, known)
+  local at, count = nil, nil
+  if not pos.name then
+    at, count = construction(bufnr, pos, known)
+  end
   linked(bufnr, at or pos, function(occ, analysis, locs, idx)
-    locs = fitting(idx, bufnr, occ, locs)
+    locs = fitting(idx, bufnr, occ, locs, pos.file)
     local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
-    local file = index.path(bufnr)
+    local file = pos.file or index.path(bufnr)
     defs, decls = nearest(idx, file, occ and occ.sym, locs, defs), nearest(idx, file, occ and occ.sym, locs, decls)
     if not occ then
       return imported_file(bufnr, analysis, pos, cb)
@@ -1991,7 +2030,7 @@ function M.definition(bufnr, pos, cb, class, all, known)
     if not idx and import and import.item then -- `local f = require('m').g`
       return with_index(bufnr, analysis, function(all)
         local out = followed(all)
-        cb(#out > 0 and out or defs)
+        cb(#out > 0 and out or defs, nil, all)
       end)
     end
     if #defs == 0 and #decls == 0 and idx then
@@ -2010,7 +2049,7 @@ function M.definition(bufnr, pos, cb, class, all, known)
     local sources = {}
     for _, loc in ipairs(idx and defs or {}) do
       vim.list_extend(sources, (select(3, source_of(idx, loc))))
-      local on = occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col
+      local on = not pos.name and occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col
       local bodies = on and body_of(idx, loc, file) or {}
       if #bodies > 0 then
         sources = bodies
@@ -4113,13 +4152,18 @@ local HOVER_LINES = 16 -- of the declaration itself
 
 --- Source of the declaration of the symbol under `pos`, with the comment above it.
 ---@param bufnr integer
----@param pos integer[]
+---@param pos integer[]|tsl.Named
 ---@param cb fun(hover: { lines: string[], filetype: string, loc: tsl.Location }?)
-function M.hover(bufnr, pos, cb)
-  local analysis = locals.get(bufnr, pos)
+---@param known? tsl.Analysis that of the buffer, when it is known: then nothing is shown of a file that changed since it was read
+function M.hover(bufnr, pos, cb, known)
+  local analysis = known or locals.get(bufnr, pos)
   M.definition(bufnr, pos, function(locs, decls, idx)
     local loc = locs[1]
     if not loc or not loc.range then
+      return cb(nil)
+    end
+    loc.bufnr = loc.bufnr or loc.file == index.path(bufnr) and bufnr or nil
+    if known and not loc.bufnr and not (idx and index.current(idx, loc.file)) then
       return cb(nil)
     end
     local first, last = loc.range[1], loc.range[2]
@@ -4139,7 +4183,7 @@ function M.hover(bufnr, pos, cb)
     end
     local ft = loc.bufnr and vim.bo[loc.bufnr].filetype or vim.filetype.match({ filename = loc.file })
     cb({ lines = lines, filetype = ft or vim.bo[bufnr].filetype, loc = loc })
-  end)
+  end, nil, nil, known)
 end
 
 --- Definitions worth listing in an outline of the buffer, constructors included, in source order.

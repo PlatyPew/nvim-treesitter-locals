@@ -524,6 +524,10 @@ leaves them alone and tells you how many.
   After `from a.` and `import a.` (Python) it offers the modules in that package.
   After `./` and `../` in an import (JavaScript, TypeScript) it offers the
   files and folders there, but not once a `-` or `.` is typed in the name.
+- The menu can show the declaration and comment of the selected name, as hover
+  does (with |vim.lsp.completion|, add "popup" to 'completeopt'). They are read
+  when it is selected. Keywords, files and folders have none, nor has a name
+  once its file changed after the menu opened, apart from the typed word.
 
 Language-specific rules exist for C, C++, Go, Java, JavaScript, Lua, Python,
 Rust, TSX, TypeScript and Zig. Other languages work from their `locals` query

@@ -1857,7 +1857,8 @@ describe('workspace', function()
     vim.api.nvim_buf_set_lines(buf, 2, 2, false, { 'gr' })
     local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 2, character = 2 } }
     local _, reply = next(vim.lsp.buf_request_sync(buf, 'textDocument/completion', params, 5000))
-    assert.same({ label = 'greet', kind = 9, sortText = '2greet' }, reply.result.items[1])
+    local first = reply.result.items[1]
+    assert.same({ 'greet', 9, '2greet' }, { first.label, first.kind, first.sortText })
   end)
 
   it('completes the rest of a word without another analysis, unless something else changed', function()
@@ -2545,6 +2546,55 @@ describe('imports', function()
     }) do
       assert.equals(case[4], table.concat(await(symbols.hover, open(case[1]), { case[2], case[3] }).lines, '|'))
     end
+  end)
+
+  it('documents the completion item one came from, or nothing once the text has changed', function()
+    project({
+      ['a.lua'] = 'local M = {}\n-- Of a.\nfunction M.get(x) end\nfunction M.set() end\nreturn M\n',
+      ['b.lua'] = 'local M = {}\n-- Of b.\nfunction M.get(y) end\nreturn M\n',
+      ['u.lua'] = "local a = require('a')\nlocal b = require('b')\n-- Own.\nlocal function getter() end\n\nlocal function getter2() end\n",
+      ['a.h'] = '// Opens.\nint open_it(int fd);\nint shut(int fd);\n',
+      ['a.c'] = '#include "a.h"\nint open_it(int fd) { return fd; }\n',
+      ['m.c'] = '#include "a.h"\nint main() {\n\n}\n',
+      ['C.java'] = 'class C {\n  /** Runs. */\n  void run() {}\n  void go() {\n\n  }\n}\nclass D {\n  void run(int a) {}\n}\n',
+    })
+    require('nvim-treesitter-locals').setup({ cross_file = true, lsp = true })
+    local buf
+    local function ask(method, params)
+      local replies = assert(vim.lsp.buf_request_sync(buf, method, params, 5000))
+      return select(2, next(replies)).result
+    end
+    --- The item `label` for `text` in line `row`.
+    local function item(name, row, text, label)
+      buf = vim.endswith(vim.api.nvim_buf_get_name(0), '/' .. name) and buf or open(name)
+      vim.api.nvim_buf_set_lines(buf, row, row + 1, false, { text })
+      local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = row, character = #text } }
+      return assert(vim.iter(ask('textDocument/completion', params).items):find(function(i)
+        return i.label == label
+      end), label)
+    end
+    local function doc(it)
+      local value = vim.tbl_get(ask('completionItem/resolve', it) or {}, 'documentation', 'value')
+      return value and value:gsub('^```%w+\n', ''):gsub('\n```', ''):gsub('\n\n%*[^*]*/', '\n\n*')
+    end
+    local function at(...)
+      return (doc(item(...)))
+    end
+    assert.equals('-- Of a.\nfunction M.get(x) end\n\n*a.lua:3*', at('u.lua', 4, 'a.g', 'get'))
+    assert.equals('-- Of b.\nfunction M.get(y) end\n\n*b.lua:3*', at('u.lua', 4, 'b.g', 'get'))
+    assert.equals('// Opens.\nint open_it(int fd) { return fd; }\n\n*a.c:2*', at('m.c', 2, '  op', 'open_it'))
+    assert.equals('  /** Runs. */\n  void run() {}', at('C.java', 4, '    this.r', 'run'))
+    assert.is_nil(at('u.lua', 4, 'fo', 'for'))
+
+    local own = item('u.lua', 4, 'get', 'getter')
+    vim.api.nvim_buf_set_lines(buf, 4, 5, false, { 'getter()' }) -- as the client puts it in
+    assert.equals('-- Own.\nlocal function getter() end', doc(own))
+    vim.api.nvim_buf_set_lines(buf, 0, 0, false, { '' })
+    assert.is_nil(doc(own))
+    vim.cmd.undo()
+    local other = item('u.lua', 4, 'a.g', 'get')
+    vim.fn.writefile({ 'local M = {}', '-- New.', 'function M.set() end', 'function M.get() end', 'return M' }, root .. '/a.lua')
+    assert.is_nil(doc(other))
   end)
 
   it('shows the declaration on hover below a comment of any length', function()

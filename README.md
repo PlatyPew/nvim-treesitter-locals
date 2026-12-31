@@ -65,6 +65,7 @@ With `lsp = true`, a small server named `ts-locals` runs inside Neovim and answe
 - Renaming a file or folder in snacks.nvim, oil.nvim or another explorer that tells language servers updates the imports of it (Python, JavaScript/TypeScript, Lua, C, C++, Zig; needs `cross_file`). Turn it off with `rename_files = false`; `:help nvim-treesitter-locals-file-rename` lists the known problems
 - `vim.lsp.buf.typehierarchy('subtypes')` or `('supertypes')` lists the subtypes or supertypes of a type
 - `gO` document symbols, `<C-s>` signature help and `<C-x><C-o>` completion (both in insert mode)
+- The completion menu of Neovim, blink.cmp, mini.completion and others shows the declaration of the selected name and the comment above it, as `K` does
 
 When a real language server supports a request, `ts-locals` leaves that request to it, so there are no duplicate results.
 

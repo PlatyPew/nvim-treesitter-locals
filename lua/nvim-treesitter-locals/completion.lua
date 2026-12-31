@@ -8,6 +8,7 @@ local partial = require('nvim-treesitter-locals.partial')
 local index = require('nvim-treesitter-locals.index')
 local langs = require('nvim-treesitter-locals.lang')
 local symbols = require('nvim-treesitter-locals.symbols')
+local ui = require('nvim-treesitter-locals.ui')
 
 local M = {}
 
@@ -16,6 +17,7 @@ local M = {}
 ---@field kind string capture kind (`function`, `var`, `field`, ...) or `keyword`
 ---@field detail? string file the name comes from, relative to the project root
 ---@field sort integer rank, lower first
+---@field at? integer[] {row, col} of a definition or use of it, in that file or else in the text of tsl.Typing
 
 local MAX_WORKSPACE = 200 -- names taken from other files per request
 local IDENT = '[%w_\128-\255]*$'
@@ -150,6 +152,13 @@ end
 ---@field before string the text in front of the word
 ---@field after string the text behind the cursor
 
+---@class tsl.Answer what `at` of the items is about
+---@field id integer
+---@field typing tsl.Typing
+---@field root? string
+---@field files table<string, tsl.FileEntry> those that items came from
+
+local answer ---@type tsl.Answer? the last one
 local last ---@type tsl.Typing? of the last word that stands nowhere else in its file
 
 --- Whether `word` stands in `text` anywhere but at byte `at`.
@@ -275,10 +284,10 @@ function M.complete(bufnr, pos, cb, dropped)
   local body = pack.literal and not sep and literal_at(bufnr, tree, row, start)
   local struct = body and pack.literal(body, source)
 
-  local function add(label, kind, sort, detail)
+  local function add(label, kind, sort, detail, occ)
     if not seen[label] and vim.startswith(label, prefix) and not langs.is_operator(label) then
       seen[label] = true
-      items[#items + 1] = { label = label, kind = kind, sort = sort, detail = detail }
+      items[#items + 1] = { label = label, kind = kind, sort = sort, detail = detail, at = occ and { occ.row, occ.col } }
     end
   end
 
@@ -287,21 +296,20 @@ function M.complete(bufnr, pos, cb, dropped)
     return o.row == row and o.col <= col and col <= o.end_col
   end
 
-  --- Whether a symbol of the buffer occurs anywhere but as the word being typed.
+  --- Where a symbol of the buffer occurs, but for the word being typed: a definition if there is one.
   local function elsewhere(sym)
     for _, list in ipairs({ sym.defs, sym.refs }) do
       for _, o in ipairs(list) do
         if not typed(o) then
-          return true
+          return o
         end
       end
     end
-    return false
   end
 
-  --- Whether a member is defined on `owner`. `here`: a symbol of the buffer; `public`: others can reach it.
+  --- Where a member is defined on `owner`. `here`: a symbol of the buffer; `public`: others can reach it.
   local function owned(sym, owner, here, public)
-    return sym.vis == 'member' and vim.iter(sym.defs):any(function(def)
+    return sym.vis == 'member' and vim.iter(sym.defs):find(function(def)
       return def.recv == owner and not (here and typed(def)) and not (public and (def.private or sym.name:find('^#')))
     end)
   end
@@ -315,7 +323,8 @@ function M.complete(bufnr, pos, cb, dropped)
     return x.row < y.row or x.row == y.row and x.col < y.col
   end
 
-  --- Defined symbols of one file; `rank(sym)` is the sort rank or nil to leave it out.
+  --- Defined symbols of one file; `rank(sym)` is the definition that is meant, `true` for the first or nil to leave
+  --- it out, and the sort rank.
   --- Returns false when the cap on names from other files was hit.
   local taken = 0
   local function offer(syms, rank, path, root)
@@ -326,14 +335,17 @@ function M.complete(bufnr, pos, cb, dropped)
       table.sort(syms, above)
     end
     for _, sym in ipairs(syms) do
-      local sort = sym.defs[1] and not seen[sym.name] and vim.startswith(sym.name, prefix) and not langs.is_operator(sym.name) and rank(sym)
-      if sort then
+      local def, sort = nil, nil
+      if sym.defs[1] and not seen[sym.name] and vim.startswith(sym.name, prefix) and not langs.is_operator(sym.name) then
+        def, sort = rank(sym)
+      end
+      if def then
         if path and taken == MAX_WORKSPACE then
           incomplete = true
           return false
         end
         taken = taken + (path and 1 or 0)
-        add(sym.name, sym.defs[1].kind or sym.kind, sort, path and path:sub(#root + 2))
+        add(sym.name, sym.defs[1].kind or sym.kind, sort, path and path:sub(#root + 2), def == true and sym.defs[1] or def)
       end
     end
     return true
@@ -416,7 +428,7 @@ function M.complete(bufnr, pos, cb, dropped)
       local here = place.file == file
       known = known and (i == 1 or (here and analysis.bases or idx.files[place.file].bases)[place.name] ~= nil)
       offer(not (super == 'own' and i == 1) and (here and analysis.symbols or starting(idx, place.file)) or {}, function(sym)
-        return owned(sym, place.name, here, super or place.name ~= owner) and sort
+        return owned(sym, place.name, here, super or place.name ~= owner), sort
       end, not here and place.file or nil, idx and idx.root)
     end
     return known
@@ -443,12 +455,13 @@ function M.complete(bufnr, pos, cb, dropped)
       for _, syms in ipairs({ here and analysis.symbols or {}, idx and idx.files[place.file] and starting(idx, place.file) or {} }) do
         for _, sym in ipairs(syms) do
           local open = vim.startswith(sym.name, prefix) and not written[sym.name] and not (hidden and not sym.name:find('^%u'))
-          if open and (sym.vis == 'member' and vim.iter(sym.defs):any(function(def)
+          local occ = open and (sym.vis == 'member' and vim.iter(sym.defs):find(function(def)
             return def.recv == place.name and (def.kind or sym.kind) == 'field'
-          end) or vim.iter(sym.refs):any(function(ref)
+          end) or vim.iter(sym.refs):find(function(ref)
             return ref.embed == place.name
-          end)) then
-            add(sym.name, 'field', 0, not here and place.file:sub(#idx.root + 2) or nil)
+          end))
+          if occ then
+            add(sym.name, 'field', 0, not here and place.file:sub(#idx.root + 2) or nil, (not here or syms == analysis.symbols) and occ or nil)
           end
         end
       end
@@ -488,19 +501,19 @@ function M.complete(bufnr, pos, cb, dropped)
       return above(b, a)
     end)
     for _, sym in ipairs(visible) do
-      add(sym.name, sym.kind, sym.vis == 'local' and 1 or 2)
+      add(sym.name, sym.kind, sym.vis == 'local' and 1 or 2, nil, elsewhere(sym))
     end
     -- where members are also reached by bare name (methods of a Java class), offer those of the
     -- scopes around the cursor
     offer(analysis.symbols, function(sym)
-      return sym.vis == 'member' and elsewhere(sym) and vim.iter(sym.defs):any(bare) and 2
+      return sym.vis == 'member' and elsewhere(sym) and vim.iter(sym.defs):find(bare), 2
     end)
     for _, owner in ipairs(BARE[analysis.lang] and enclosing() or {}) do
       lineage(idx, owner, 2)
     end
     if idx and prefix ~= '' then
       scan(idx, function(sym)
-        return sym.vis == 'export' and 3
+        return sym.vis == 'export', 3
       end)
     end
     for word in (not module and pack.keywords or group == 'ecma' and 'default' or ''):gmatch('%S+') do
@@ -517,14 +530,14 @@ function M.complete(bufnr, pos, cb, dropped)
       defined = defined or sym.name == owner and sym.vis ~= 'extern' and #sym.defs > 0
     end
     offer(analysis.symbols, function(sym)
-      return owned(sym, owner, true) and 1
+      return owned(sym, owner, true), 1
     end)
     if idx and (pack.merge_exports or not defined) then
       for path in pairs(idx.owners[owner] or {}) do
         if path ~= file and langs.group(idx.files[path].lang) == group then
           found = true
           offer(starting(idx, path), function(sym)
-            return owned(sym, owner) and 1
+            return owned(sym, owner), 1
           end, path, idx.root)
         end
       end
@@ -569,7 +582,7 @@ function M.complete(bufnr, pos, cb, dropped)
       local entry, syms = idx.files[path], index.syms(idx, path)
       if not whole then
         local function member(sym)
-          return owned(sym, item) and 1
+          return owned(sym, item), 1
         end
         known = vim.iter(syms):any(member) or known
         offer(syms, member, path, idx.root)
@@ -580,12 +593,12 @@ function M.complete(bufnr, pos, cb, dropped)
         local unknown = entry.lang == 'lua' and #owners == 1
         offer(syms, function(sym)
           if sym.vis == 'member' then
-            return (unknown or vim.iter(owners):any(function(owner)
-              return owned(sym, owner)
-            end)) and 1
+            return unknown or vim.iter(owners):map(function(owner)
+              return owned(sym, owner) or nil
+            end):next(), 1
           end
           local hidden = entry.lang == 'go' and not sym.name:find('^%u') or exports[sym.name]
-          return pack.qualified and sym.vis == 'export' and not hidden and 1
+          return pack.qualified and sym.vis == 'export' and not hidden, 1
         end, path, idx.root)
       end
     end
@@ -643,11 +656,11 @@ function M.complete(bufnr, pos, cb, dropped)
     offer(analysis.symbols, function(sym)
       -- a field or method bound in its class body (C++) is a member as well
       local member = sym.vis == 'member' or sym.vis == 'local' and (sym.kind == 'field' or sym.kind == 'method')
-      return member and elsewhere(sym) and 2
+      return member and elsewhere(sym), 2
     end)
     if idx and not SELF[recv] then
       scan(idx, function(sym)
-        return sym.vis == 'member' and 3
+        return sym.vis == 'member', 3
       end)
     end
   end
@@ -709,19 +722,19 @@ function M.complete(bufnr, pos, cb, dropped)
           if at == file and vim.iter(sym.defs):all(typed) then
             return nil
           elseif group ~= 'ecma' then
-            return (sym.vis == 'export' or init and sym.imports) and 1
+            return sym.vis == 'export' or init and sym.imports ~= nil, 1
           elseif sym.vis == 'member' then
-            return owned(sym, 'exports') and 1
+            return owned(sym, 'exports'), 1
           elseif (entry.exports or {})[sym.name] and (exported(sym.defs[1].row) or 'default') == 'default' then
             return nil
           end
-          return sym.vis == 'export' and (sym.module or sym.ns == 'module') and 1
+          return sym.vis == 'export' and (sym.module or sym.ns == 'module') and true, 1
         end, at, idx.root)
         for _, sym in ipairs(syms) do -- `export { a } from './m'`
           if sym.ns == 'module' and vim.iter(sym.imports or {}):any(function(i)
             return not entry.imports[i].as
           end) then
-            add(sym.name, sym.kind, 1, detail)
+            add(sym.name, sym.kind, 1, detail, sym.defs[1] or sym.refs[1])
           end
         end
         if group == 'ecma' and from == file and vim.startswith('default', prefix) and has_default(at) then
@@ -786,6 +799,14 @@ function M.complete(bufnr, pos, cb, dropped)
       end
       return a.label < b.label
     end)
+    local files = {}
+    for _, item in ipairs(items) do
+      local path = item.at and item.detail and idx.root .. '/' .. item.detail
+      if path then
+        files[path] = idx.files[path]
+      end
+    end
+    answer = { id = (answer and answer.id or 0) + 1, typing = typing, root = idx and idx.root, files = files }
     cb(items, incomplete)
   end
 
@@ -800,6 +821,35 @@ function M.complete(bufnr, pos, cb, dropped)
   end
 end
 
+--- Whether nothing but the word at the cursor, on one line, changed in a buffer since.
+---@param typing tsl.Typing
+---@return boolean
+local function unchanged(typing)
+  if not api.nvim_buf_is_loaded(typing.bufnr) then
+    return false
+  end
+  local text = table.concat(api.nvim_buf_get_lines(typing.bufnr, 0, -1, false), '\n') .. '\n'
+  local before, after = #typing.before, #typing.after
+  return #text >= before + after and vim.startswith(text, typing.before) and vim.endswith(text, typing.after)
+    and not text:sub(before + 1, #text - after):find('\n', 1, true)
+end
+
+--- What hover shows for an item of the last answer.
+---@param item lsp.CompletionItem
+---@param cb fun(doc: lsp.MarkupContent?) nil when there is no definition, or it may have moved since
+local function document(item, cb)
+  local id, row, col = unpack(item.data or {})
+  local from = answer
+  if not from or id ~= from.id or not unchanged(from.typing) then
+    return cb(nil)
+  end
+  local typing, file = from.typing, item.detail and from.root .. '/' .. item.detail
+  local known = setmetatable({ typed = true }, { __index = typing.analysis })
+  symbols.hover(typing.bufnr, { row, col, name = item.label, file = file, entry = from.files[file] }, function(hover)
+    cb(hover and unchanged(typing) and ui.markdown(hover) or nil)
+  end, known)
+end
+
 -- capture kind -> LSP CompletionItemKind
 local KINDS = {
   method = 2, ['function'] = 3, field = 5, var = 6, parameter = 6, class = 7, type = 7, interface = 8, import = 9,
@@ -807,7 +857,7 @@ local KINDS = {
 }
 
 M.lsp = {
-  capabilities = { completionProvider = { triggerCharacters = { '.', ':', '>', '/' } } },
+  capabilities = { completionProvider = { triggerCharacters = { '.', ':', '>', '/' }, resolveProvider = true } },
   handlers = {
     ['textDocument/completion'] = function(bufnr, params, reply, dropped)
       local pos = { params.position.line, params.position.character }
@@ -822,10 +872,16 @@ M.lsp = {
         reply({
           isIncomplete = incomplete,
           items = vim.tbl_map(function(item)
-            return { label = item.label, kind = KINDS[item.kind] or 6, detail = item.detail, sortText = item.sort .. item.label }
+            local data = item.at and { answer.id, item.at[1], item.at[2] }
+            return { label = item.label, kind = KINDS[item.kind] or 6, detail = item.detail, sortText = item.sort .. item.label, data = data }
           end, items),
         })
       end, dropped)
+    end,
+    ['completionItem/resolve'] = function(_, item, reply)
+      document(item, function(doc)
+        reply(doc and vim.tbl_extend('force', item, { documentation = doc }) or nil)
+      end)
     end,
   },
 }

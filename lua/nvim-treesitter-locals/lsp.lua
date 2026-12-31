@@ -212,14 +212,7 @@ end
 
 handlers['textDocument/hover'] = function(bufnr, params, reply)
   symbols.hover(bufnr, { params.position.line, params.position.character }, function(hover)
-    if not hover then
-      return reply(nil)
-    end
-    local value = ('```%s\n%s\n```'):format(hover.filetype, table.concat(hover.lines, '\n'))
-    if not hover.loc.bufnr then
-      value = value .. ('\n\n*%s:%d*'):format(vim.fn.fnamemodify(hover.loc.file, ':~:.'), hover.loc.row + 1)
-    end
-    reply({ contents = { kind = 'markdown', value = value } })
+    reply(hover and { contents = ui.markdown(hover) } or nil)
   end)
 end
 

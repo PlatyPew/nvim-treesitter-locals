@@ -414,6 +414,18 @@ local function stamp(path)
 end
 M.stamp = stamp
 
+--- Whether the text of a file is still the one that its entry was made from.
+---@param index tsl.Index
+---@param path string
+---@return boolean
+function M.current(index, path)
+  local entry = index.files[path]
+  if entry and entry.buf then
+    return api.nvim_buf_is_loaded(entry.buf) and api.nvim_buf_get_changedtick(entry.buf) == entry.tick
+  end
+  return entry ~= nil and entry.sec ~= nil and stamp(path) == ('%d.%d.%d'):format(entry.sec, entry.nsec, entry.size)
+end
+
 local function cache_file(root)
   return vim.fn.stdpath('cache') .. '/nvim-treesitter-locals/' .. vim.fn.sha256(root) .. '.idx'
 end
