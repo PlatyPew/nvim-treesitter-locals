@@ -211,12 +211,7 @@ function M.query(lang, field)
   local key, pack = lang .. ':' .. field, M.get(lang)
   if queries[key] == nil then
     queries[key] = false -- also when there is no text, so that its file is looked for only once
-    local text
-    if field == 'locals' then
-      text = own_text(lang)
-    else
-      text = pack[field]
-    end
+    local text = field == 'locals' and own_text(lang) or pack[field]
     local newer = field == 'query' and pack.query_newer
     if text and newer and pcall(vim.treesitter.query.parse, lang, newer) then
       text = text .. newer
