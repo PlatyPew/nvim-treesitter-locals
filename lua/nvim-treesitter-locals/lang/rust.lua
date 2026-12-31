@@ -430,6 +430,22 @@ return {
   member_scopes = { declaration_list = 'member', mod_item = 'both' },
   -- `module::name` reaches a top-level item of module.rs; items of two files are never one symbol
   qualified = true,
+  -- methods of what is in most programs: Option, Result, Vec, slices, strings, iterators, maps, numbers, cells, atomics,
+  -- paths, durations. Left out: what types of a project often have as well (`next`, `poll`, `lock`, `send`, `insert`, `remove`)
+  builtin_methods = langs.set('abs all and_then any append as_bytes as_deref as_deref_mut as_millis as_mut as_mut_ptr as_mut_slice as_nanos as_ptr as_ref'
+    .. ' as_secs as_slice as_str binary_search borrow borrow_mut capacity ceil chain chars checked_add checked_div checked_mul'
+    .. ' checked_sub chunks clear clone cloned cmp collect compare_exchange compare_exchange_weak components concat contains contains_key'
+    .. ' copied copy_from_slice count dedup downcast downcast_mut downcast_ref drain elapsed ends_with entry enumerate eq err exists'
+    .. ' expect expect_err extend extend_from_slice fetch_add fetch_and fetch_or fetch_sub file_name filter filter_map find find_map'
+    .. ' first flat_map flatten floor fold for_each get get_or_init get_or_insert_with hash inspect into into_boxed_slice into_iter'
+    .. ' into_owned into_string is_dir is_empty is_err is_file is_none is_none_or is_ok is_ok_and is_some is_some_and iter iter_mut join'
+    .. ' keys last len lines load map map_err map_or map_or_else map_while max max_by_key min min_by_key ok ok_or ok_or_else or_default'
+    .. ' or_else or_insert or_insert_with parse partial_cmp partition path peekable pop pop_front position product push push_back'
+    .. ' push_front push_str reduce repeat replace resize retain rev rposition saturating_add saturating_mul saturating_sub scan skip'
+    .. ' skip_while sort sort_by sort_by_key sort_unstable splice split_at split_once split_whitespace starts_with step_by store'
+    .. ' strip_prefix strip_suffix sum swap swap_remove take take_while then_some to_owned to_path_buf to_string to_vec transpose trim'
+    .. ' trim_end trim_start truncate try_from try_into unwrap unwrap_err unwrap_or unwrap_or_default unwrap_or_else unzip values'
+    .. ' values_mut wake_by_ref will_wake windows with_capacity wrapping_add wrapping_sub zip'),
   keywords = KEYWORDS,
 
   -- the type or trait around `Self`

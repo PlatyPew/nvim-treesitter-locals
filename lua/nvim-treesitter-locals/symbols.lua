@@ -1308,6 +1308,58 @@ function Links:typed(loc)
   return group ~= nil and self.targets[group] ~= nil
 end
 
+--- Whether `loc` is `self.0.len()` in the body of the method `len`, which nearly always means that of another type (Rust).
+---@param loc tsl.Location
+---@param def tsl.Location
+---@return boolean
+local function delegates(loc, def)
+  return def.file == loc.file and def.vis == 'member' and is_function(def.kind) and def.range ~= nil and def.range[1] <= loc.row and loc.row <= def.range[2]
+end
+
+--- What `candidates` finds, without what a reference in Rust cannot mean: `Type::name` is a member of that type or of a
+--- trait, not of another type.
+---@param loc tsl.Location
+---@param how? string see `resolve`
+---@param start? boolean the origin: nothing rather than a guess
+---@return table<tsl.Group, true>, integer, boolean?
+function Links:fitting(loc, how, start)
+  local fits, count, unlikely = self:candidates(loc, how)
+  local idx, occ, recv = self.idx, loc.occ, loc.recv
+  if idx.files[loc.file].lang ~= 'rust' or loc.vis ~= 'member' or not next(fits) then
+    return fits, count, unlikely
+  elseif not occ.dot and recv and recv:find('^%u') and recv:find('%l') then
+    -- (`type Al = Type;`)
+    local places, known = entity(idx, loc.file, recv), false
+    for _, place in ipairs(places) do
+      local sym = place.name and defined(idx, place.file, place.name)
+      if sym and sym.kind == 'type' and not owns(idx, place.file, place.name) then
+        return fits, count, unlikely
+      end
+      known = known or sym ~= nil
+    end
+    local out, left = {}, 0
+    for group in pairs(fits) do
+      if vim.iter(group.family or { group }):any(function(one)
+        local owner = one.member and one.owner and defined(idx, one.file, one.owner)
+        return one.member and one.owner == recv or owner and owner.kind == 'interface'
+      end) then
+        out[group], left = true, left + #(group.family or { group })
+      end
+    end
+    if left < count and not known and not start then
+      return fits, count, true -- a type that a macro makes: it may have the method from the same macro
+    end
+    fits, count = out, left
+  elseif how == 'weak' then
+    unlikely = unlikely or vim.iter(pairs(fits)):any(function(group)
+      return vim.iter(group.defs):any(function(def)
+        return delegates(loc, def)
+      end)
+    end)
+  end
+  return fits, count, unlikely
+end
+
 --- Whether `loc`, a member of something of unknown type, is most likely a method that comes with the language.
 ---@param loc tsl.Location
 ---@return boolean
@@ -1922,7 +1974,8 @@ local function narrow(all, start, idx, pack, overrides)
     elseif start.occ.loose then
       links.targets, id = {}, '' -- `x['name']` of an unknown `x`: any string at all
     else
-      local fits, count, unlikely = links:candidates(start, how)
+      local fits, count, unlikely = links:fitting(start, how, true)
+      links.library = how == 'weak' and idx.files[start.file].lang == 'rust' and links:builtin(start)
       unlikely = unlikely or how == 'weak' and links:builtin(start)
       links.targets, links.possible, links.unsure = fits, count, unlikely and 'doubt' or how
     end
@@ -1951,7 +2004,7 @@ local function narrow(all, start, idx, pack, overrides)
           keep, loc.weak = true, 'set'
         end
       else
-        local fits, count, unlikely = links:candidates(loc, how)
+        local fits, count, unlikely = links:fitting(loc, how)
         if count == 0 and how == 'doubt' and pack.dir_package then
           -- Go `M{Name: 1}` where nothing has a field `Name`: the constant, if M is a map
           local top = links.groups[home(idx, loc.file) .. '\1']
@@ -2697,6 +2750,25 @@ function M.definition(bufnr, pos, cb, class, all, known)
     at, count = construction(bufnr, pos, known)
   end
   linked(bufnr, at or pos, function(occ, analysis, locs, idx, links)
+    if idx and occ and analysis.lang == 'rust' and occ.at == 'val' and not occ.def then
+      local own = {}
+      M.type_definition(bufnr, { occ.row, occ.col }, function(places)
+        own = vim.tbl_filter(function(loc)
+          return real_def(loc) and vim.iter(places):any(function(place)
+            return loc.file == place.file and loc.recv == place.name
+          end)
+        end, locs)
+      end, { analysis = analysis }, idx)
+      if #own == 0 and links.library then
+        return cb({}, nil, idx) -- `x.len()` on something of unknown type
+      end
+      local trait = vim.iter(own):any(function(loc) -- any type that has it may be meant
+        return (defined(idx, loc.file, loc.recv) or {}).kind == 'interface'
+      end)
+      locs = #own > 0 and not trait and own or vim.tbl_filter(function(loc)
+        return not (loc.def and delegates({ file = index.path(bufnr), row = occ.row }, loc))
+      end, locs)
+    end
     locs = fitting(idx, bufnr, occ, locs, pos.file)
     local defs, decls, imports = split_defs(locs, not class and occ or nil, all)
     local file = pos.file or index.path(bufnr)
@@ -4608,7 +4680,7 @@ local parsed = {} ---@type table<string, table> files that types were looked up 
 ---@param bufnr integer
 ---@param pos integer[]
 ---@param cb fun(locs: tsl.Location[]|tsl.Place[], open?: boolean)
----@param known? tsl.Typing|{ file: string, sources: table, whole: boolean } what the buffer is while the member at `pos`
+---@param known? tsl.Typing|{ analysis: tsl.Analysis }|{ file: string, sources: table, whole: boolean } what the buffer is while the member at `pos`
 ---  is typed, or a file of the index and what was read for it, `whole` if the variables in its functions count as well:
 ---  `cb` gets where the members of the object in front of it are, if that is certain, and whether there may be more
 ---@param all? tsl.Index with `known`
@@ -4638,7 +4710,7 @@ function M.type_definition(bufnr, pos, cb, known, all)
       ltree = ltree:lang() == parser:lang() and parser or ltree
       sources[file] = { file = file, bufnr = bufnr, text = bufnr, analysis = analysis, root = locals.tree((ltree:tree_for_range(range) or ltree:trees()[1]):root(), bufnr, ltree:lang()) }
     end
-    if known and analysis then
+    if known and known.root then
       sources[file].text, sources[file].root = known.text, known.root
     end
 

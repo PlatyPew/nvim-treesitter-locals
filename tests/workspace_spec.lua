@@ -834,6 +834,37 @@ local IMPORTS = {
     "b.rs:1:12 b.rs:2:9 macros.rs:1:13 main.rs:2:17 main.rs:2:36 use_it.rs:1:9",
   },
   {
+    "rust: a method that `std` has too, or that the one of its name calls on something else, leads nowhere",
+    {
+      ["a.rs"] = "struct Q;\nimpl Q {\n  fn into_iter(self) {}\n  fn is_unnamed(&self) { self.0.is_unnamed() }\n  fn mine(&self) {}\n}\nfn f(v: V) { v.into_iter(); v.mine(); }\n",
+    },
+    "a.rs", 6, 16, "definition",
+    "",
+  },
+  {
+    "rust: a method is that of the type its receiver is written with, whatever others have one of that name",
+    {
+      ["a.rs"] = "struct P; struct Q;\nimpl P { fn len(&self) {} fn go(&self) {} }\nimpl Q { fn len(&self) {} fn go(&self) {} }\nstruct R { q: Q }\nimpl R { fn len(&self) { self.q.len() } }\n",
+    },
+    "a.rs", 4, 32, "definition",
+    "a.rs:2:12",
+  },
+  {
+    "rust: a method that one of its name calls on something else is not itself",
+    { ["a.rs"] = "struct Q;\nimpl Q {\n  fn is_unnamed(&self) { self.0.is_unnamed() }\n}\n" },
+    "a.rs", 2, 32, "definition",
+    "",
+  },
+  {
+    "rust: the variant of an enum that a macro makes is not that of another enum, but may be of a trait",
+    {
+      ["a.rs"] = "make! { Ser { Wrap } }\npub enum Val { Wrap }\n",
+      ["b.rs"] = "use crate::a::{Ser, Val};\nfn f() { Ser::Wrap; Val::Wrap; Ser::build(); }\ntrait T { fn build() {} }\nimpl Val { fn build() {} }\n",
+    },
+    "b.rs", 1, 14, "definition",
+    "",
+  },
+  {
     "rust: a macro call around items is still a use of the macro",
     { ["a.rs"] = "macro_rules! cfg_a { () => {} }\ncfg_a! {\n  fn f() {}\n}\nmod m { cfg_a! { fn g() {} } }\n" },
     "a.rs", 0, 13, "references",
@@ -4243,6 +4274,14 @@ describe('imports', function()
         'a.py', 'class A:\n  def append(self): pass\nclass B(A):\n  def append(self): self.append(); super().append()\nB.append(1)\nout = []\nout.append(1)\n',
         'a.py:1:6 a.py:3:25 a.py:3:43 a.py:3:6 a.py:4:2', { 6, 4 },
       },
+      { -- (`b.iter()` is likely one of `std`, `self.0.named()` one of what `self.0` is)
+        'src/lib.rs', 'use x::E;\nstruct A; impl A { fn iter(&self) {} fn go(&self, b: B) { self.iter(); b.iter() } }\n',
+        'lib.rs:1:22 lib.rs:1:63', { 1, 73 }, 'It is not certain',
+      },
+      {
+        'src/lib.rs', 'struct A; impl A {\nfn named(&self) { self.0.named() }\n}\nfn f(a: A) { a.named() }\n',
+        'lib.rs:1:3 lib.rs:3:15', { 1, 25 }, 'It is not certain',
+      },
       {
         'src/lib.rs', 'trait T { fn clear(&self); }\nstruct A;\nimpl T for A { fn clear(&self) { self.clear() } }\nfn u() { String::new().clear() }\n',
         'lib.rs:0:13 lib.rs:2:18 lib.rs:2:38', { 3, 23 },
@@ -4257,13 +4296,13 @@ describe('imports', function()
       },
     }
     for _, case in ipairs(cases) do
-      local file, text, edits, use = unpack(case)
+      local file, text, edits, use, refusal = unpack(case)
       project({ [file] = text })
       local buf = open(file)
       local row, col = edits:match(':(%d+):(%d+)')
       local err, locs, skipped = await(symbols.rename, buf, { tonumber(row), tonumber(col) }, 'zz')
       assert.same({ edits, 1 }, { err or fmt(locs), skipped })
-      assert.matches('has 2 possible definitions', (await(symbols.rename, buf, use, 'zz')))
+      assert.matches(refusal or 'has 2 possible definitions', (await(symbols.rename, buf, use, 'zz')))
       vim.cmd('silent! %bwipeout!')
     end
   end)
