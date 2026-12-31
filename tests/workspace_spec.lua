@@ -4228,6 +4228,8 @@ describe('imports', function()
     local buf = open('a.ts')
     assert.equals('"Element" is a type of the browser; not renaming', (await(symbols.rename, buf, { 0, 22 }, 'zz')))
     assert.equals('"Window" is a type of the browser; not renaming', (await(symbols.rename, buf, { 2, 12 }, 'zz')))
+    project({ ['a.ts'] = 'export interface Window { mine: string }\nlet w: Window;\n' })
+    assert.equals('a.ts:0:17 a.ts:1:7', fmt(select(2, await(symbols.rename, open('a.ts'), { 0, 17 }, 'zz'))))
   end)
 
   it('counts uses it cannot link when it renames an attribute, a parameter or a global', function()
