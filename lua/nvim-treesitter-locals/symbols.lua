@@ -3574,15 +3574,27 @@ function M.read_lines(file, bufnr, first, last)
   return ok and vim.list_slice(lines, first + 1, math.min(last + 1, #lines)) or {}
 end
 
---- The comment that `lines` start with, written `//` or `/* */`.
-local function comment_of(lines)
-  local out, open = {}, false
+-- How a line starts that is a comment, where that is not `//` or `/*`.
+local COMMENT = { lua = '^%s*%-%-', python = '^%s*#' }
+
+--- The comment that `lines` start with.
+---@param lines string[]
+---@param lang? string
+---@return string[]
+local function comment_of(lines, lang)
+  local out, close = {}, nil
   for _, line in ipairs(lines) do
-    if not open and not line:find('^%s*/[/*]') then
-      break
+    if not close then
+      if not line:find(COMMENT[lang] or '^%s*/[/*]') then
+        break
+      end
+      local level = line:match('^%s*%-%-%[(=*)%[')
+      close = level and ']' .. level .. ']' or line:find('^%s*/%*') and '*/' or nil
     end
     out[#out + 1] = line
-    open = (open or line:find('^%s*/%*') ~= nil) and not line:find('*/', 1, true)
+    if close and line:find(close, 1, true) then
+      close = nil
+    end
   end
   return out
 end
@@ -3631,10 +3643,9 @@ function M.hover(bufnr, pos, cb)
     if #lines == 0 then
       return cb(nil)
     end
-    local comment = #comment_of(lines)
-    -- (the name of a typedef in C may stand behind a long body)
-    local above = analysis and langs.get(analysis.lang).merge_exports and comment or math.max(loc.row - first, 0)
-    local most = above + HOVER_LINES
+    -- (not the lines above the name: these may be the body of a typedef in C, or a group of constants in Go)
+    local comment = #comment_of(lines, analysis and analysis.lang)
+    local most = comment + HOVER_LINES
     if last - first >= most then
       lines = vim.list_slice(lines, 1, most)
       lines[#lines + 1] = '…'

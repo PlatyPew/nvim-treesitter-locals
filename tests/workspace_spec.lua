@@ -2239,10 +2239,18 @@ describe('imports', function()
     local doc = ('/// Line.\n'):rep(20)
     project({ ['a.rs'] = doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(20) .. '}\n' })
     local lines = await(symbols.hover, open('a.rs'), { 21, 3 }).lines
-    assert.equals(doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(15) .. '…', table.concat(lines, '\n'))
-    doc = ('-- Line.\n'):rep(20)
-    project({ ['a.lua'] = doc .. 'local function f() end\n' })
-    assert.equals(doc .. 'local function f() end', table.concat(await(symbols.hover, open('a.lua'), { 20, 15 }).lines, '\n'))
+    assert.equals(doc .. '#[inline]\nfn f() {\n' .. ('  g();\n'):rep(14) .. '…', table.concat(lines, '\n'))
+    for _, case in ipairs({
+      { 'a.lua', ('-- Line.\n'):rep(20), 'local function f() end', 15 },
+      { 'a.lua', '--[=[\n' .. (']] Line.\n'):rep(18) .. ']=]\n', 'local function f() end', 15 },
+      { 'a.py', ('# Line.\n'):rep(20), 'def f(): pass', 4 },
+    }) do
+      project({ [case[1]] = case[2] .. case[3] .. '\n' })
+      assert.equals(case[2] .. case[3], table.concat(await(symbols.hover, open(case[1]), { 20, case[4] }).lines, '\n'))
+    end
+    -- other names above are no comment
+    project({ ['a.go'] = 'package a\nconst (\n' .. ('\t_ = 0\n'):rep(30) .. '\tC = 1\n)\n' })
+    assert.equals(17, #await(symbols.hover, open('a.go'), { 32, 1 }).lines)
   end)
 
   it('goes from an interface of Go to the types that have methods of all its names', function()
