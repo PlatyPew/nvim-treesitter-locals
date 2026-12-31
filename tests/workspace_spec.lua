@@ -120,6 +120,24 @@ local IMPORTS = {
     "a.py:0:4 b.py:0:4",
   },
   {
+    "python: what `parse_args()` returns has the options of the command line, not the attribute of a class",
+    {
+      ["a.py"] = "class C:\n    def __init__(self): self.out = 1\ndef f(c): return c.out\n",
+      ["b.py"] = "p = ArgumentParser()\nargs = p.parse_args()\nprint(args.out, args.out)\n",
+    },
+    "a.py", 1, 29, "rename",
+    "a.py:1:29 a.py:2:19",
+  },
+  {
+    "python: an option of the command line is used wherever the same variable has it",
+    {
+      ["a.py"] = "class C:\n    out = 1\n",
+      ["b.py"] = "def f():\n    args = p.parse_args()\n    print(args.out, args.out)\n",
+    },
+    "b.py", 2, 15, "references",
+    "b.py:2:15 b.py:2:25",
+  },
+  {
     "python: a dunder attribute set through a variable is none of the one class that has it as well",
     {
       ["a.py"] = "class C:\n    __signature__ = 1\n",

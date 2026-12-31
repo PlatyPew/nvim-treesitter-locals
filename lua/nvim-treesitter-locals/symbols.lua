@@ -1736,6 +1736,7 @@ local function narrow(all, start, idx, pack, overrides)
           fits = top and { [top] = true } or fits
         end
         keep = nothing or meet(fits, links.targets)
+          or start.occ.loose and loc.file == start.file and loc.occ.own ~= nil and loc.occ.own == start.occ.own
         loc.weak = (how == 'doubt' or res or count > 1 or unlikely or loc.occ.loose or links:builtin(loc)) and true or nil
       end
       loc.weak = loc.weak or keep and links:sets_parameter(loc) or nil

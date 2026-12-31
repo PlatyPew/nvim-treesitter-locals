@@ -49,6 +49,7 @@ end
 ---@field named table<string, tsl.python.Class> by path
 ---@field count table<string, integer> classes (paths) with that name
 ---@field modules table<string, true> dotted modules imported whole (`import a.b`)
+---@field parsed table<string, true> variables set to what `parse_args()` returns, the options of the command line
 ---@field replace table<string, true> names the `replace` of dataclasses or copy is imported under
 
 --- Names of the function or class `node` and of those around it, joined by dots.
@@ -136,14 +137,18 @@ local function facts_of(node, source)
     (assignment left: [(identifier) @bound (pattern_list (identifier) @bound) (tuple_pattern (identifier) @bound)])
     (assignment left: [(attribute) @field (pattern_list (attribute) @field)])
     (as_pattern_target (attribute) @field)
+    (assignment left: (identifier) @parsed right: (call function: (attribute attribute: (identifier) @_call))
+      (#eq? @_call "parse_args"))
     (import_from_statement module_name: (dotted_name) @_from name: [
       (dotted_name) @replace (aliased_import name: (dotted_name) @replace)]
       (#any-of? @_from "dataclasses" "copy") (#eq? @replace "replace"))
   ]])
-  local facts = { root = root, governed = {}, ruled = {}, bound = {}, functions = {}, classes = {}, named = {}, count = {}, modules = {}, replace = {} }
+  local facts = { root = root, governed = {}, ruled = {}, bound = {}, functions = {}, classes = {}, named = {}, count = {}, modules = {}, parsed = {}, replace = {} }
   for id, n in query:iter_captures(root, source) do
     local cap = query.captures[id]
-    if cap == '_from' then -- only there for its predicate
+    if cap == '_from' or cap == '_call' then -- only there for its predicate
+    elseif cap == 'parsed' then
+      facts.parsed[ts.get_node_text(n, source)] = true
     elseif cap == 'replace' then
       facts.replace[ts.get_node_text(n:parent():field('alias')[1] or n, source)] = true
     elseif cap == 'module' then
@@ -560,7 +565,9 @@ return {
       if is_field(node, 'attribute') then
         local facts, object = facts_of(node, source), parent:field('object')[1]
         local path = object:type() == 'attribute' and ts.get_node_text(object, source)
-        return { member = true, recv = path and facts.modules[path] and path or owner_of(object, name, facts, source) }
+        local owner = path and facts.modules[path] and path or owner_of(object, name, facts, source)
+        local parsed = object:type() == 'identifier' and facts.parsed[ts.get_node_text(object, source)]
+        return { member = true, recv = owner, loose = parsed and not owner or nil }
       end
     elseif ptype == 'keyword_argument' then
       if is_field(node, 'name') then
