@@ -1702,15 +1702,12 @@ local function read_config(index, file)
       table.insert(config.rules, rule)
     end
     if config.base and not (config.paths and config.paths['*']) then
-      table.insert(
-        config.rules,
-        {
-          pattern = '*',
-          targets = { config.base .. '/*' },
-          config = file,
-          source = config.base_file,
-        }
-      )
+      table.insert(config.rules, {
+        pattern = '*',
+        targets = { config.base .. '/*' },
+        config = file,
+        source = config.base_file,
+      })
     end
     local function rank(rule)
       return rule.pattern:find('*', 1, true) or math.huge

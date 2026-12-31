@@ -1409,17 +1409,14 @@ function M.analyze(root, source, lang, part)
     end
   end
 
-  local analysis = setmetatable(
-    {
-      lang = lang,
-      symbols = symbols,
-      occs = occs,
-      imports = {},
-      bases = bases,
-      spaces = spaces[1] and M.sort(spaces),
-    },
-    Analysis
-  )
+  local analysis = setmetatable({
+    lang = lang,
+    symbols = symbols,
+    occs = occs,
+    imports = {},
+    bases = bases,
+    spaces = spaces[1] and M.sort(spaces),
+  }, Analysis)
   analysis.top = not part
       and {
         syms = root_scope.syms,

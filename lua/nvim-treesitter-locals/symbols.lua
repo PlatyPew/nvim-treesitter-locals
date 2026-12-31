@@ -274,17 +274,14 @@ local locate
 ---@field fresh? true done in the current round of its cycle
 
 local function place_id(place)
-  return table.concat(
-    {
-      place.file,
-      place.name or '',
-      place.owner or '',
-      place.mod or '',
-      tostring(place.loose),
-      tostring(place.star),
-    },
-    '\0'
-  )
+  return table.concat({
+    place.file,
+    place.name or '',
+    place.owner or '',
+    place.mod or '',
+    tostring(place.loose),
+    tostring(place.star),
+  }, '\0')
 end
 
 --- Memoize `fn(idx, a, b)` until a file of the index changes. Barrel files that export their own importers
@@ -4944,7 +4941,8 @@ local function type_places(idx, file, name, bases)
   end
   local out, defs = {}, defs_at(idx, (entity(idx, file, name)))
   if
-    pack_of(idx, file).merge_exports and vim.iter(defs):all(function(def)
+    pack_of(idx, file).merge_exports
+    and vim.iter(defs):all(function(def)
       return def.decl
     end)
   then -- `class Base;` here, the class itself in an included file
@@ -5112,7 +5110,8 @@ function Links:foreign()
       end
       count = count
         + (
-          idx.files[loc.file].lang == 'java' and (loc.recv or '') ~= '' and overrides(loc) and 1 or 0
+          idx.files[loc.file].lang == 'java' and (loc.recv or '') ~= '' and overrides(loc) and 1
+          or 0
         )
     end
   end
@@ -6424,19 +6423,16 @@ function M.outgoing_calls(bufnr, pos, cb)
           or sym.vis == 'member'
         )
       then
-        local way = table.concat(
-          {
-            sym.name,
-            sym.vis,
-            sym.ns or '',
-            occ.at or '',
-            occ.own or '',
-            occ.recv or '',
-            occ.deep and (analysis.lang == 'zig' and occ.row .. ':' .. occ.col or 'd') or '',
-            table.concat(occ.via or {}, ','),
-          },
-          '\0'
-        )
+        local way = table.concat({
+          sym.name,
+          sym.vis,
+          sym.ns or '',
+          occ.at or '',
+          occ.own or '',
+          occ.recv or '',
+          occ.deep and (analysis.lang == 'zig' and occ.row .. ':' .. occ.col or 'd') or '',
+          table.concat(occ.via or {}, ','),
+        }, '\0')
         by_way[sym] = by_way[sym] or {}
         if not by_way[sym][way] then
           by_way[sym][way] = {}

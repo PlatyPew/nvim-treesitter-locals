@@ -772,15 +772,12 @@ it('gives each member of an object literal, object type or table its own range',
     for _, occ in ipairs(a.occs) do
       ranges[occ.sym.name] = occ.sym.vis == 'member' and occ.range or nil
     end
-    assert.same(
-      {
-        open = { 1, 3 },
-        close = { 4, 7 },
-        one = lang == 'typescript' and { 10, 10 } or nil,
-        two = lang == 'typescript' and { 11, 11 } or nil,
-      },
-      ranges
-    )
+    assert.same({
+      open = { 1, 3 },
+      close = { 4, 7 },
+      one = lang == 'typescript' and { 10, 10 } or nil,
+      two = lang == 'typescript' and { 11, 11 } or nil,
+    }, ranges)
   end
 end)
 
@@ -1150,15 +1147,12 @@ describe('completion while a function is typed in', function()
     -- the class is that of another function's attribute, the parameter is used elsewhere
     local python =
       'class A:\n    pass\n\ndef f(%s):\n    %s\n\ndef g(a):\n    f(size=1)\n    return A().si\n'
-    compare(
-      'python',
-      {
-        python:format('b', 'A.x = b|'),
-        python:format('siz|', 'pass'),
-        python:format('size|', 'pass'),
-        python:format('a', 'A.size = 1; a.s|'),
-      }
-    )
+    compare('python', {
+      python:format('b', 'A.x = b|'),
+      python:format('siz|', 'pass'),
+      python:format('size|', 'pass'),
+      python:format('a', 'A.size = 1; a.s|'),
+    })
     -- the parser sees no parameter, but a call names it
     python = 'def f(a, siz%s\n    def h(b):\ndef g(c):\n    f(a=1, size=c)\n'
     compare('python', { python:format('|'), python:format('e|') })

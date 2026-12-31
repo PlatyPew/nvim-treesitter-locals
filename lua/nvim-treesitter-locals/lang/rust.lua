@@ -400,17 +400,14 @@ local function open_calls(own, text)
       if close and sound[inside] then
         local lead = close == from + 1 and 1 or 0
         local open = from + 1 - lead
-        vim.list_extend(
-          parts,
-          {
-            code:sub(done + 1, open - 1),
-            '{',
-            code:sub(open + 1, close - 1),
-            '}',
-            code:sub(close + 1, to - 1),
-            ' ',
-          }
-        )
+        vim.list_extend(parts, {
+          code:sub(done + 1, open - 1),
+          '{',
+          code:sub(open + 1, close - 1),
+          '}',
+          code:sub(close + 1, to - 1),
+          ' ',
+        })
         done, more = to, more or inside:find('!%s*{') ~= nil
         tree = tree:edit(from - lead, to, to, row, col - lead, end_row, end_col, end_row, end_col)
       end
@@ -661,15 +658,10 @@ return {
           return only_keywords(path) and { ns = 'macro' }
             or { ns = 'macro', member = true, recv = path:match('[%w_]+$') }
         end
-        return in_path(
-          node,
-          source,
-          relative(node, path, source)
-            or {
-              member = true,
-              recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$'),
-            }
-        )
+        return in_path(node, source, relative(node, path, source) or {
+          member = true,
+          recv = path == 'Self' and self_type(node, source) or path:match('[%w_]+$'),
+        })
       end
     elseif ptype == 'field_expression' and is_field(node, 'field') then
       local value = parent:field('value')[1]

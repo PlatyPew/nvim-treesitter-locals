@@ -819,9 +819,10 @@ local function respell(mv, from, to, group, path)
       end)
   local touched = lost
     or may_move(mv, from, path, group)
-    or not file and vim.iter(list):any(function(way)
-      return mv.map(way.at) ~= way.at
-    end)
+    or not file
+      and vim.iter(list):any(function(way)
+        return mv.map(way.at) ~= way.at
+      end)
   if not touched and dirname(from) == dirname(to) then
     return path
   elseif lost or path:find('${', 1, true) then

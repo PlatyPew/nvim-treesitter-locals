@@ -2816,12 +2816,9 @@ describe('workspace', function()
       keymaps = { signature_help = '<C-s>', extract_variable = 'ge', goto_next_usage = ']]' },
     })
     vim.notify = notify
-    assert.same(
-      {
-        'nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: extract_variable, signature_help',
-      },
-      told
-    )
+    assert.same({
+      'nvim-treesitter-locals: removed in 0.6, take it out of `keymaps`: extract_variable, signature_help',
+    }, told)
     open('b.lua')
     vim.wait(1000, function()
       return vim.fn.maparg(']]', 'n', false, true).desc == 'Next usage'
@@ -2865,17 +2862,14 @@ describe('workspace', function()
       press(3, 0, '4]]'),
     }
     vim.notify = notify
-    assert.same(
-      {
-        '1 already at the only result',
-        '1 already at the only result',
-        '2 nothing found',
-        '6 ',
-        '5 ',
-        '3 ',
-      },
-      got
-    )
+    assert.same({
+      '1 already at the only result',
+      '1 already at the only result',
+      '2 nothing found',
+      '6 ',
+      '5 ',
+      '3 ',
+    }, got)
   end)
 
   it('says that it does not support what another server answers', function()
@@ -3083,17 +3077,14 @@ describe('workspace', function()
       for _, loc in ipairs((await(symbols.workspace, open('b.lua'), 'find'))) do
         names[#names + 1] = loc.name .. ' ' .. loc.kind
       end
-      assert.same(
-        {
-          'find_c function',
-          'find_lua function',
-          'find_ts function',
-          'FindClass class',
-          'FindType interface',
-          'FindOut class',
-        },
-        names
-      )
+      assert.same({
+        'find_c function',
+        'find_lua function',
+        'find_ts function',
+        'FindClass class',
+        'FindType interface',
+        'FindOut class',
+      }, names)
     end
   )
 
@@ -3716,19 +3707,13 @@ describe('workspace', function()
     function()
       local locals, analyze, runs = require('nvim-treesitter-locals.locals'), nil, {}
       local buf = open('typed.py')
-      vim.api.nvim_buf_set_lines(
-        buf,
-        0,
-        -1,
-        false,
-        {
-          'class All:',
-          '    def m(self, one, two): pass',
-          '    def go(self):',
-          '',
-          '    def last(self): pass',
-        }
-      )
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+        'class All:',
+        '    def m(self, one, two): pass',
+        '    def go(self):',
+        '',
+        '    def last(self): pass',
+      })
       analyze = locals.analyze
       locals.analyze = function(...)
         runs[#runs] = runs[#runs] + 1
@@ -3877,19 +3862,16 @@ describe('workspace', function()
   end
 
   it('completes a word after an edit elsewhere was undone', function()
-    vim.fn.writefile(
-      {
-        '// one',
-        '// two',
-        'class Dog {',
-        '  void bark() {}',
-        '  void run() {',
-        '    b();',
-        '  }',
-        '}',
-      },
-      root .. '/Dog.java'
-    )
+    vim.fn.writefile({
+      '// one',
+      '// two',
+      'class Dog {',
+      '  void bark() {}',
+      '  void run() {',
+      '    b();',
+      '  }',
+      '}',
+    }, root .. '/Dog.java')
     local buf = open('Dog.java')
     assert.equals('bark', complete_at(buf, 5, '    ba();', 'ba')[1].label)
     local top = vim.api.nvim_buf_get_lines(buf, 0, 2, false)
@@ -3962,18 +3944,15 @@ describe('workspace', function()
 
   it('completes members like the full analysis while a function is typed in', function()
     vim.fn.writefile({ 'local M = {}', 'function M.trim() end', 'return M' }, root .. '/util.lua')
-    vim.fn.writefile(
-      {
-        'local function f()',
-        '  local util = 1',
-        'end',
-        'local function g()',
-        '',
-        'end',
-        'print(f, g)',
-      },
-      root .. '/v.lua'
-    )
+    vim.fn.writefile({
+      'local function f()',
+      '  local util = 1',
+      'end',
+      'local function g()',
+      '',
+      'end',
+      'print(f, g)',
+    }, root .. '/v.lua')
     local buf = open('v.lua')
     complete_at(buf, 4, '  p', 'p')
     -- `util` is something else in this file, if only in another function
@@ -4079,14 +4058,11 @@ describe('workspace', function()
       )
     )
     vim.fn.writefile({ 'struct Base { void other(); };' }, root .. '/cc_base.hpp')
-    vim.fn.writefile(
-      {
-        '#include "cc_base.hpp"',
-        'class Child : public Base { public: Child(); void own(); int otter; };',
-        'struct No { int ottawa; };',
-      },
-      root .. '/cc.hpp'
-    )
+    vim.fn.writefile({
+      '#include "cc_base.hpp"',
+      'class Child : public Base { public: Child(); void own(); int otter; };',
+      'struct No { int ottawa; };',
+    }, root .. '/cc.hpp')
     local cpp =
       '#include "cc.hpp"\nvoid Child::own() {%s}\nChild::Child() {\n  %s\n}\nvoid free_one() {\n  %s\n}\n'
     assert.equals('other otter', offered('cc.cpp', cpp:format(' ot| ', '', '')))
@@ -6678,16 +6654,12 @@ describe('imports', function()
       }) do
         project({ ['a.rs'] = 'fn f(x: i32) { m!(' .. text .. '); }\n' })
         local _, locs = await(symbols.rename, open('a.rs'), { 0, 5 }, 'zz')
-        assert.same(
-          { 2, fields },
-          {
-            #locs,
-            #vim.tbl_filter(function(loc)
-              return loc.text == 'x: zz'
-            end, locs),
-          },
-          text
-        )
+        assert.same({ 2, fields }, {
+          #locs,
+          #vim.tbl_filter(function(loc)
+            return loc.text == 'x: zz'
+          end, locs),
+        }, text)
         vim.cmd('silent! %bwipeout!')
       end
       project({ ['a.rs'] = 'struct Error;\nm! { enum Level { Error, Note } }\n' })
@@ -7184,14 +7156,9 @@ describe('imports', function()
           [dir .. '/main.py'] = ('import logging\nfrom %s.%s import setup\n'):format(dir, name),
           [dir .. '/db.py'] = 'from logging import INFO\n',
         }, { [dir .. '/logging.py'] = dir .. '/log.py' }, name == 'log')
-        assert.same(
-          name == 'logging'
-              and {
-                [dir .. '/main.py'] = ('import logging\nfrom %s.log import setup\n'):format(dir),
-              }
-            or {},
-          out
-        )
+        assert.same(name == 'logging' and {
+          [dir .. '/main.py'] = ('import logging\nfrom %s.log import setup\n'):format(dir),
+        } or {}, out)
         assert.equals(2, move.skipped)
       end
     end
@@ -7291,49 +7258,42 @@ describe('imports', function()
     assert.equals(1, move.skipped)
 
     -- a system header, two files an include may mean, one that leaves its include directory
-    out, move = moved(
-      {
-        ['src/string.h'] = '',
-        ['src/a.c'] = '#include <string.h>\n#include "string.h"\n',
-        ['one/lib/list.h'] = '',
-        ['two/lib/list.h'] = '',
-        ['one/b.c'] = '#include "lib/list.h"\n',
-        ['src/c.c'] = '#include "lib/list.h"\n',
-        ['include/x/y.h'] = '',
-        ['src/d.c'] = '#include "x/y.h"\n',
-        ['src/e.c'] = '#include "z.h"\n#include <stdlib.h>\n',
-        ['include/z.h'] = '',
-      },
-      {
-        ['src/string.h'] = 'src/text.h',
-        ['two/lib/list.h'] = 'two/lib/vec.h',
-        ['include/x/y.h'] = 'src/x.h',
-        ['one/b.c'] = 'one/z.h',
-      }
-    )
+    out, move = moved({
+      ['src/string.h'] = '',
+      ['src/a.c'] = '#include <string.h>\n#include "string.h"\n',
+      ['one/lib/list.h'] = '',
+      ['two/lib/list.h'] = '',
+      ['one/b.c'] = '#include "lib/list.h"\n',
+      ['src/c.c'] = '#include "lib/list.h"\n',
+      ['include/x/y.h'] = '',
+      ['src/d.c'] = '#include "x/y.h"\n',
+      ['src/e.c'] = '#include "z.h"\n#include <stdlib.h>\n',
+      ['include/z.h'] = '',
+    }, {
+      ['src/string.h'] = 'src/text.h',
+      ['two/lib/list.h'] = 'two/lib/vec.h',
+      ['include/x/y.h'] = 'src/x.h',
+      ['one/b.c'] = 'one/z.h',
+    })
     assert.same({ ['src/a.c'] = '#include <string.h>\n#include "text.h"\n' }, out)
     assert.equals(3, move.skipped)
     assert.same({ root .. '/src/e.c' }, move.captured)
 
     -- in angle brackets: never the file next to it, one of two, a system header, out of its directory
     for _, late in ipairs({ false, true }) do
-      out, move = moved(
-        {
-          ['include/mylib/x.h'] = '',
-          ['src/mylib/x.h'] = '',
-          ['src/a.c'] = '#include <mylib/x.h>\n#include "mylib/x.h"\n',
-          ['src/net/if.h'] = '',
-          ['src/m.c'] = '#include <net/if.h>\n#include "net/if.h"\n',
-          ['include/mylib/core.h'] = '',
-          ['include/mylib.h'] = '#include <mylib/core.h>\n',
-        },
-        {
-          ['src/mylib/x.h'] = 'src/mylib/priv.h',
-          ['src/net/if.h'] = 'src/net/iface.h',
-          ['include/mylib/core.h'] = 'src/core.h',
-        },
-        late
-      )
+      out, move = moved({
+        ['include/mylib/x.h'] = '',
+        ['src/mylib/x.h'] = '',
+        ['src/a.c'] = '#include <mylib/x.h>\n#include "mylib/x.h"\n',
+        ['src/net/if.h'] = '',
+        ['src/m.c'] = '#include <net/if.h>\n#include "net/if.h"\n',
+        ['include/mylib/core.h'] = '',
+        ['include/mylib.h'] = '#include <mylib/core.h>\n',
+      }, {
+        ['src/mylib/x.h'] = 'src/mylib/priv.h',
+        ['src/net/if.h'] = 'src/net/iface.h',
+        ['include/mylib/core.h'] = 'src/core.h',
+      }, late)
       assert.same({
         ['src/a.c'] = '#include <mylib/x.h>\n#include "mylib/priv.h"\n',
         ['src/m.c'] = '#include <net/if.h>\n#include "net/iface.h"\n',
@@ -7341,23 +7301,19 @@ describe('imports', function()
       assert.equals(3, move.skipped)
 
       -- files the index does not list, and a file that moves next to another header of that name
-      out, move = moved(
-        {
-          ['include/lib/ops.def'] = '',
-          ['include/lib/Core'] = '',
-          ['include/one.def'] = '',
-          ['src/a.c'] = '#include "lib/ops.def"\n#include <lib/Core>\n#include "one.def"\n#include <lib/none.h>\n',
-          ['include/util.h'] = '',
-          ['tests/util.h'] = '',
-          ['src/b.c'] = '#include "util.h"\n',
-        },
-        {
-          ['include/lib'] = 'include/lob',
-          ['include/one.def'] = 'include/two.def',
-          ['src/b.c'] = 'tests/b.c',
-        },
-        late
-      )
+      out, move = moved({
+        ['include/lib/ops.def'] = '',
+        ['include/lib/Core'] = '',
+        ['include/one.def'] = '',
+        ['src/a.c'] = '#include "lib/ops.def"\n#include <lib/Core>\n#include "one.def"\n#include <lib/none.h>\n',
+        ['include/util.h'] = '',
+        ['tests/util.h'] = '',
+        ['src/b.c'] = '#include "util.h"\n',
+      }, {
+        ['include/lib'] = 'include/lob',
+        ['include/one.def'] = 'include/two.def',
+        ['src/b.c'] = 'tests/b.c',
+      }, late)
       assert.same({}, out)
       assert.equals(4, move.skipped)
     end
@@ -7515,16 +7471,13 @@ describe('imports', function()
     explore(client, 'util.ts', 'a.ts')
     explore(client, 'h.py', 'hello.py')
     import = "import { u } from './a';"
-    assert.same(
-      {
-        import,
-        '/* éé */ ' .. import,
-        'import hello; x = "é"; hello.g()',
-        '// new\n' .. import,
-        '// new\n' .. import,
-      },
-      { text('bom.ts'), text('latin1.ts'), text('m.py'), text('again.ts'), text('stale.ts') }
-    )
+    assert.same({
+      import,
+      '/* éé */ ' .. import,
+      'import hello; x = "é"; hello.g()',
+      '// new\n' .. import,
+      '// new\n' .. import,
+    }, { text('bom.ts'), text('latin1.ts'), text('m.py'), text('again.ts'), text('stale.ts') })
   end)
 
   it('keeps unsaved import edits of a file that moves again', function()
@@ -7600,15 +7553,12 @@ describe('imports', function()
   end)
 
   it('edits files that something unloads again', function()
-    local client = served(
-      {
-        ['util.ts'] = '',
-        ['main.ts'] = '',
-        ['a.ts'] = "import './util';",
-        ['b.ts'] = "import './util';",
-      },
-      'main.ts'
-    )
+    local client = served({
+      ['util.ts'] = '',
+      ['main.ts'] = '',
+      ['a.ts'] = "import './util';",
+      ['b.ts'] = "import './util';",
+    }, 'main.ts')
     local id = vim.api.nvim_create_autocmd('BufReadPost', {
       callback = function(args)
         vim.uv.sleep(20) -- a turn each
