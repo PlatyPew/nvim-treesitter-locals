@@ -2735,6 +2735,22 @@ describe('imports', function()
     end
   end)
 
+  it('refuses to give a method the name of one that a derived or base class has', function()
+    for _, case in ipairs({
+      { 'a.js', 'class A { m() {} }\nclass B extends A {}\nclass C extends B { item() { this.m(); } }\n', 10, 'C' },
+      { 'a.js', 'class A extends B { m() {} }\nclass B { item() {} }\nclass C { m() {} }\n', 20, 'B' },
+      { 'a.ts', 'interface I { m(): void }\nclass A implements I { item() { this.m(); } }\n', 14, 'A' },
+      { 'a.py', 'class A: m = 1\nclass B(A):\n  def item(self): return self.m\n', 9, 'B' },
+      { 'A.java', 'class A extends B { int m() { return 1; } }\nclass B { private int item() { return 1; } }\n', 24 }, -- not inherited
+      { 'a.js', 'class A { m() {} }\nclass B { item() {} }\n', 10 },
+    }) do
+      local file, text, col, owner = unpack(case)
+      project({ [file] = text })
+      assert.equals(owner and ('"item" already exists in %s'):format(owner), (await(symbols.rename, open(file), { 0, col }, 'item')))
+      vim.cmd('silent! %bwipeout!')
+    end
+  end)
+
   it('leaves uses on something of unknown type when it renames a method with its overrides', function()
     local cases = {
       {

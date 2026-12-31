@@ -2541,6 +2541,10 @@ function M.rename(bufnr, pos, new_name, cb)
           end
         end
       end
+      local kin = group.member and links:taken(new_name, sym.ns)
+      if kin then
+        return cb(('"%s" already exists in %s'):format(new_name, kin))
+      end
       if not group.member then
         local shared = has_globals(pack) and not group.module
         for path, syms in index.each(idx, new_name) do
@@ -2985,6 +2989,37 @@ function Links:foreign()
     end
   end
   return count
+end
+
+--- The class based on one with a target, or the base of one, that has a member called `name` already: one of the
+--- two would override or hide the other.
+---@param name string
+---@param ns? string see tsl.Occ
+---@return string?
+function Links:taken(name, ns)
+  if self.pack.dir_package or name:find('^__') or name:find('^#') then -- see `join_overrides`
+    return nil
+  end
+  local idx, supers, subs = self.idx, {}, {}
+  local _, resolve = types_of(idx)
+  for _, group in pairs(self.groups) do
+    local owned = group.member and (group.owner or '') ~= '' and self.targets[root_of(group)]
+    for _, type in ipairs(owned and resolve(group.file, group.owner) or {}) do
+      reach(type, 'supers', supers)
+      reach(type, 'subs', subs)
+    end
+  end
+  for path, syms in index.each(idx, name) do
+    for _, sym in ipairs(syms) do
+      for _, def in ipairs(sym.vis == 'member' and same_ns(sym.ns, ns, true) and sym.defs or {}) do
+        for _, type in ipairs((def.recv or '') ~= '' and resolve(path, def.recv) or {}) do
+          if subs[type] or supers[type] and not def.private then
+            return def.recv
+          end
+        end
+      end
+    end
+  end
 end
 
 --- Make one group of the methods that override or implement each other, so that a rename takes all of them.
