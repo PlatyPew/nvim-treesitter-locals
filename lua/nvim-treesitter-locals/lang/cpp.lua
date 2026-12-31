@@ -265,6 +265,8 @@ return vim.tbl_extend('force', c, {
       return false -- the stock query takes the call `f<int>(1)` and the text `a::b` for definitions
     elseif reserved(name) then
       return false -- in a misparsed class, `public:` is a label and `friend class A;` a variable
+    elseif ptype:find('type_parameter_declaration$') and parent:parent():parent():type() == 'ERROR' then
+      return false -- of a template the parser does not see the rest of: no name of the whole file
     end
     local at
     at, kind = c.declared(node, kind, source) -- nil: in an error or a macro, unless `misparsed`

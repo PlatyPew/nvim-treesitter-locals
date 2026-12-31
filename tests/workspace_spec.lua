@@ -497,6 +497,15 @@ local IMPORTS = {
     "a.h:1:24 a.h:2:5 b.cpp:3:5",
   },
   {
+    "cpp: a type parameter is not found in another file, also where the parser does not see what it belongs to",
+    {
+      ["a.h"] = "template <typename T>\n#if A\nclass [[nodiscard]] Status;\n#else\nclass Status;\n#endif\n",
+      ["b.cpp"] = "#include \"a.h\"\nvoid f(const T& a);\n",
+    },
+    "b.cpp", 1, 13, "definition",
+    "",
+  },
+  {
     "typescript: members of an interface merged with a namespace are found on values",
     {
       ["a.ts"] = "export namespace Uri { export function parse(s: string) {} }\nexport interface Uri { path(): string; }\n",
