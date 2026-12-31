@@ -393,13 +393,14 @@ find = cached('find', function(idx, file, name)
     return #places == 0 and owns(idx, file, name) and { { file = file, name = name, loose = true } } or places
   end
   places = {}
+  local direct, named = idx.files[file].lang == 'java', false -- its imports are for the file itself, never exported again
   for i, import in ipairs(idx.files[file].imports) do
     if import.name == name then
       vim.list_extend(places, (locate(idx, file, i)))
+      named = direct -- `import java.util.List;` comes before `import p.*;`
     end
   end
-  local direct = idx.files[file].lang == 'java' -- its imports are for the file itself, never exported again
-  for _, import in ipairs(#places == 0 and idx.files[file].imports or {}) do
+  for _, import in ipairs(#places == 0 and not named and idx.files[file].imports or {}) do
     if not import.name then
       for path in pairs((index.resolve(idx, file, import.path))) do
         for _, place in ipairs(not direct and find(idx, path, name) or defined(idx, path, name) and { { file = path, name = name } } or {}) do
@@ -541,6 +542,15 @@ local required = cached('required', function(idx, name)
   return out
 end)
 
+--- Java: whether the types of `path` have to be imported in `file`, and are not: it is in the folder of another package.
+local function unseen(idx, file, path)
+  local own = idx.files[path].imports[1] -- `package p;`
+  return own ~= nil and not own.name and vim.endswith(vim.fs.dirname(path), '/' .. own.path:gsub('%.', '/'))
+    and not vim.iter(idx.files[file].imports):any(function(import)
+      return not import.name and import.path == own.path -- (in another source folder)
+    end)
+end
+
 --- What a class, table or module called `name` is in `file`, as seen from its top level.
 ---@type fun(idx: tsl.Index, file: string, name: string): tsl.Place[], boolean? external
 local entity
@@ -577,7 +587,14 @@ entity = cached('entity', function(idx, file, name)
     end
   end
   if not external and has_globals(pack_of(idx, file)) then
-    return (globals(idx, idx.files[file].lang, name))
+    places = globals(idx, idx.files[file].lang, name)
+    if idx.files[file].lang == 'java' and #places > 0 then
+      places = vim.iter(places):filter(function(place)
+        return not unseen(idx, file, place.file)
+      end):totable()
+      external = #places == 0 or nil -- `List` is that of `import java.util.*;`
+    end
+    return places, external
   end
   return {}, external
 end)
@@ -1850,7 +1867,11 @@ function Links:reached(loc, add, found, import_id)
         lead({ file = file, name = recv })
       end
     else
-      vim.iter((entity(idx, file, recv))):each(lead)
+      local places, ext = entity(idx, file, recv)
+      if ext and idx.files[file].lang == 'java' then
+        return 'none', 'free\0' .. recv
+      end
+      vim.iter(places):each(lead)
     end
     for _, place in ipairs(path and not occ.deep and required(idx, path, '') or {}) do
       lead(place)

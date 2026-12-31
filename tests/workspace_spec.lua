@@ -1030,6 +1030,19 @@ local IMPORTS = {
     "A.java:1:28 Use.java:10:17 Use.java:6:45 Use.java:6:6 Use.java:7:11 Use.java:7:25 Use.java:8:23 Use.java:9:27",
   },
   {
+    "java: a class of another package has to be imported, and an import of its name comes before a wildcard",
+    {
+      ["p/List.java"] = "package p;\npublic class List { public static int of() { return 1; } }\n",
+      ["z/List.java"] = "package z;\npublic class List { public static int of() { return 1; } }\n",
+      ["test/p/T.java"] = "package p;\nclass T { int f(List l) { return l.of(); } }\n",
+      ["q/A.java"] = "package q;\nimport java.util.*;\nclass A { int f(List l) { return l.of() + List.of(); } }\n",
+      ["q/B.java"] = "package q;\nimport p.*;\nimport java.util.List;\nclass B { int f(List l) { return l.of(); } }\n",
+      ["q/C.java"] = "package q;\nimport p.*;\nclass C { int f(List l) { return l.of(); } }\n",
+    },
+    "p/List.java", 1, 38, "rename",
+    "C.java:2:35 List.java:1:38 T.java:1:35",
+  },
+  {
     "java: a field and a method of the same name are two things",
     {
       ["p/A.java"] = "package p;\npublic class A {\n  private static int size; public static int size() { return size; }\n  int f(A a) { return a.size + A.size() + size(); }\n}\n",
