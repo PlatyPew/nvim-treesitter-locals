@@ -54,6 +54,14 @@ local IMPORTS = {
     "a.py:2:13 b.py:2:2 b.py:3:5 e.py:2:5",
   },
   {
+    "python: a string in `__slots__` or `__match_args__` is a use of the attribute it names",
+    {
+      ["a.py"] = "class A:\n    __slots__ = ('x', 'y')\n    __match_args__ = 'x',\n    def f(self): self.x = 'x'\nclass B:\n    __slots__ = ['x']\n",
+    },
+    "a.py", 3, 22, "rename",
+    "a.py:1:18 a.py:2:22 a.py:3:22",
+  },
+  {
     "python: an import is a usage, even the only one, and a definition is not",
     {
       ["a.py"] = "def f(): pass\n",

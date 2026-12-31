@@ -224,12 +224,17 @@ local function defining(class, name, facts, inherited)
   return not inherited and class.fields[name] and label(class, facts) or nil, foreign
 end
 
+--- What the member `name` of an object of `class` carries as its owner.
+local function owner_in(class, name, facts)
+  local owner, foreign = defining(class, name, facts)
+  return owner or foreign or label(class, facts)
+end
+
 --- Class a member reached through `object` belongs to; nil when `object` names no known class.
 local function owner_of(object, name, facts, source)
   local class = class_of(object, facts, source)
   if class then
-    local owner, foreign = defining(class, name, facts)
-    return owner or foreign or label(class, facts)
+    return owner_in(class, name, facts)
   end
   class = super_of(object, facts, source)
   if class then
@@ -432,6 +437,11 @@ return {
       (#any-of? @_cast "cast" "typing.cast" "t.cast"))
     ((_ left: (identifier) @_all right: [(list (string (string_content) @local.reference)) (tuple (string (string_content) @local.reference))])
       (#eq? @_all "__all__") (#lua-match? @local.reference "^[%a_][%w_]*$"))
+    ; and the attributes in `__slots__ = ('a', 'b')`
+    (class_definition body: (block (expression_statement (assignment left: (identifier) @_slots right: [
+      (string (string_content) @local.reference)
+      (_ (string (string_content) @local.reference))]))
+      (#any-of? @_slots "__slots__" "__match_args__") (#lua-match? @local.reference "^[%a_][%w_]*$")))
   ]]):gsub('TYPEPARAM', TYPEPARAM),
 
   -- `import a.b` binds `a`, and `a.b` as receiver (see ref)
@@ -524,7 +534,11 @@ return {
     if node:type() == 'string_content' then
       local holder = parent:parent()
       local first = holder:type() == 'type' and not holder:prev_named_sibling()
-      if holder:type() == 'type' and holder:parent():type() == 'type_parameter' then
+      local slots = holder:type() == 'assignment' and holder or holder:parent()
+      local class = slots:type() == 'assignment' and class_around(node, facts_of(node, source))
+      if class and ts.get_node_text(slots:field('left')[1], source) ~= '__all__' then
+        return { member = true, recv = owner_in(class, name, facts_of(node, source)) }
+      elseif holder:type() == 'type' and holder:parent():type() == 'type_parameter' then
         holder = holder:parent():parent()
       elseif holder:type() ~= 'type' and holder:type() ~= 'subscript' then
         return { scope = 'global' } -- in `__all__` or `cast()`
