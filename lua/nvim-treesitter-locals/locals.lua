@@ -24,7 +24,7 @@ local M = {}
 ---@field recv? string members: the name it is reached through (`mod` in `mod.name`) or, for a
 ---  definition in a class-like scope, the name of that scope
 ---@field own? string members: the owner told apart from others called `recv`: `t@120` for a local
----  bound at byte 120, `.b` for the last name of a chain `a.b`
+---  bound at byte 120, `.b` for the last name of a chain `a.b`, `a.b` when any file gets there from a global `a`
 ---@field at? 'own'|'name'|'val'|'imp'|'free'|'lit' members reached through something: what `recv` is. The owner itself
 ---  (`self`, a name bound in the class body), a type or top-level name of this file, a value of
 ---  unknown type, bound by an import (`via`), bound by nothing in this file, a literal
@@ -805,7 +805,8 @@ function M.analyze(root, source, lang, part)
   --- (see `this_scope`) before.
   ---@param item table
   ---@param given string? the owner the pack knows
-  local function reached(item, given)
+  ---@param path string? see tsl.DefRule
+  local function reached(item, given, path)
     local left, first, last, sep = receiver(item.node, source)
     local whole_path = lang == 'rust' and left and sep == '::' and written_path(left, source) or nil
     first = whole_path and whole_path:match('^[%w_]+') or first
@@ -873,6 +874,10 @@ function M.analyze(root, source, lang, part)
         r.path = r.at == 'free' and whole_path or nil -- `other_crate::a::name`
       end
     end
+    if path then
+      r.at, r.deep = 'free', path:find('.', 1, true) and true or nil
+      r.own = r.deep and path or nil
+    end
     return r
   end
 
@@ -936,7 +941,7 @@ function M.analyze(root, source, lang, part)
     if is_member or (bind.member and rule.member ~= false) then
       local sym = member_symbol(name, kind, rule.ns)
       def.private, def.virtual, def.sets = rule.private, rule.virtual, rule.sets
-      local reach = reached(item, rule.recv)
+      local reach = reached(item, rule.recv, rule.path)
       if not reach.left then
         local body = is_owner(bind)
           or implicit and bind == root_scope and item.node:parent():parent() == root -- a file that is a struct (Zig)
@@ -962,7 +967,7 @@ function M.analyze(root, source, lang, part)
       end
       -- only `x.name = v` reaches the name through something
       reach.loose = rule.loose or nil
-      reach.at, reach.self, reach.head = reach.left and reach.at == 'val' and 'val' or nil, nil, reach.left and reach.head
+      reach.at, reach.self, reach.head = rule.path and 'free' or reach.left and reach.at == 'val' and 'val' or nil, nil, reach.left and reach.head
       return add_occ(sym, item, def, reach)
     end
 
@@ -1031,7 +1036,7 @@ function M.analyze(root, source, lang, part)
     if is_member then
       -- with `fallback`: only when a member of the namespace is known, like a bare name
       local ns = rule.ns and (not rule.fallback or members[rule.ns .. ':' .. name]) and rule.ns or nil
-      local reach = reached(item, rule.recv)
+      local reach = reached(item, rule.recv, rule.path)
       local this = reach.this
       reach.this = nil
       local declared = this and this.syms[name]

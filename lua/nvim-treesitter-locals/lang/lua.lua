@@ -236,6 +236,34 @@ local function is_global(tbl, name, source)
   return not (file.names._G or file.names[name] or file.functions[name])
 end
 
+--- How any file reaches a table through a global that this one does not define: `vim.fn` for itself, for `_G.vim.fn` and
+--- for `fn` after `local fn = vim.fn`. nil for any other table.
+---@param own? boolean not for a local with a name of its own
+local function global_path(tbl, source, own)
+  local head = tbl
+  while head:type() == 'dot_index_expression' do
+    head = head:field('table')[1]
+  end
+  local path = head:type() == 'identifier' and get_text(tbl, source) or ''
+  local name, rest = path:match('^([%a_][%w_]*)([%w_.]*)$')
+  if not name or name == 'self' or file.functions[name] or file.globals[name] then
+    return nil
+  end
+  local binding = find(name, start_of(head))
+  if binding then
+    local value = not binding.import and binding.set and #binding.set == 1 and binding.value
+    if value and value:type() == 'function_call' and get_text(value:field('name')[1], source) == 'assert' then
+      value = value:field('arguments')[1]:named_child(0) -- `local vim = assert(vim)`
+    end
+    local stands_for = value and global_path(value, source)
+    if not stands_for or own and stands_for ~= name then
+      return nil
+    end
+    path = stands_for .. rest
+  end
+  return (path:gsub('^_G%.', ''))
+end
+
 --- Owner of the table a function is stored in: `T` for `function T.f`, `T.f = function` and
 --- `T = { f = function }`.
 local function fn_owner(fn, source)
@@ -503,7 +531,10 @@ return {
         return { weak = true, kind = fn and 'function' or nil }
       end
       local owner = recv_of(tbl, source)
-      return { member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = owner, loose = is_unknown(tbl, source) }
+      return {
+        member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = owner,
+        loose = is_unknown(tbl, source), path = global_path(tbl, source, true),
+      }
     elseif ptype == 'field' and is_field(node, 'name') then
       if node:type() ~= 'string' and node:prev_sibling() then
         return false -- `{ [name] = v }`: the value of a variable
@@ -549,7 +580,7 @@ return {
     elseif tbl and is_global(tbl, name, source) then
       return {}
     elseif tbl then
-      return { member = true, recv = recv_of(tbl, source) }
+      return { member = true, recv = recv_of(tbl, source), path = global_path(tbl, source) }
     elseif ptype == 'goto_statement' then
       return { ns = 'label' }
     elseif ptype == 'attribute' then

@@ -27,6 +27,7 @@
 ---@field range? TSNode node covering exactly the whole declaration (document symbols, hover)
 ---@field recv? string members: name of the owner (class, table), when the default is wrong
 ---@field loose? boolean members: set on an object of unknown type, so it may be the member of any class
+---@field path? string members: how any file reaches the owner through a global (`vim.fn`)
 ---@field sets? boolean members: a key of a literal with a type, whose own member is the definition when it is known
 ---@field this? boolean a name for what tsl.Pack.this is there
 ---@field virtual? boolean members: false for a method that overrides nothing (`static`, but not in Python), true
@@ -39,6 +40,7 @@
 ---@field fallback? boolean with ns: a name not found in that namespace is looked up without it
 ---@field export? boolean the reference exports the name (`export { name }`)
 ---@field recv? string members: name it is reached through, when the default is wrong
+---@field path? string see tsl.DefRule
 ---@field ns? string
 ---@field key? string `{ name }` in JavaScript, which also defines a member: name of its owner
 ---@field sets? boolean with key: see tsl.DefRule

@@ -243,6 +243,44 @@ local IMPORTS = {
     "a.lua:0:15 a.lua:1:9",
   },
   {
+    "lua: a member of a table reached from a global is the one that has the same path",
+    {
+      ["meta.lua"] = "function vim.fn.line(e) end\n",
+      ["o.lua"] = "local M = {}\nfunction M.line() end\nother({ line = 1 })\nother({ fn = 1 })\nreturn M\n",
+      ["u.lua"] = "vim.fn.line('.')\nlocal fn, api = vim.fn, vim.api\nfn.line('.')\napi.line()\nx.fn.line()\n",
+    },
+    "meta.lua", 0, 16, "rename",
+    "meta.lua:0:16 u.lua:0:7 u.lua:2:3",
+  },
+  {
+    "lua: what is set again on a table reached from a global is the function that a module of that path defines",
+    {
+      ["vim/ui.lua"] = "local M = {}\nfunction M.pick() end\nreturn M\n",
+      ["t.lua"] = "vim.ui.pick = function() end\nvim.ui.pick()\n",
+      ["o.lua"] = "local M = {}\nfunction M.pick() end\nreturn M\n",
+    },
+    "t.lua", 1, 7, "definition",
+    "t.lua:0:7 ui.lua:1:11",
+  },
+  {
+    "lua: a member of the tables that a global of the host or the language has is no function of the project",
+    {
+      ["util/diagnostic.lua"] = "local M = {}\nfunction M.disable() end\nfunction M.concat() M.disable() end\nreturn M\n",
+      ["u.lua"] = "vim.diagnostic.disable()\nfoo({ diagnostic = 1, table = 2 })\ntable.concat({})\n",
+    },
+    "util/diagnostic.lua", 1, 11, "rename",
+    "diagnostic.lua:1:11 diagnostic.lua:2:22",
+  },
+  {
+    "lua: nor is one of a table that comes with the language",
+    {
+      ["m.lua"] = "local M = {}\nfunction M.concat() end\nreturn M\n",
+      ["u.lua"] = "foo({ table = 2 })\ntable.concat({})\n",
+    },
+    "u.lua", 1, 6, "definition",
+    "",
+  },
+  {
     "lua: a method that strings have, on something of unknown type, is not the function of the project",
     {
       ["m.lua"] = "local M = {}\nfunction M.format(s, x) return s:format(1), x.format(1) end\nreturn M\n",

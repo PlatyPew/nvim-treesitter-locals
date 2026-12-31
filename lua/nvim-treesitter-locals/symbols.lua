@@ -548,6 +548,7 @@ end)
 ---@field family? tsl.Group[] the groups `join_overrides` made one of, this one among them
 ---@field defs tsl.Location[]
 ---@field decl boolean nothing but declarations
+---@field path? string how any file reaches its owner through a global (Lua): `vim.fn`
 ---@field private? boolean
 ---@field space? string C++: path of the namespace it is in, see `spaces.around`
 ---@field foreign? boolean set in a module from outside the project: `warnings.showwarning = f`
@@ -641,6 +642,12 @@ function Links:apart(loc)
   return self.memo[key]
 end
 
+--- How any file reaches the owner of the member at `loc` through a global (Lua): `vim.fn` for `vim.fn.name`.
+local function path_of(idx, loc)
+  local occ = loc.occ
+  return occ.at == 'free' and idx.files[loc.file].lang == 'lua' and not (occ.own or ''):find('^%.') and (occ.own or occ.recv) or nil
+end
+
 ---@param idx tsl.Index
 ---@param name string
 ---@param all tsl.Location[] every occurrence of the name; definitions get their `group`
@@ -664,6 +671,7 @@ function Links.new(idx, name, all, pack)
         file = not shared and loc.file or nil,
         owner = member and loc.recv or nil,
         own = loc.occ.own,
+        path = path_of(idx, loc),
         module = loc.sym.module,
         defs = {},
         decl = true,
@@ -704,6 +712,7 @@ function Links.new(idx, name, all, pack)
     local group = loc.group
     group.set = group.set ~= false and not is_function(loc.kind) and not exports[loc.recv or ''] and (group.set or weak)
   end
+  self:join_paths()
   for _, loc in ipairs(imported) do -- `module.name = v` in another file: a use, when the module has the name
     local how = self:resolve(loc)
     if how == 'bound' then
@@ -792,6 +801,46 @@ function Links.new(idx, name, all, pack)
     end
   end
   return self
+end
+
+--- Join what is set at one path from a global in several files, `vim.ui.pick = f`, and with what the module of that
+--- path defines (Lua).
+function Links:join_paths()
+  local paths = {} ---@type table<string, tsl.Group[]>
+  for _, group in vim.spairs(self.groups) do
+    if group.path then
+      paths[group.path] = paths[group.path] or {}
+      table.insert(paths[group.path], group)
+    end
+  end
+  for path, groups in pairs(paths) do
+    local modules = self:called(path:match('[^.]*$'), nil, path)
+    local target = next(modules, next(modules)) == nil and next(modules) or root_of(groups[1])
+    for _, group in ipairs(groups) do
+      if root_of(group) ~= target then
+        root_of(group).joined = target
+      end
+    end
+  end
+end
+
+--- The groups that a module file called `recv` gives, for `recv.name` in `file` where nothing is called `recv`: `x.get` -> x.lua
+---@param path? string of a global the project does not define: that of the file has to end like it
+---@return table<tsl.Group, true>
+function Links:called(recv, file, path)
+  local out = {}
+  local root = path and path:match('^[^.]*')
+  local tail = path and not self:named(root, 'export') and '/' .. path:gsub('%.', '/')
+  for key, group in pairs(self.groups) do
+    local module = group.file and module_name(group.file) == recv and group.file ~= file and group.file
+    if module and tail and not vim.endswith(module:gsub('%.lua$', ''):gsub('/init$', ''), tail) then
+      module = nil
+    end
+    if module and not group.path and (not group.member or self:in_module(module)[root_of(group)]) and self.groups[key] == group then
+      out[root_of(group)] = true
+    end
+  end
+  return out
 end
 
 --- Whether the preprocessor leaves out the place of `loc` in C: `#ifdef __cplusplus` around it.
@@ -1617,21 +1666,22 @@ function Links:reached(loc, add, found, import_id)
     end
     return 'doubt'
   elseif occ.at == 'free' then
+    local path = path_of(idx, loc)
+    for _, group in pairs(path and self.groups or {}) do
+      add(group.path == path and root_of(group) or nil)
+    end
     for _, place in ipairs((entity(idx, file, recv))) do
-      lead(place)
+      if not (path and occ.deep and is_top(idx, place)) then -- a global `fn` is not `vim.fn`
+        lead(place)
+      end
     end
     -- `other_crate::name` without a `use`
     for path in pairs(not sure and idx.files[file].lang == 'rust' and index.resolve(idx, file, recv) or {}) do
       vim.iter(pairs(self:in_module(path))):each(add)
       sure = true
     end
-    if not next(found) and not self.pack.dir_package then -- `x.get` -> x.lua
-      for key, group in pairs(self.groups) do
-        local module = group.file and module_name(group.file) == recv and group.file ~= file and group.file
-        if module and (not group.member or self:in_module(module)[root_of(group)]) and self.groups[key] == group then
-          add(root_of(group))
-        end
-      end
+    if not next(found) and not self.pack.dir_package then
+      vim.iter(pairs(self:called(recv, file, path))):each(add)
     end
     if next(found) then
       return 'bound', found
@@ -1639,10 +1689,13 @@ function Links:reached(loc, add, found, import_id)
       return 'doubt'
     end
     -- defined nowhere in the project: a standard library, or in C a variable that a macro declares
-    if self:named(recv) or idx.files[file].lang == 'c' or occ.dot and idx.files[file].lang == 'cpp' then
+    local root = path and path:match('^[^.]*')
+    if self:named(recv) and (not root or self:named(root, 'export')) or idx.files[file].lang == 'c' or occ.dot and idx.files[file].lang == 'cpp' then
       return 'weak'
+    elseif root and idx.owners[root] then
+      return 'doubt' -- `vim.a.name`, and the project sets something on `vim`
     end
-    return 'none', 'free\0' .. recv
+    return 'none', 'free\0' .. (path or recv)
   elseif occ.self then -- `name()`, a method of the classes around it or an imported one (Java)
     local kind, res = self:free(loc)
     if kind == 'bound' then
