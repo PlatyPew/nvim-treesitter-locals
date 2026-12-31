@@ -102,6 +102,7 @@ local CASES = {
   { "python", "default parameter value is a reference to the outer name, not a parameter", "DEFAULT = 1\ndef f(a=DEFAULT, b: int = DEFAULT):\n    return a\n", 0, 0, "export 0:0 | 1:8 1:26" },
   { "python", "typed **kwargs is a parameter, not a free name", "def f(*args: int, **kwargs: str):\n    return args, kwargs\n", 1, 17, "local 0:20 | 1:17" },
   { "javascript", "constructor parameter is not the this.name field of the same name", "class A {\n  constructor(name) { this.name = name; }\n  size() { const size = 2; return this.size() + size + this.name; }\n}\n", 1, 14, "local 1:14 | 1:34" },
+  { "javascript", "bare name in a method of an object literal is not the method", "import { run } from './m';\nconst api = {\n  run(a) { return run(a); },\n};\n", 2, 18, "extern 0:9 | 2:18" },
   { "javascript", "original name of an aliased import binds nothing in this file", "import def, { orig as alias } from './m';\nconst helper = 1;\nexport const pub = helper + def + alias;\norig;\n", 3, 0, "extern  | 3:0" },
   { "javascript", "var declared in a block is visible in the whole function", "function f(c) {\n  if (c) { var y = 1; }\n  return y;\n}\n", 2, 9, "local 1:15 | 2:9" },
   { "javascript", "require() binding is an import, not an export of this file", "const fs = require('node:fs');\nconst { join, sep: s } = require('node:path');\nfunction go() { return fs.readFileSync(join(s)); }\n", 0, 6, "extern 0:6 | 2:23" },

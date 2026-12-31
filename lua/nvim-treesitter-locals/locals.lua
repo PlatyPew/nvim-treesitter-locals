@@ -818,8 +818,9 @@ function M.analyze(root, source, lang, part)
         end
       end
       if lifted and reach.recv and not is_owner(item.scope) then -- the body of a method
-        -- (`void A::f() {}` can stand in a namespace)
-        item.scope.recv, item.scope.outside = reach.recv, not is_owner(bind) or reach.recv ~= owner_name(bind)
+        -- (`void A::f() {}` can stand in a namespace; `{ f() {} }` in JavaScript does not see its members)
+        item.scope.recv = reach.recv
+        item.scope.outside = pack.group ~= 'ecma' and (not is_owner(bind) or reach.recv ~= owner_name(bind))
       end
       if (not is_member or rule.lexical) and not bind.syms[key] then
         bind.syms[key] = { sym }
