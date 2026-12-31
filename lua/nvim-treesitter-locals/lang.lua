@@ -113,6 +113,8 @@
 ---@field ends? table<string, { at: integer, node: TSNode }> with defines, filled by the analysis: by id of a scope with
 ---  such an end the byte it ends at, and the outermost scope that ends there
 ---@field stands_for? fun(node: TSNode?, bufnr: integer): integer[]? position of the name that a keyword stands for (`Self`)
+---@field documented? fun(node: TSNode, source: integer): integer[][] where the comment above the function has the parameter
+---  at `node` once more: row, column
 ---@field def? fun(node: TSNode, kind: string, name: string, source: integer|string): tsl.DefRule|false|nil
 ---  false: not a definition (still a reference when the query captured it as one too)
 ---@field literal? fun(body: TSNode, source: integer|string): string? owner of the fields that can be named in

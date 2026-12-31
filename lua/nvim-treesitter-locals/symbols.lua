@@ -3329,21 +3329,35 @@ local function fixture_uses(idx, file, bufnr, analysis, sym)
   return count
 end
 
---- Where the comment right above the function has a parameter of Lua: `---@param name string`.
+--- Where the comment above the function has a parameter: `---@param name string` right above it in Lua, JSDoc.
 ---@param file string
 ---@param bufnr integer
 ---@param sym tsl.Symbol
+---@param lang string
 ---@return tsl.Location[]
-local function documented(file, bufnr, sym)
+local function documented(file, bufnr, sym, lang)
   local out, row = {}, sym.scope[1] - 1
+  local function add(at, col)
+    out[#out + 1] = { file = file, bufnr = bufnr, row = at, col = col, end_col = col + #sym.name, name = sym.name, kind = sym.kind, vis = sym.vis, sym = sym }
+  end
+  local pack, def = langs.get(lang), sym.defs[1]
+  if pack.documented and def then
+    local range = { def.row, def.col, def.row, def.end_col }
+    local tree = locals.parser(bufnr):language_for_range(range):tree_for_range(range)
+    local node = tree and tree:root():named_descendant_for_range(unpack(range))
+    for _, at in ipairs(node and pack.documented(node, bufnr) or {}) do
+      add(at[1], at[2])
+    end
+    return out
+  end
   if M.read_lines(file, bufnr, row + 1, row + 1)[1]:sub(1, sym.scope[2]):find('%f[%w_]function%f[^%w_]') then
     return out -- the comment is about the function around this one
   end
   local line = row >= 0 and M.read_lines(file, bufnr, row, row)[1] or ''
   while line:find('^%s*%-%-') do
-    local col, stop = line:match('^%s*%-%-%-%s?@param%s+()' .. sym.name .. '()%f[^%w_]')
+    local col = line:match('^%s*%-%-%-%s?@param%s+()' .. sym.name .. '%f[^%w_]')
     if col then
-      out[#out + 1] = { file = file, bufnr = bufnr, row = row, col = col - 1, end_col = stop - 1, name = sym.name, kind = sym.kind, vis = sym.vis, sym = sym }
+      add(row, col - 1)
     end
     row = row - 1
     line = row >= 0 and M.read_lines(file, bufnr, row, row)[1] or ''
@@ -3563,8 +3577,8 @@ function M.rename(bufnr, pos, new_name, cb)
       end, true)
     end
     skipped = skipped + (idx and analysis.lang == 'python' and fixture_uses(idx, file, bufnr, analysis, sym) or 0)
-    if analysis.lang == 'lua' and sym.vis == 'local' and sym.kind == 'parameter' then
-      vim.list_extend(edits, documented(file, bufnr, sym))
+    if (analysis.lang == 'lua' or pack.documented) and sym.vis == 'local' and sym.kind == 'parameter' then
+      vim.list_extend(edits, documented(file, bufnr, sym, analysis.lang))
     end
     local named = analysis.lang == 'java' and vim.iter(edits):find(function(loc)
       local public = loc.def and loc.vis == 'export' and vim.fs.basename(loc.file) == loc.name .. '.java'

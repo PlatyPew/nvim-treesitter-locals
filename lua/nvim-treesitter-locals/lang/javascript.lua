@@ -574,12 +574,54 @@ local function is_module(node, source)
   return info.module
 end
 
+-- What may stand between a function and the statement or member that its comment is above.
+local HOLDER = set(
+  'parenthesized_expression as_expression satisfies_expression variable_declarator lexical_declaration variable_declaration'
+    .. ' assignment_expression expression_statement pair public_field_definition field_definition export_statement'
+)
+
+--- Where the JSDoc comment above the function has the parameter at `node`: `@param {T} name`, `@param {T} [name.key=1]`.
+---@param node TSNode
+---@param source integer
+---@return integer[][] row, column
+local function documented(node, source)
+  local out, name = {}, text(node, source)
+  local fn = node:parent()
+  while fn and not fn:field('parameters')[1] and not fn:field('parameter')[1] do
+    if fn:type():find('_pattern$') and fn:type() ~= 'assignment_pattern' and fn:type() ~= 'rest_pattern' then
+      return out -- `{ name }` is a key of a parameter
+    end
+    fn = fn:parent()
+  end
+  local comment = fn and fn:prev_named_sibling()
+  while fn and fn:parent() and HOLDER[fn:parent():type()] and not (comment and (comment:type() == 'comment' or fn:type() == 'variable_declarator')) do
+    fn = fn:parent()
+    comment = fn:prev_named_sibling()
+  end
+  while comment and (comment:type() == 'decorator' or comment:type() == 'comment' and not text(comment, source):find('^/%*%*')) do
+    comment = comment:prev_named_sibling()
+  end
+  local doc = comment and comment:type() == 'comment' and text(comment, source) or ''
+  for at in doc:gmatch('@param%f[%s{]()') do
+    at = doc:match('^[%s*]*()', at)
+    at = doc:match('^%b{}[%s*]*()', at) or at
+    at = doc:match('^%[%s*()', at) or at
+    if doc:match('^[%w_$\128-\255]*', at) == name then
+      local before = vim.split(doc:sub(1, at - 1), '\n', { plain = true })
+      local row, col = comment:start()
+      out[#out + 1] = { row + #before - 1, (#before == 1 and col or 0) + #before[#before] }
+    end
+  end
+  return out
+end
+
 ---@type tsl.Pack
 return {
   ecma = ecma,
   jsx = jsx,
   query = ecma .. jsx,
   imports = imports,
+  documented = documented,
   packages = true, -- './m' is a file, 'react' is not
   group = 'ecma', -- .js, .ts and .tsx files import each other
   qualified = true, -- `import * as ns` / `require()`: `ns.name` is a top-level name of the module

@@ -1287,6 +1287,26 @@ local IMPORTS = {
     "",
   },
   {
+    "javascript: a parameter has its name in the comment above the function as well",
+    {
+      ["a.js"] = "/**\n * @param {string} on on or off\n */\nfunction f(on) {}\nclass A {\n\t/** @param {{ on: string }} [on=1] on\n\t * @param {number} on.on\n\t */\n\tstatic async run(on, { a, on: b }) { return on; }\n}\n",
+    },
+    "a.js", 8, 18, "rename",
+    "a.js:5:30 a.js:6:20 a.js:8:18 a.js:8:45",
+  },
+  {
+    "typescript: the comment of a function does not tell of the parameters of another one that starts in its line",
+    { ["a.ts"] = "/** @param on\n * @param {string} on */\nexport const f = (on: string) => (on) => on;\n" },
+    "a.ts", 2, 34, "rename",
+    "a.ts:2:34 a.ts:2:41",
+  },
+  {
+    "typescript: an arrow function that a variable is set to has the comment above that",
+    { ["a.ts"] = "// on\n/**\n * @param on on {@link on}\n * @param {(on: string) => {\n *   a: 1 }} b\n */\nexport const f = async (\n  on: string,\n  b\n) => on;\n" },
+    "a.ts", 7, 2, "rename",
+    "a.ts:2:10 a.ts:7:2 a.ts:9:5",
+  },
+  {
     "typescript: a key of a literal with a type is no other definition of the property",
     {
       ["cfg.ts"] = "export interface Config { port: number; db: { url: string } }\nconst d: Config = { port: 2, db: { url: '' } };\n",
