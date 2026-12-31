@@ -4127,8 +4127,9 @@ end
 ---@param idx tsl.Index?
 ---@param defs tsl.Location[]
 ---@param decls tsl.Location[]?
+---@param changed fun(there: tsl.Location): boolean whether the index is wrong about its place
 ---@return string[]
-local function prototype_comment(idx, defs, decls)
+local function prototype_comment(idx, defs, decls, changed)
   local loc = defs[1]
   local places = idx and decls and is_function(loc.kind) and pack_of(idx, loc.file).merge_exports and included(idx, loc.file, loc.name)
   if not places then
@@ -4142,7 +4143,7 @@ local function prototype_comment(idx, defs, decls)
     return other ~= loc and seen[other.file]
   end, vim.list_extend(vim.list_slice(defs), decls))
   local decl = found[1]
-  if #found ~= 1 or not decl.decl or decl.recv ~= loc.recv or not decl.range or decl.range[1] == decl.row then
+  if #found ~= 1 or not decl.decl or decl.recv ~= loc.recv or not decl.range or decl.range[1] == decl.row or changed(decl) then
     return {}
   end
   return comment_of(M.read_lines(decl.file, decl.bufnr, decl.range[1], decl.row - 1))
@@ -4163,7 +4164,10 @@ function M.hover(bufnr, pos, cb, known)
       return cb(nil)
     end
     loc.bufnr = loc.bufnr or loc.file == index.path(bufnr) and bufnr or nil
-    if known and not loc.bufnr and not (idx and index.current(idx, loc.file)) then
+    local function changed(there)
+      return known and not there.bufnr and not (idx and index.current(idx, there.file))
+    end
+    if changed(loc) then
       return cb(nil)
     end
     local first, last = loc.range[1], loc.range[2]
@@ -4179,7 +4183,7 @@ function M.hover(bufnr, pos, cb, known)
       lines[#lines + 1] = '…'
     end
     if comment == 0 then
-      lines = vim.list_extend(prototype_comment(idx, locs, decls), lines)
+      lines = vim.list_extend(prototype_comment(idx, locs, decls, changed), lines)
     end
     local ft = loc.bufnr and vim.bo[loc.bufnr].filetype or vim.filetype.match({ filename = loc.file })
     cb({ lines = lines, filetype = ft or vim.bo[bufnr].filetype, loc = loc })

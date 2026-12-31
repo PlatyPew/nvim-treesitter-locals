@@ -880,7 +880,7 @@ M.lsp = {
     end,
     ['completionItem/resolve'] = function(_, item, reply)
       document(item, function(doc)
-        reply(doc and vim.tbl_extend('force', item, { documentation = doc }) or nil)
+        reply(vim.tbl_extend('force', item, { documentation = doc }))
       end)
     end,
   },
