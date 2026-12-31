@@ -683,7 +683,13 @@ function M.complete(bufnr, pos, cb, dropped)
     if owner then
       members_of(idx, owner)
       lineage(idx, owner, 1)
-      if group == 'ecma' and idx and not select(2, places_of(idx, owner)) then
+      -- (`util.inherits(A, B)` gives a function that makes objects more than is seen here)
+      local class = group == 'ecma' and idx and vim.iter(analysis.symbols):any(function(sym)
+        return sym.name == owner and vim.iter(sym.defs):any(function(def)
+          return (def.kind or sym.kind) == 'class'
+        end)
+      end)
+      if class and not select(2, places_of(idx, owner)) then
         return
       end
     elseif not SELF[recv] then

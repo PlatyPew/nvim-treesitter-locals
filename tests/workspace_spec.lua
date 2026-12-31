@@ -2868,6 +2868,7 @@ describe('workspace', function()
     assert.equals('list own', offered('this.ts', class:format('', '')))
     assert.equals('', offered('this.ts', class:format('', 'ot')))
     assert.equals('other', offered('this.ts', class:format(' extends Out', 'ot')))
+    assert.equals('base', offered('fn.js', 'function A() { this.ba| }\nutil.inherits(A, B);\nfunction B() { this.base = 1; }\n'))
   end)
 
   it('completes after `super` what the base class got from its own bases', function()
