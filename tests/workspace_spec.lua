@@ -610,6 +610,42 @@ local IMPORTS = {
     "m.js:0:9 m.js:1:12 m.js:2:17",
   },
   {
+    "javascript: a key taken from a module by its name is a use of what that exports",
+    {
+      ["m.js"] = "function f() {}\nexports.f = f;\n",
+      ["use.js"] = "const m = require('./m');\nconst { f: q } = m;\nfunction g(m) { const { f: r } = m; }\n",
+    },
+    "m.js", 0, 9, "rename",
+    "m.js:0:9 m.js:1:12 m.js:1:8 use.js:1:8",
+  },
+  {
+    "javascript: `exports` that a function binds itself is not that of the file",
+    {
+      ["m.js"] = "function add() {}\nexports.add = add;\nfunction g(exports) { exports.add(); }\nfunction h(i) { const { exports } = i; return () => exports.add(); }\nfunction k() { module.exports.add(); }\n",
+      ["use.js"] = "const m = require('./m');\nm.add();\n",
+    },
+    "use.js", 1, 2, "rename",
+    "m.js:0:9 m.js:1:14 m.js:1:8 m.js:4:30 use.js:1:2",
+  },
+  {
+    "javascript: a function whose own name is exported for another one is not that",
+    {
+      ["m.js"] = "function get() {}\nfunction getAsync() {}\nexports.get = getAsync;\nexports.getSync = get;\n",
+      ["use.js"] = "const { get } = require('./m');\nget();\n",
+    },
+    "m.js", 0, 9, "rename",
+    "m.js:0:9 m.js:3:18",
+  },
+  {
+    "javascript: a comment after `exports.b = a` does not say what `b` is",
+    {
+      ["m.js"] = "function a() {}\nfunction d() {}\nexports.b = a // c = d\n",
+      ["use.js"] = "const { b } = require('./m');\nb();\n",
+    },
+    "use.js", 1, 0, "definition",
+    "m.js:0:9",
+  },
+  {
     "typescript: a module that is a key of what another one exports has its uses through that",
     {
       ["users.ts"] = "export const list = () => {};\n",

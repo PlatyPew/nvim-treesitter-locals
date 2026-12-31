@@ -454,7 +454,34 @@ local function offers(node, source)
     end
   end
   out.default = nil -- (importers name that as they like)
+  for name, own in pairs(out) do
+    if own and own ~= name and out[own] ~= nil and out[own] ~= own then
+      out[name] = false -- `exports.get = getAsync; exports.getSync = get`: for importers `get` is the other one
+    end
+  end
   return out
+end
+
+--- Whether a function around `node` has a parameter or variable of its own called `name`.
+local function is_shadowed(node, name, source)
+  local word = '%f[%w_$]' .. name .. '%f[^%w_$]'
+  while node:type() ~= 'program' do -- (its names: see `offers`; `field` goes through all of its children)
+    local params = node:field('parameters')[1] or node:field('parameter')[1]
+    if params and text(params, source):find(word) then
+      return true
+    end
+    for _, stmt in ipairs(node:type() == 'statement_block' and node:named_children() or {}) do
+      local t = stmt:type()
+      for _, decl in ipairs((t == 'lexical_declaration' or t == 'variable_declaration') and stmt:named_children() or {}) do
+        local bound = decl:field('name')[1]
+        if bound and text(bound, source):find(word) then
+          return true
+        end
+      end
+    end
+    node = node:parent()
+  end
+  return false
 end
 
 --- What `exports.name`, or the key `name` in `module.exports = { name: a }`, stands for: see `offers`.
@@ -471,7 +498,8 @@ local function offered(node, name, source)
     object = assign and assign:type() == 'assignment_expression' and assign:field('left')[1]
     object = object and object:type() == 'member_expression' and object
   end
-  return object and is_exports(object, source) and own or nil
+  local root = object and is_exports(object, source) and text(object, source):match('^%w+')
+  return root and not is_shadowed(object, root, source) and own or nil
 end
 
 --- Where a `var` is bound: its function (next to the parameters) or the file, not its block.
@@ -733,7 +761,10 @@ return {
       elseif object and object:type() == 'super' then
         class = super_class(object, source)
       end
-      return (class or quoted) and { member = true, recv = class, loose = quoted } or nil
+      local from = ptype == 'pair_pattern' and parent:parent():parent() -- `const { k: b } = a`
+      from = from and from:type() == 'variable_declarator' and from:field('value')[1]
+      class = class or from and from:type() == 'identifier' and text(from, source)
+      return (class or quoted) and { member = true, recv = class or nil, loose = quoted } or nil
     end
     -- `module.exports = a`, `module.exports = { a }`, `export default { a }`
     local assign = ptype == 'object' and parent:parent() or parent

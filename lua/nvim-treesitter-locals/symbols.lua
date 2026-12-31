@@ -1761,7 +1761,7 @@ local function source_of(idx, loc)
     local line = exported and own and M.read_lines(at.file, at.bufnr, at.row, at.row)[1] or ''
     local name, after = line:sub(1, at.col):match('([%w_$\128-\255]+)%s+as%s+$'), line:sub(at.end_col + 1)
     -- `module.exports = { b: a }`, `exports.b = a`
-    name = name or after:match('^%s*:%s*([%w_$\128-\255]+)') or after:match('^[^;]*=%s*([%w_$\128-\255]+)')
+    name = name or after:match('^%s*:%s*([%w_$\128-\255]+)') or after:match('^[%w_$.%s=\128-\255]*=%s*([%w_$\128-\255]+)')
     for _, sym in ipairs(name and index.at(idx, at.file, name) or {}) do
       if sym.ns ~= 'module' and sym.vis ~= 'member' and sym.defs[1] then
         local i = sym.defs[1].imp
