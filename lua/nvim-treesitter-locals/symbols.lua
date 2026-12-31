@@ -1216,18 +1216,29 @@ local function passed_in(idx, place, name)
   return {}
 end
 
+local ordered = setmetatable({}, { __mode = 'k' }) ---@type table<tsl.Symbol[], tsl.Occ[]> see `named_before`
+
 --- The use of the name in front of `occ`, `net` for `Timer` in `root.net.Timer`: the last one before it, which may
 --- stand in a line above.
----@return tsl.Location?
+---@return tsl.Occ?
 local function named_before(idx, file, occ)
-  local before
-  for _, loc in ipairs(collect({}, file, nil, index.at(idx, file, occ.recv) or {})) do
-    local first = loc.row < occ.row or loc.row == occ.row and loc.col < occ.col
-    if first and (not before or loc.row > before.row or loc.row == before.row and loc.col > before.col) then
-      before = loc
+  local syms = index.at(idx, file, occ.recv)
+  local occs = syms and ordered[syms]
+  if syms and not occs then
+    occs = {}
+    for _, sym in ipairs(syms) do
+      vim.list_extend(vim.list_extend(occs, sym.defs), sym.refs)
     end
+    table.sort(occs, function(a, b)
+      return a.row < b.row or a.row == b.row and a.col < b.col
+    end)
+    ordered[syms] = occs
   end
-  return before
+  return occs and occs[vim.list.bisect(occs, occ, {
+    key = function(o)
+      return o.row * 2 ^ 21 + o.col -- (no file of the index is larger than 2 ^ 20 bytes)
+    end,
+  }) - 1]
 end
 
 local passed_on
@@ -1238,19 +1249,26 @@ local passed_on
 ---@param file string
 ---@param occ tsl.Occ
 ---@return string[]
+---@return boolean external whether it is something outside of the project: `root.std`
 local function files_before(idx, file, occ)
-  local files = {}
+  local files, external = {}, false
   if idx.files[file].lang ~= 'zig' or occ.at ~= 'imp' then
-    return files
+    return files, false
   end
   local function add(from, i)
-    for _, place in ipairs((locate(idx, from, i))) do
+    local places, ext = locate(idx, from, i)
+    external = external or ext == true
+    for _, place in ipairs(places) do
       files[#files + 1] = not place.name and place.file or nil
     end
   end
   if occ.deep then -- `root.net.Timer`
     local before = named_before(idx, file, occ)
-    for _, from in ipairs(before and passed_on(idx, file, before.occ, before.name) or {}) do
+    local imports = {}
+    if before then
+      imports, external = passed_on(idx, file, before, occ.recv)
+    end
+    for _, from in ipairs(imports) do
       add(from.file, from.occ.imp)
     end
   else
@@ -1263,7 +1281,7 @@ local function files_before(idx, file, occ)
       end
     end
   end
-  return vim.fn.uniq(vim.fn.sort(files))
+  return vim.fn.uniq(vim.fn.sort(files)), external
 end
 
 --- Zig: the import that `occ` names in another file, `pub const Timer = @import("Timer.zig");` for
@@ -1273,14 +1291,16 @@ end
 ---@param occ tsl.Occ
 ---@param name string that of `occ`
 ---@return tsl.Location[]
+---@return boolean external see `files_before`
 function passed_on(idx, file, occ, name)
   local out = {}
-  for _, path in ipairs(files_before(idx, file, occ)) do
+  local files, external = files_before(idx, file, occ)
+  for _, path in ipairs(files) do
     collect(out, path, nil, index.at(idx, path, name) or {}, function(o)
       return o.def and o.imp ~= nil
     end)
   end
-  return out
+  return out, external
 end
 
 --- A member reached through something.
@@ -1307,8 +1327,12 @@ function Links:reached(loc, add, found, import_id)
   end
   local around ---@type string[]? Zig: the files that `root.net` of `root.net.Timer.name` is
   if occ.deep and occ.at == 'imp' and idx.files[file].lang == 'zig' then
+    local inside, external = files_before(idx, file, occ)
+    if external and not inside[1] then
+      return 'none', 'free\0' .. recv -- `root.std.name`
+    end
     local before = named_before(idx, file, occ)
-    around = before and files_before(idx, file, before.occ)
+    around = before and files_before(idx, file, before)
     around = around and around[1] and around or nil
   end
   for _, i in ipairs(occ.via or {}) do

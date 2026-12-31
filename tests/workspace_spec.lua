@@ -3611,6 +3611,13 @@ describe('imports', function()
         { ['a.zig'] = 'pub const A = struct {\n    const Self = @This();\n    const max = 1;\n    const a = Self.max + @This().max;\n};\nconst B = struct {\n    const max = 2;\n    const b = @This().max;\n};\n' },
         'a.zig', 2, 10, 'a.zig:2:10 a.zig:3:19 a.zig:3:33', 0,
       },
+      { -- what lies outside of the project, handed on by a file
+        {
+          ['t.zig'] = 'x: u8,\npub fn go(t: @This()) void { t.go(); }\n',
+          ['m.zig'] = 'pub const std = @import("std");\npub const io = std.io;\npub const t = @import("t.zig");\n',
+          ['b.zig'] = 'const m = @import("m.zig");\nconst a = m.std.go() + m.io.go() + m.std.mem.go();\nconst b = m.t.go();\n',
+        }, 't.zig', 1, 7, 'b.zig:2:14 t.zig:1:31 t.zig:1:7', 0,
+      },
       { -- two classes of one name: which one is based on `A`?
         { ['a.py'] = 'class A:\n  def m(self): pass\ndef f():\n  class L(A):\n    pass\ndef g():\n  class L:\n    def m(self): pass\n' },
         'a.py', 1, 6, 'a.py:1:6', 0,
