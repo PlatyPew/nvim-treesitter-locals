@@ -455,6 +455,8 @@ leaves them alone and tells you how many.
   `d` is a global that only another file sets, or when the object is reached
   through a field (`self.item.name = v`, or `local d = self.item`): plain
   tables are written like that too.
+- In Lua, definition leads through a field that is set to a function by its
+  name (`return { get = get }`, `M.get = get`); declaration stops at the field.
 - Declaration is a prototype or forward declaration where the language has
   them, otherwise the import that brings the name into the file.
 - Imports are followed to the file they name (`require('a.b')`,

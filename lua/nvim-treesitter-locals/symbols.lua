@@ -1872,6 +1872,64 @@ local function source_of(idx, loc)
   return loc, way, all
 end
 
+--- The text of a file as it is in the editor, when the word `needle` occurs in it at all.
+---@param file string
+---@param needle string
+---@param bufnr? integer
+---@return string?
+local function text_of(file, needle, bufnr)
+  local text
+  local f = not bufnr and vim.fn.bufloaded(file) == 0 and io.open(file, 'rb')
+  if f then
+    local raw = f:read('*a')
+    f:close()
+    -- (every encoding of files leaves ASCII as it is, but for those with NULs)
+    if not raw:find(needle, 1, true) and not needle:find('[\128-\255]') and not raw:find('\0', 1, true) then
+      return nil
+    end
+    local ok, decoded = pcall(index.decode, file, raw)
+    text = ok and decoded or raw
+  else
+    text = table.concat(M.read_lines(file, bufnr, 0, 1e7), '\n')
+  end
+  return text:find(needle, 1, true) and text or nil
+end
+
+--- The analysis of a file as it is in the editor, when the word `needle` occurs in it at all.
+---@param idx tsl.Index
+---@param file string
+---@param needle string
+local function analysis_of(idx, file, needle)
+  local text = text_of(file, needle)
+  if not text then
+    return nil
+  end
+  local ok, analysis = pcall(index.analyze_text, text, idx.files[file].lang)
+  return ok and analysis or nil
+end
+
+--- The function of the same file that a field of Lua is set to by its name: `{ get = get }`, `M.get = get`.
+---@param idx tsl.Index
+---@param loc tsl.Location the field
+---@return tsl.Location?
+local function set_to(idx, loc)
+  if idx.files[loc.file].lang ~= 'lua' or loc.vis ~= 'member' or loc.kind ~= 'field' then
+    return nil
+  end
+  local lines = M.read_lines(loc.file, loc.bufnr, loc.row, loc.row + 1)
+  local line, below = lines[1] or '', lines[2] or ''
+  local col, name, rest = line:match('^%s*=%s*()([%a_][%w_]*)%s*(.?.?)', loc.end_col + 1)
+  local alone = name and rest:find('^[;}]')
+  if name and rest:find('^,') then
+    alone = line:sub(loc.col, loc.col) ~= '.' -- `M.a, M.b = a, b`
+  elseif name and (rest == '' or rest == '--') then -- unless the next line goes on with it
+    alone = not (below:find('^%s*[^%w_%s}%-]') or below:find('^%s*or%f[^%w_]') or below:find('^%s*and%f[^%w_]'))
+  end
+  local analysis = alone and (loc.bufnr and locals.get(loc.bufnr) or analysis_of(idx, loc.file, name)) -- which one is visible there takes the whole file
+  local value = analysis and analysis:at(loc.row, col - 1)
+  return value and is_function(value.sym.kind) and collect({}, loc.file, loc.bufnr, { value.sym }, is_def)[1] or nil
+end
+
 --- The file of the import whose module path is under `pos`.
 ---@param bufnr integer
 ---@param analysis tsl.Analysis?
@@ -2183,7 +2241,9 @@ function M.definition(bufnr, pos, cb, class, all, known)
     end
     local sources = {}
     for _, loc in ipairs(idx and defs or {}) do
-      vim.list_extend(sources, (select(3, source_of(idx, loc))))
+      vim.list_extend(sources, vim.tbl_map(function(source)
+        return set_to(idx, source) or source
+      end, (select(3, source_of(idx, loc)))))
       local on = not pos.name and occ.def and loc.file == file and loc.row == occ.row and loc.col == occ.col
       local bodies = on and body_of(idx, loc, file) or {}
       if #bodies > 0 then
@@ -2524,42 +2584,6 @@ local function captures(analysis, locs, sym, new_name, of_class)
     end
   end
   return false
-end
-
---- The text of a file as it is in the editor, when the word `needle` occurs in it at all.
----@param file string
----@param needle string
----@param bufnr? integer
----@return string?
-local function text_of(file, needle, bufnr)
-  local text
-  local f = not bufnr and vim.fn.bufloaded(file) == 0 and io.open(file, 'rb')
-  if f then
-    local raw = f:read('*a')
-    f:close()
-    -- (every encoding of files leaves ASCII as it is, but for those with NULs)
-    if not raw:find(needle, 1, true) and not needle:find('[\128-\255]') and not raw:find('\0', 1, true) then
-      return nil
-    end
-    local ok, decoded = pcall(index.decode, file, raw)
-    text = ok and decoded or raw
-  else
-    text = table.concat(M.read_lines(file, bufnr, 0, 1e7), '\n')
-  end
-  return text:find(needle, 1, true) and text or nil
-end
-
---- The analysis of a file as it is in the editor, when the word `needle` occurs in it at all.
----@param idx tsl.Index
----@param file string
----@param needle string
-local function analysis_of(idx, file, needle)
-  local text = text_of(file, needle)
-  if not text then
-    return nil
-  end
-  local ok, analysis = pcall(index.analyze_text, text, idx.files[file].lang)
-  return ok and analysis or nil
 end
 
 -- C code, with a space for each string, character and comment.

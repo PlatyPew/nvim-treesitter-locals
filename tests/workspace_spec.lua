@@ -3231,6 +3231,28 @@ describe('imports', function()
     end
   end)
 
+  it('goes to the function that a field of a Lua module is set to by its name', function()
+    project({
+      ['m.lua'] = 'local function get(a) end\nlocal num = 1\nlocal function late(get) return { get = get } end\nreturn {\n  get = get, -- it\n  put = get,\n  num = num,\n  late = late,\n}\n',
+      ['n.lua'] = 'local M = {}\nlocal function run() end\nM.run = run\nM.sum = run + 1\nlocal function two() end\nM.one, M.two = run, two\nM.any = run\n  or two\nreturn M\n',
+      ['u.lua'] = "local m = require('m')\nm.get()\nm.put()\nm.num()\nlocal n = require('n')\nn.run()\nn.sum()\nn.two()\nn.any()\n",
+    })
+    for _, case in ipairs({
+      { 'u.lua', 1, 2, 'definition', 'm.lua:0:15' },
+      { 'u.lua', 1, 2, 'declaration', 'm.lua:4:2' },
+      { 'u.lua', 2, 2, 'definition', 'm.lua:0:15' },
+      { 'u.lua', 3, 2, 'definition', 'm.lua:6:2' },
+      { 'u.lua', 5, 2, 'definition', 'n.lua:1:15' },
+      { 'u.lua', 6, 2, 'definition', 'n.lua:3:2' },
+      { 'u.lua', 7, 2, 'definition', 'n.lua:5:9' },
+      { 'u.lua', 8, 2, 'definition', 'n.lua:6:2' },
+      { 'm.lua', 2, 34, 'definition', 'm.lua:2:34' },
+    }) do
+      local file, row, col, op, expected = unpack(case)
+      assert.equals(expected, fmt(await(symbols[op], open(file), { row, col })), vim.inspect(case))
+    end
+  end)
+
   it('goes to the Java constructor that takes as many arguments', function()
     project({
       ['p/D.java'] = 'package p;\npublic class D {\n  D() { this(1); }\n  D(int a) {}\n  D(int a, int b, int... c) {}\n  static D mk() { return new D(1); }\n}\n',
