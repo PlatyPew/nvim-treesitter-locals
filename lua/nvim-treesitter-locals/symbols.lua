@@ -1149,8 +1149,9 @@ function Links:reached(loc, add, found, import_id)
   end
   for _, i in ipairs(occ.via or {}) do
     local places, ext = locate(idx, file, i)
+    local first = ext and occ.at == 'free' and idx.files[file].imports[i].path:match('^[%w_]+')
     -- (what a path in Rust starts with may come from `use super::*`)
-    if ext and (occ.at ~= 'free' or STD[idx.files[file].imports[i].path:match('^%w+')] or not vim.iter(idx.files[file].imports):any(function(import)
+    if ext and (not first or STD[first] or not self:named(first) or not vim.iter(idx.files[file].imports):any(function(import)
       return not import.name
     end)) then
       return 'none', import_id(i, recv or '')

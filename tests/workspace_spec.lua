@@ -367,7 +367,7 @@ local IMPORTS = {
       ["app/src/io.rs"] = "mod mem;\npub use self::mem::pipe;\n",
       ["app/src/io/mem.rs"] = "pub fn pipe() {}\n",
       ["b/Cargo.toml"] = '[package]\nname = "b"\n',
-      ["b/src/lib.rs"] = "fn f() {\n  app::io::pipe();\n  assert!(app::io::pipe());\n  std::io::pipe();\n  ext::io::pipe();\n}\n",
+      ["b/src/lib.rs"] = "fn f() {\n  app::io::pipe();\n  assert!(app::io::pipe());\n  std::io::pipe();\n  ext::io::pipe();\n}\nmod t { use super::*; fn g() { ext::io::pipe(); } }\n",
     },
     "b/src/lib.rs", 1, 11, "references",
     "io.rs:1:19 lib.rs:1:11 lib.rs:2:19 mem.rs:0:7",
