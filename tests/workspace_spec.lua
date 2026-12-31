@@ -233,6 +233,12 @@ local IMPORTS = {
     "shapes.ts:0:16",
   },
   {
+    "typescript: a string key of an object of unknown type leads nowhere, whatever else has that name",
+    { ["a.ts"] = "export const cfg = { host: 1 };\nconst headers = f();\nheaders['host'];\n" },
+    "a.ts", 2, 9, "definition",
+    "",
+  },
+  {
     "rust: aliased import from a use list is followed to util/mod.rs, not other.rs",
     {
       ["main.rs"] = "mod util;\nmod other;\nuse util::{go as start};\nfn main() { start(); util::go(); }\n",

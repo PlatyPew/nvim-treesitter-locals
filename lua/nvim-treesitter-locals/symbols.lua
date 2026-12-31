@@ -1234,6 +1234,8 @@ local function narrow(all, start, idx, pack, overrides)
       links.targets, id = {}, res --[[@as string]]
     elseif how == 'bound' then
       links.targets, links.unsure = res, is_mixed(start, res) and 'doubt' or nil
+    elseif start.occ.loose then
+      links.targets, id = {}, '' -- `x['name']` of an unknown `x`: any string at all
     else
       local fits, count, unlikely = links:candidates(start)
       links.targets, links.possible, links.unsure = fits, count, unlikely and 'doubt' or how
