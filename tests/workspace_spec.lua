@@ -802,6 +802,14 @@ local IMPORTS = {
     "a.rs:1:12 a.rs:3:28",
   },
   {
+    "rust: a field and a method of one name are two things, also in a macro call and in a literal",
+    {
+      ["a.rs"] = "struct S { park: D }\nimpl S {\n  fn new(park: D) -> S { S { park } }\n  fn park(&self) { self.park.park(); self.park(); self.park::<u8>(); }\n  fn go(&self) { m!(self.park, self.park()); }\n}\nstruct D;\nimpl D { fn park(&self) {} }\n",
+    },
+    "a.rs", 0, 11, "rename",
+    "a.rs:0:11 a.rs:2:29 a.rs:3:24 a.rs:4:25",
+  },
+  {
     "rust: a macro call around items is still a use of the macro",
     { ["a.rs"] = "macro_rules! cfg_a { () => {} }\ncfg_a! {\n  fn f() {}\n}\nmod m { cfg_a! { fn g() {} } }\n" },
     "a.rs", 0, 13, "references",

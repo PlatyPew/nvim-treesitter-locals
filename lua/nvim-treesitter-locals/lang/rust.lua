@@ -156,6 +156,14 @@ local function opens_block(at, source)
   return false
 end
 
+--- Rule for the name behind a `.`: a method when it is called (`x.f()`), else a field, which may have the name of a method.
+---@param called boolean
+---@param recv string?
+---@return tsl.RefRule
+local function dot_member(called, recv)
+  return { member = true, recv = recv, ns = not called and 'field' or nil }
+end
+
 --- What `node`, directly in the braces `tree` of a macro call, is as the field of a struct literal or pattern:
 --- `x` in `S { x: 1 }` or `S { x }`. nil when it is none.
 ---@return tsl.RefRule?
@@ -175,7 +183,7 @@ local function literal_field(node, tree, source)
     return literal and not opens_block(at, source) and { short = true } or nil
   end
   local recv = literal_type(tree, source, path)
-  return { member = true, recv = recv or '', loose = not recv } -- `json!({ x: 1 })`, `S<T> { x: 1 }`
+  return { member = true, recv = recv or '', loose = not recv, ns = 'field' } -- `json!({ x: 1 })`, `S<T> { x: 1 }`
 end
 
 --- The text of a string in the arguments of a macro with blanks around the variables it captures: `x`
@@ -465,6 +473,8 @@ return {
       return { ns = 'macro' }
     elseif ptype == 'enum_variant' then
       return { member = true }
+    elseif ptype == 'field_declaration' then
+      return { ns = 'field' }
     elseif ptype == 'mod_item' then
       if not parent:field('body')[1] then
         return { kind = 'import', scope = 'parent', member = false, ns = 'mod' } -- `mod name;` stands for name.rs
@@ -542,11 +552,13 @@ return {
       end
     elseif ptype == 'field_expression' and is_field(node, 'field') then
       local value = parent:field('value')[1]
-      return { member = true, recv = value:type() == 'self' and self_type(node, source) or dot_receiver(value, source) }
+      local around = parent:parent()
+      local called = around:type() == 'call_expression' and is_field(parent, 'function') or around:type() == 'generic_function'
+      return dot_member(called, value:type() == 'self' and self_type(node, source) or dot_receiver(value, source))
     elseif ptype == 'field_initializer' and is_field(node, 'field') then
-      return { member = true, recv = literal_type(parent:parent():parent(), source) }
+      return { member = true, recv = literal_type(parent:parent():parent(), source), ns = 'field' }
     elseif ptype == 'field_pattern' and is_field(node, 'name') then
-      return { member = true, recv = literal_type(parent:parent(), source) }
+      return { member = true, recv = literal_type(parent:parent(), source), ns = 'field' }
     elseif ptype == 'extern_crate_declaration' then
       return { ns = 'mod' } -- never an item of this file
     elseif ptype == 'type_binding' then
@@ -561,7 +573,8 @@ return {
       if sep == '.' then
         -- `println!("{}", v.len())`
         local recv = prev:prev_sibling()
-        return { member = true, recv = recv and recv:type() == 'self' and self_type(node, source) or dot_receiver(recv, source) }
+        local called = after == 'token_tree' and next:child(0):type() == '(' or after == '::'
+        return dot_member(called, recv and recv:type() == 'self' and self_type(node, source) or dot_receiver(recv, source))
       elseif sep == '::' then
         local recv, path = prev:prev_sibling(), ''
         while prev and (prev:type() == '::' or only_keywords(text(prev, source))) do

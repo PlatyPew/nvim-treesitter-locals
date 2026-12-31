@@ -1441,7 +1441,7 @@ function M.analyze(root, source, lang, part)
     local occ, def = short[1], short[2]
     if not occ.imp then
       occ.short = 'var'
-      local sym, key = member_symbol(occ.sym.name), def or { at = 'val' }
+      local sym, key = member_symbol(occ.sym.name, nil, lang == 'rust' and 'field' or nil), def or { at = 'val' }
       key.row, key.col, key.end_col, key.sym, key.short = occ.row, occ.col, occ.end_col, sym, 'key'
       -- not in `occs`: the position belongs to the variable
       sym.keys = sym.keys or {}
