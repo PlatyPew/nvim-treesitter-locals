@@ -416,6 +416,18 @@ function M.analyze(bufnr, root, text, lang, row, col)
     end
   end
   analysis.exports, analysis.symbols = rest.exports, merge(rest, analysis.symbols, copies)
+  for name, own in pairs(analysis.bases) do
+    local old = whole.analysis.bases[name]
+    if old and (own.impls or old.impls) then -- Rust: the traits of the other `impl`s
+      local all = vim.list_slice(own)
+      for _, base in ipairs(old) do
+        all[#all + 1] = not vim.list_contains(own, base) and base or nil
+      end
+      all.at, all.several = own.at or old.at, own.several or old.several
+      all.impls = vim.list_extend(vim.list_slice(own.impls or {}), old.impls or {})
+      analysis.bases[name] = all
+    end
+  end
   analysis.bases = vim.tbl_extend('keep', analysis.bases, whole.analysis.bases)
   return analysis
 end

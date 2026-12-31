@@ -2496,6 +2496,16 @@ describe('workspace', function()
     end
   end)
 
+  it('keeps the traits of the other impls while one is typed in', function()
+    local rs = 'use crate::b::Walk;\nstruct Own { a: u8 }\nimpl Walk for Own {}\nimpl Own {\n  fn go(&self) {\n    self.%s\n  }\n}\n'
+    for _, use in ipairs({ '|', 'w|', '|' }) do
+      assert.equals(
+        use == '|' and 'a go walk' or 'walk',
+        offered('im/Cargo.toml', '[package]\nname = "im"\n', 'im/src/lib.rs', 'mod a;\nmod b;\n', 'im/src/b.rs', 'pub trait Walk { fn walk(&self) {} }\n', 'im/src/a.rs', rs:format(use))
+      )
+    end
+  end)
+
   it('completes the fields of a struct in a literal of it', function()
     local go = 'package %s\ntype Conf struct {\n\tHost string\n\tPort int\n\tBase\n\tport int\n}\ntype Base struct{ Deep int }\nfunc (c Conf) Post() {}\n'
     local use = 'package main\nimport "ex.org/m/lit"\nfunc main() {\n\tPole := 1\n\tc := %s\n}\n'
