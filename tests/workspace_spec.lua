@@ -227,6 +227,22 @@ local IMPORTS = {
     "item.lua:3:14 item.lua:4:5",
   },
   {
+    "lua: a global set as a field of `_G` is the global, its uses without `_G` too",
+    {
+      ["a.lua"] = "_G.App = {}\nApp.x = 1\nfunction _G.run() end\n",
+      ["b.lua"] = "print(App.x, _G.App)\n",
+      ["c.lua"] = "local function f(App) return App end\n",
+    },
+    "a.lua", 0, 3, "rename",
+    "a.lua:0:3 a.lua:1:0 b.lua:0:16 b.lua:0:6",
+  },
+  {
+    "lua: a field of `_G` that is called like a local of the file is not that local",
+    { ["a.lua"] = "local function run() end\n_G.run = run\n", ["b.lua"] = "run()\n" },
+    "a.lua", 0, 15, "rename",
+    "a.lua:0:15 a.lua:1:9",
+  },
+  {
     "lua: a method that strings have, on something of unknown type, is not the function of the project",
     {
       ["m.lua"] = "local M = {}\nfunction M.format(s, x) return s:format(1), x.format(1) end\nreturn M\n",
@@ -4083,9 +4099,14 @@ describe('imports', function()
       { 'a.ts', 14, 'a.ts:1:14 a.ts:2:4 a.ts:3:5', 1, {
         ['a.ts'] = '\nconst cfg = { host: 1 };\ncfg.host;\ncfg["host"];\nf()["host"];\n',
       } },
-      { 'a.lua', 9, 'a.lua:1:9 b.lua:0:0', 2, {
+      { 'a.lua', 9, 'a.lua:1:9 a.lua:2:3 b.lua:0:0 b.lua:1:3', 1, {
         ['a.lua'] = '\nfunction Run() end\n_G.Run()\n',
         ['b.lua'] = 'Run()\n_G.Run()\nx.Run()\n',
+        ['c.lua'] = 'local function f(Run) _G.Run(Run) end\n',
+      } },
+      { 'a.lua', 3, 'a.lua:1:3', 2, {
+        ['a.lua'] = 'local Run\n_G.Run = 1\n',
+        ['b.lua'] = 'Run()\n_G.Run()\n',
       } },
       { 'a.h', 4, 'a.h:1:4', 2, { -- in what the parser does not read, but for comments, strings and parameters
         ['a.h'] = '\nint len(int x);\n#define ONE \\\n  len(1) + a.len // len\n#define NO "len" /* len */\n#define P(len) len\n',

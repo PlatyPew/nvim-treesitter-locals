@@ -116,7 +116,7 @@ local BINDINGS = [[
 --- What binds the names of a file: every local, parameter and loop variable by name, in source
 --- order, the globals it sets, and the names of its imports. The last file is kept: the hooks run
 --- once per name.
-local file ---@type { root: TSNode, names: table<string, tsl.lua.Binding[]>, globals: table<string, tsl.lua.Binding>, imports: table<string, true> }
+local file ---@type { root: TSNode, names: table<string, tsl.lua.Binding[]>, globals: table<string, tsl.lua.Binding>, imports: table<string, true>, functions: table<string, true> }
 
 --- Binding of `name` visible at a byte.
 -- ponytail: linear in the file's bindings of that name; bisect if thousands of them show up slow.
@@ -143,7 +143,7 @@ local function read_bindings(node, source)
   if file and file.root:id() == root:id() then -- `file.root` is alive, so its id is not reused
     return
   end
-  file = { root = root, names = {}, globals = {}, imports = {} }
+  file = { root = root, names = {}, globals = {}, imports = {}, functions = {} }
   local function add(name, binding)
     file.names[name] = file.names[name] or {}
     table.insert(file.names[name], binding)
@@ -173,6 +173,8 @@ local function read_bindings(node, source)
       local s, e = start_of(params or item), end_of(item)
       if is_method(item) then
         add('self', { s = s, e = e, fn = item })
+      elseif item:child(0):type() == 'local' then
+        file.functions[get_text(item:field('name')[1], source)] = true
       end
       for param in (params and params:iter_children() or function() end) do
         add(get_text(param, source), { s = s, e = e, fn = item })
@@ -223,6 +225,15 @@ local function read_bindings(node, source)
       set(target(call))
     end
   end
+end
+
+--- Whether `tbl` is the table of all globals and `name` in it one, which nothing local in the file is called like.
+local function is_global(tbl, name, source)
+  if tbl:type() ~= 'identifier' or get_text(tbl, source) ~= '_G' then
+    return false
+  end
+  read_bindings(tbl, source)
+  return not (file.names._G or file.names[name] or file.functions[name])
 end
 
 --- Owner of the table a function is stored in: `T` for `function T.f`, `T.f = function` and
@@ -488,6 +499,9 @@ return {
     local tbl = indexed(node)
     if tbl then
       local fn = assigns_function(parent:parent())
+      if is_global(tbl, name, source) then
+        return { weak = true, kind = fn and 'function' or nil }
+      end
       local owner = recv_of(tbl, source)
       return { member = true, kind = fn and 'function' or kind == 'var' and 'field' or kind, recv = owner, loose = is_unknown(tbl, source) }
     elseif ptype == 'field' and is_field(node, 'name') then
@@ -532,6 +546,8 @@ return {
     local ptype = node:parent():type()
     if node:type() == 'global' and (ptype == 'variable_declaration' or ptype == 'function_declaration') then
       return false -- the keyword of `global x = 1`
+    elseif tbl and is_global(tbl, name, source) then
+      return {}
     elseif tbl then
       return { member = true, recv = recv_of(tbl, source) }
     elseif ptype == 'goto_statement' then

@@ -3242,16 +3242,18 @@ local function fixture_uses(idx, file, bufnr, analysis, sym)
   return count
 end
 
---- How often the global `name` is reached through the table of all globals (`_G.name` in Lua).
+--- How often the global `name` is reached through the table of all globals (`_G.name` in Lua) where that is not known
+--- to be the same, as the file has a local of that name.
 ---@param idx tsl.Index
 ---@param name string
+---@param member boolean the other way round: how often without
 ---@return integer
-local function through_globals(idx, name)
+local function through_globals(idx, name, member)
   local count = 0
   for path, syms in index.each(idx, name) do
     for _, s in ipairs(idx.files[path].lang == 'lua' and syms or {}) do
-      for _, occ in ipairs(s.vis == 'member' and vim.list_extend(vim.list_slice(s.defs), s.refs) or {}) do
-        count = count + (occ.recv == '_G' and 1 or 0)
+      for _, occ in ipairs((s.vis == 'member') ~= member and vim.list_extend(vim.list_slice(s.defs), s.refs) or {}) do
+        count = count + ((member or occ.recv == '_G') and 1 or 0)
       end
     end
   end
@@ -3381,8 +3383,8 @@ function M.rename(bufnr, pos, new_name, cb)
       left, overrides = left_behind(links, skipped > 0)
     end
     skipped = skipped + set + left
-    if links and analysis.lang == 'lua' and sym.vis ~= 'member' then
-      skipped = skipped + through_globals(idx, sym.name)
+    if links and analysis.lang == 'lua' and (sym.vis ~= 'member' or occ.recv == '_G') then
+      skipped = skipped + through_globals(idx, sym.name, sym.vis == 'member')
     end
 
     local owners = {} -- of the members that are renamed
