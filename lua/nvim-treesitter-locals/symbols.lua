@@ -1105,19 +1105,26 @@ function Links:named(name, vis)
   return false
 end
 
---- The imports a key stands for: that of `users` in `{ users }`, the only member of the name in its file.
+--- The imports that the key `name` stands for in what `place` is: that of `users` in `export const api = { users }`.
 ---@param place tsl.Place
----@return integer[]?
-local function passed_in(idx, place)
-  local sym = defined(idx, place.file, place.name)
+---@return integer[]
+local function passed_in(idx, place, name)
+  local owners = place.name and { [place.name] = true } or idx.files[place.file].exports or {}
+  local sym = defined(idx, place.file, name)
   local key = sym and sym.vis == 'member' and #sym.defs == 1 and sym.defs[1]
-  for _, other in ipairs(key and key.short and index.at(idx, place.file, place.name) or {}) do
+  local inside = key and key.short and vim.iter(owners):any(function(owner)
+    local of = defined(idx, place.file, owner)
+    local range = of and #of.defs == 1 and of.defs[1].range
+    return range and range[1] <= key.row and key.row <= range[2]
+  end)
+  for _, other in ipairs(inside and index.at(idx, place.file, name) or {}) do
     if other.imports and vim.iter(other.refs):any(function(ref)
       return ref.row == key.row and ref.col == key.col
     end) then
       return other.imports
     end
   end
+  return {}
 end
 
 --- A member reached through something.
@@ -1126,18 +1133,10 @@ function Links:reached(loc, add, found, import_id)
   local at = home(idx, file)
   local sure = false
   --- Add what the name is at `place`: a member of the type there, or a name of the module.
-  local lead
-  local asked = {} -- (two files may hand each other's name on)
-  function lead(place)
+  local function lead(place)
     if place.name then
       add(self:member(place.file, place.name))
       sure = sure or is_type(idx, place.file, place.name)
-      local id = place_id(place)
-      local on = not next(found) and not asked[id] and passed_in(idx, place)
-      asked[id] = true
-      for _, i in ipairs(on or {}) do
-        vim.iter((locate(idx, place.file, i))):each(lead)
-      end
     else
       add(self:in_module(place.file, place.mod))
       sure = true
@@ -1164,6 +1163,9 @@ function Links:reached(loc, add, found, import_id)
       end
       for _, target in ipairs(names) do
         lead(target)
+      end
+      for _, n in ipairs(occ.deep and not next(found) and passed_in(idx, place, recv) or {}) do
+        vim.iter((locate(idx, place.file, n))):each(lead)
       end
     end
   end

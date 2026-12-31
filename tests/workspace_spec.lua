@@ -657,6 +657,16 @@ local IMPORTS = {
     "use.ts:1:10 users.ts:0:13",
   },
   {
+    "typescript: a module that a file only hands to a call is not a key of what the file exports",
+    {
+      ["tags.ts"] = "export const list = () => {};\n",
+      ["api.ts"] = "import * as tags from './tags';\nexport const other = make();\nregister({ tags });\n",
+      ["use.ts"] = "import { other } from './api';\nother.tags.list();\n",
+    },
+    "tags.ts", 0, 13, "rename",
+    "tags.ts:0:13",
+  },
+  {
     "javascript: a getter that only returns another module leads on to what that exports",
     {
       ["A.js"] = "class A {}\nmodule.exports = A;\n",
